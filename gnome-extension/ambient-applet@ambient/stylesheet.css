@@ -1,0 +1,9 @@
+/* Ambient — Extension GNOME Shell */
+
+.ambient-indicator {
+    spacing: 4px;
+}
+
+.ambient-indicator StIcon {
+    icon-size: 16px;
+}
