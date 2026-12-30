@@ -260,6 +260,7 @@ class Plan:
             raise ValueError(f"Projet dans une zone protégée : {p}")
         self.keep.add(p)
         for key, path in stt_paths(p).items():
+            path = self.work_path(path)
             if key == "STTLOOP_AUDIO_ROOT":
                 self.keep.add(path.resolve())
                 self.warnings.add(f"Entrée audio préservée : {path}")
@@ -272,6 +273,8 @@ class Plan:
             ".env",
             ".venv",
             "sttloop.egg-info",
+            "albert_vosk_loop.egg-info",
+            ".pytest_cache",
             "sttloop-tools",
             "sttloop-work",
             "sttloop-models",
@@ -297,7 +300,18 @@ class Plan:
         ):
             self.add(p / name)
 
-    def discover(self, projects, work, stores, moss, hot, workspaces):
+    def discover(
+        self,
+        projects,
+        work,
+        stores,
+        moss,
+        hot,
+        workspaces,
+        audio_work,
+        private,
+        extension,
+    ):
         home = self.home
         bases = set()
         self.aliases = {}
@@ -309,6 +323,34 @@ class Plan:
                 raise ValueError(
                     f"--work exige un répertoire réel disponible : {parent}"
                 )
+        if private and not audio_work:
+            raise ValueError("--include-private exige --audio-work")
+        for path in [*explicit, *audio_work]:
+            if path.parts[:3] == ("/", "run", "media") and len(path.parts) == 6:
+                old = Path("/media", *path.parts[3:])
+                if not exists(old.parent):
+                    self.aliases[old] = path
+                    self.warnings.add(
+                        f"Ancien chemin absent, correspondance explicite {old} → {path}"
+                    )
+        for path in audio_work:
+            path = absolute(path)
+            if path.name != "AudioWork" or path.is_symlink() or not path.is_dir():
+                raise ValueError(f"AudioWork non reconnu : {path}")
+            for name in (
+                "retained-audio",
+                "retained-audio-staging",
+                "models/whisper",
+                "models/sherpa-onnx",
+            ):
+                self.add(path / name)
+            for name in ("speaker-samples", "attachments"):
+                if private:
+                    self.add(path / name)
+                elif exists(path / name):
+                    self.warnings.add(
+                        f"Conservé sans --include-private : {path / name}"
+                    )
         parents.update(explicit)
         for parent in (home / "Work", home / "work"):
             if not parent.is_symlink():
@@ -350,6 +392,21 @@ class Plan:
                 self.keep.add(base / "ambient")
                 for name in APPS:
                     self.add(base / name)
+                if key == "DATA":
+                    ext = base / "gnome-shell/extensions/ambient-transcriber@local"
+                    if exists(ext):
+                        if extension:
+                            meta = absolute(ext / "metadata.json")
+                            if (
+                                meta.is_symlink()
+                                or json.loads(meta.read_bytes()).get("uuid") != ext.name
+                            ):
+                                raise ValueError("Extension GNOME non reconnue")
+                            self.add(ext)
+                        else:
+                            self.warnings.add(
+                                f"Extension conservée sans --extension : {ext}"
+                            )
                 if key == "CONFIG":
                     units = base / "systemd/user"
                     if units.is_dir():
@@ -357,6 +414,10 @@ class Plan:
                             if SERVICES.fullmatch(unit.name):
                                 self.add(unit)
                                 self.units.add(unit.name)
+                            elif unit.name.endswith(".d") and SERVICES.fullmatch(
+                                unit.name[:-2]
+                            ):
+                                self.add(unit)
                         for unit in [
                             *units.glob("*.wants/*"),
                             *units.glob("*.requires/*"),
@@ -375,10 +436,40 @@ class Plan:
                         self.add(base / "applications" / (app + ".desktop"))
         for cmd in COMMANDS:
             self.add(home / ".local/bin" / cmd, link=True)
+        localbin = home / ".local/bin"
+        if localbin.is_dir() and not localbin.is_symlink():
+            for link in localbin.iterdir():
+                if link.is_symlink() and link.readlink() in [
+                    localbin / cmd for cmd in COMMANDS
+                ]:
+                    self.add(link, link=True)
+                elif link.is_symlink() and str(link.readlink()) in COMMANDS:
+                    self.add(link, link=True)
+        for name in (".bashrc", ".bash_aliases", ".profile", ".zshrc", ".zprofile"):
+            rc = home / name
+            if rc.is_file() and not rc.is_symlink():
+                for n, line in enumerate(
+                    rc.read_text(errors="replace").splitlines(), 1
+                ):
+                    if any(cmd in line for cmd in COMMANDS):
+                        self.warnings.add(f"Référence shell conservée : {rc} ligne {n}")
         for key in ("PHONE_BRIDGE_INSTALL_ROOT", "PHONE_BRIDGE_STATE_DIR"):
             if os.getenv(key):
                 self.configured(os.environ[key])
+        workspaces = set(workspaces)
         for parent in parents:
+            data = parent / "sttloop-data"
+            if exists(data) and (
+                data.is_symlink() or not data.is_dir() or any(data.iterdir())
+            ):
+                if parent in explicit:
+                    workspaces.add(data)
+                elif data not in workspaces:
+                    self.skipped.add(parent / "sttloop-data")
+                    self.warnings.add(f"Base potentielle, ajouter --work {parent}")
+            albert = parent / "albert-vosk-loop"
+            if parent in explicit and (albert / "sttloop/config.py").is_file():
+                projects.add(albert)
             for name in (
                 "sttloop-work",
                 "sttloop-models",
@@ -696,6 +787,9 @@ def cleanup(
     *,
     projects=(),
     workspaces=(),
+    audio_work=(),
+    private=False,
+    extension=False,
     work=(),
     hot=(),
     stores=(),
@@ -704,10 +798,27 @@ def cleanup(
 ):
     if purge and not out:
         raise ValueError("ZIP obligatoire")
-    plan = Plan().discover(set(projects), work, stores, moss, hot, workspaces)
+    plan = Plan().discover(
+        set(projects),
+        work,
+        stores,
+        moss,
+        hot,
+        workspaces,
+        audio_work,
+        private,
+        extension,
+    )
     files = inventory(plan)
+    sizes = dict.fromkeys(plan.roots, 0)
+    for path, stamp in files.items():
+        if stat.S_ISREG(stamp[2]):
+            root = path
+            while root not in sizes:
+                root = root.parent
+            sizes[root] += stamp[3]
     for p in sorted(plan.roots):
-        print("Cible", p)
+        print("Cible", p, f"({sizes[p] / 1048576:.1f} Mio logiques)")
     for p, kind in sources(files):
         print("Export", kind, p)
     for warning in sorted(plan.warnings):
@@ -788,7 +899,18 @@ if __name__ == "__main__":
         action="store_true",
         help="Accepter explicitement zéro texte si toutes les sources sont lisibles",
     )
+    parser.add_argument(
+        "--extension",
+        action="store_true",
+        help="Inclure l’extension GNOME ambient-transcriber@local",
+    )
+    parser.add_argument(
+        "--include-private",
+        action="store_true",
+        help="Inclure les échantillons de voix et pièces jointes AudioWork sans sauvegarde",
+    )
     for option, help_text in (
+        ("audio-work", "Dossier AudioWork contenant les pistes et modèles Whisper"),
         (
             "hot",
             "Répertoire externe contenant transcriber.sqlite3, seuls les éléments reconnus sont ciblés",
@@ -820,6 +942,9 @@ if __name__ == "__main__":
             workspaces=args.workspace,
             hot=args.hot,
             work=args.work,
+            audio_work=args.audio_work,
+            private=args.include_private,
+            extension=args.extension,
             stores=args.store,
             moss=args.moss,
             allow_empty=args.allow_empty,

@@ -283,3 +283,49 @@ def test_broken_work_alias(home, capsys):
     with pytest.raises(ValueError, match="Lien Work"):
         tool.cleanup(home / "empty.zip", True, allow_empty=True)
     assert cmd.exists()
+
+
+def test_external_layout(home, tmp_path, capsys):
+    work = tmp_path / "Work"
+    (home / "Work").symlink_to(work)
+    albert = work / "albert-vosk-loop"
+    db = make_loop(albert)
+    db.parent.rename(work / "sttloop-data")
+    put(albert / ".env", f"STTLOOP_WORKSPACE={home}/Work/sttloop-data")
+    unrelated = put(work / "other/state.sqlite3")
+    ambient(home / ".local/share/ambient-transcriber/hot/transcriber.sqlite3")
+    audio = tmp_path / "AudioWork"
+    weights = put(audio / "models/whisper/model.bin")
+    voice = put(audio / "speaker-samples/a")
+    attachment = put(audio / "attachments/b")
+    other = put(audio / "models/other/model")
+    ext = home / ".local/share/gnome-shell/extensions/ambient-transcriber@local"
+    put(ext / "metadata.json", json.dumps({"uuid": ext.name}))
+    cmd = put(home / ".local/bin/ambient-transcriber")
+    alias = cmd.parent / "at-short"
+    alias.symlink_to(cmd.name)
+    rc = put(home / ".bash_aliases", "alias at-short=ambient-transcriber # secret123")
+    drop = put(
+        home / ".config/systemd/user/ambient-transcriber.service.d/override.conf"
+    )
+    z = home / "archive.zip"
+    tool.cleanup(z, True, work=[work], audio_work=[audio], extension=True)
+    report = capsys.readouterr().out
+    assert "secret123" not in report and ".bash_aliases ligne 1" in report
+    assert not alias.is_symlink() and not cmd.exists() and not drop.exists()
+    assert not ext.exists() and not weights.exists() and not (albert / ".venv").exists()
+    assert all(
+        p.exists()
+        for p in (unrelated, rc, other, voice, attachment, albert / "sttloop/db.py")
+    )
+    with zipfile.ZipFile(z) as archive:
+        assert json.loads(archive.read("manifest.json"))["count"] == 8
+    tool.cleanup(
+        home / "second.zip",
+        True,
+        work=[work],
+        audio_work=[audio],
+        private=True,
+        allow_empty=True,
+    )
+    assert not voice.exists() and not attachment.exists() and other.exists()

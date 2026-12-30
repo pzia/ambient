@@ -115,6 +115,16 @@ python3 deploy/cleanup_legacy.py \
 - `--hot` exige transcriber.sqlite3 et cible aussi ses annexes, le journal PipeWire, les pistes conservées et les modèles Whisper et Sherpa reconnus. `--store` désigne un dossier dédié entier de nom reconnu. Les chemins de configuration hors périmètre demandent une vérification manuelle. Une base configurée hors inventaire bloque la purge.
 - `--moss` sélectionne un fichier moss-transcribe*.gguf, les GGUF MOSS d’un dossier moss ou le cache précis indiqué ci-dessus. Vérifier si d’autres outils utilisent ces poids. Les autres caches partagés, les fichiers de démarrage du shell, les tâches cron, les réglages Bluetooth, les installations système et Ambient 2.0 restent hors périmètre. Aucun balayage global des disques.
 
+Avec `--work`, le script reconnaît aussi le projet albert-vosk-loop et la base sttloop-data/state.sqlite3. Il conserve les sources du projet et retire notamment son environnement virtuel. Une ancienne référence sous /media est rapprochée du chemin sous /run/media uniquement pour les dossiers Work et AudioWork explicitement indiqués, si le précédent point de montage est absent. Vérifier l’identité du disque avant de continuer.
+
+```bash
+python3 deploy/cleanup_legacy.py --work "/mnt/disque/Work" --audio-work "/mnt/disque/AudioWork" --extension
+```
+
+L’option `--audio-work` cible les pistes conservées et les modèles Whisper et Sherpa reconnus. Ajouter `--include-private` pour supprimer aussi speaker-samples et attachments **sans sauvegarde de ces fichiers**. Les entrées audio protégées restent prioritaires. L’option `--extension` cible les fichiers de l’extension utilisateur ambient-transcriber@local après contrôle de son UUID. Désactiver cette extension avant purge.
+
+Les répertoires de surcharge des unités utilisateur reconnues et les liens symboliques directs vers les commandes historiques dans ~/.local/bin sont inclus. Les références shell détectées sont signalées par fichier et numéro de ligne. Les fichiers de démarrage et le PATH partagé restent intacts. Les tailles par cible sont logiques, sans garantie d’espace libéré. Les installations administrateur sous /opt restent à traiter séparément.
+
 Après validation sur une copie jetable, la commande suivante recrée une archive à une **nouvelle destination** hors des cibles et lance la suppression sans autre question. Exemple pour les emplacements standard uniquement.
 
 ```bash
