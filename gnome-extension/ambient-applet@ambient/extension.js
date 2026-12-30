@@ -5,7 +5,7 @@ import { St, Gio, GLib, Soup } from 'gi';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import Extension from 'resource:///org/gnome/shell/extensions/extension.js';
+import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const API_URL = 'http://127.0.0.1:8765';
 const POLL_INTERVAL = 5000;
@@ -242,7 +242,7 @@ class AmbientIndicator extends PanelMenu.Button {
     }
 }
 
-export default class AmbientExtension extends Extension.Extension {
+export default class AmbientExtension extends Extension {
     enable() {
         this.indicator = new AmbientIndicator();
         Main.panel.addToStatusArea('ambient', this.indicator);
