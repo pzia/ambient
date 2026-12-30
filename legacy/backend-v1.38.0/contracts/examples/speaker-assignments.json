@@ -1,0 +1,30 @@
+{
+  "speaker_profile_id": 42,
+  "items": [
+    {
+      "session_id": 12,
+      "session_title": "Réunion produit",
+      "session_started_at": "2026-09-01T09:00:00+02:00",
+      "session_ended_at": "2026-09-01T10:00:00+02:00",
+      "speaker_cluster": "S2",
+      "segment_count": 18,
+      "duration_ms": 132000,
+      "min_confidence": 0.93,
+      "max_confidence": 1.0,
+      "methods": [
+        "user-confirmed"
+      ],
+      "provenance": "human",
+      "preview_available": true,
+      "sample_ids": [
+        88
+      ],
+      "constraints": []
+    }
+  ],
+  "page": {
+    "limit": 100,
+    "offset": 0,
+    "total": 1
+  }
+}

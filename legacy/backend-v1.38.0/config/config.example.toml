@@ -1,0 +1,430 @@
+[providers.main]
+type = "openai_compatible"
+# Endpoint compatible avec /v1/models, /v1/audio/transcriptions et, pour le raffinement, /v1/chat/completions.
+base_url = ""
+api_key_env = "TRANSCRIBER_API_KEY"
+timeout_seconds = 180
+failure_threshold = 2
+cooldown_seconds = 15.0
+max_cooldown_seconds = 300.0
+health_path = "/v1/models"
+# system: variables HTTP(S)_PROXY du service; direct: jamais de proxy; proxy: proxy obligatoire; auto: proxy puis direct sur erreur réseau uniquement.
+proxy_mode = "system"
+proxy_url_env = "AMBIENT_HTTPS_PROXY"
+allow_direct_fallback = true
+route_cache_seconds = 300
+
+[speech]
+# provider = comportement historique ; local_whisper = faster-whisper in-process ;
+# local_moss = MOSS local, de préférence via le binaire moss-transcribe.cpp + GGUF ;
+# local_vosk = Vosk in-process avec modèle local.
+backend = "provider"
+provider = "main"
+# V1.20: modèle distant conservé même quand le backend actif est local; il peut ainsi
+# participer aux comparaisons multi-modèles.
+provider_model = ""
+# Compatibilité historique: override du modèle du backend actif.
+model = ""
+language = "fr"
+response_format = "diarized_json"
+
+[speech.local_whisper]
+runtime = "faster-whisper"
+model = "large-v3-turbo"
+device = "auto"
+compute_type = "default"
+# Par défaut Ambient ne déclenche aucun téléchargement de modèle implicite.
+# Installer d'abord le runtime avec `ambient-transcriber stt-whisper-install`,
+# puis mettre allow_download=true une fois si le modèle n'est pas déjà en cache.
+allow_download = false
+download_root = ""
+cpu_threads = 0
+num_workers = 1
+beam_size = 5
+word_timestamps = true
+
+# V1.20: profils de comparaison optionnels. Les backends historiques configurés sont
+# auto-détectés; ce registre sert surtout à nommer les cibles ou tester plusieurs
+# modèles d'un même backend.
+# [speech.models.albert-whisper-v3]
+# backend = "provider"
+# provider = "main"
+# model = "openai/whisper-large-v3"
+# response_format = "json"
+#
+# [speech.models.whisper-turbo]
+# backend = "local_whisper"
+# model = "/ssd/ambient/models/whisper/large-v3-turbo"
+#
+# [speech.models.whisper-small]
+# backend = "local_whisper"
+# model = "/ssd/ambient/models/whisper/small"
+#
+# [speech.models.vosk-refined]
+# backend = "local_vosk"
+# model = "/media/user/DATA/sttloop-models/refined/latest"
+# language = "fr"
+
+[speech.hallucination_guard]
+# V1.23: supprime les sorties Whisper non lexicales ("...") et les crédits de
+# sous-titrage connus uniquement lorsqu'un signal faible confirme le risque.
+enabled = true
+require_weak_signal = true
+drop_non_lexical = true
+max_avg_word_probability = 0.45
+min_no_speech_probability = 0.60
+max_avg_logprob = -1.0
+max_speech_ratio = 0.35
+
+[speech.comparison]
+# Une comparaison API doit cibler explicitement une plage plus courte que ce plafond.
+max_audio_seconds = 180
+
+[speech.routing]
+# fixed = backend actif uniquement. hybrid = local normalement, provider lorsque
+# la file dépasse un seuil; retour automatique au local avec hystérésis.
+mode = "fixed"
+overflow_provider = "main"
+overflow_model = "" # vide => speech.provider_model
+offload_after_audio_seconds = 45.0
+offload_after_oldest_seconds = 30.0
+recover_below_audio_seconds = 10.0
+max_overflow_concurrency = 1
+
+[speech.local_vosk]
+# V1.35 / API 1.26 : backend Vosk local optionnel.
+# Installer avec : pip install 'ambient-transcriber[stt-vosk]'
+model_path = ""
+word_timestamps = true
+max_alternatives = 0
+sample_rate = 16000
+
+[speech.local_moss]
+# 1.17 : runtime binaire recommandé. Un seul exécutable + un GGUF, sans Python/PyTorch à l'inférence.
+# runtime="auto" utilise moss-transcribe.cpp lorsqu'un model_path est fourni, sinon conserve
+# le serveur OpenAI-compatible loopback de la 1.16.
+runtime = "moss-transcribe.cpp"
+binary = "moss-transcribe"
+model_path = ""
+threads = 8
+device = "auto"
+max_new_tokens = 8192
+timeout_seconds = 300
+# V1.19: protège le poste contre plusieurs grosses inférences ggml simultanées.
+max_concurrency = 1
+# Compatibilité serveur MOSS 1.16 (sglang-omni/vLLM/LocalAI local).
+base_url = "http://127.0.0.1:8000"
+api_key_env = ""
+model = "OpenMOSS-Team/MOSS-Transcribe-Diarize"
+health_path = "/health"
+probe_cache_seconds = 3.0
+
+[audio]
+sample_rate = 16000
+channels = 1
+frame_ms = 20
+# temp_root est calculé depuis XDG_RUNTIME_DIR (/run/user/<uid>/ambient-transcriber)
+max_temp_age_minutes = 60
+max_temp_mb = 256
+silence_rms_threshold = 120.0
+vad_min_rms = 180.0
+vad_noise_multiplier = 2.4
+vad_min_speech_ms = 300
+vad_end_silence_ms = 700
+vad_pre_roll_ms = 300
+# Une région VAD est clôturée au silence; 30 s reste sa durée maximale en parole continue.
+vad_max_segment_seconds = 30.0
+# Recouvrement interne du VAD seulement sur une coupure forcée. Le buffer ASR
+# retire ce doublon avant agrégation.
+stt_chunk_overlap_ms = 2000
+# V1.7 : plusieurs régions VAD sont regroupées avant un unique appel Whisper.
+asr_buffer_enabled = true
+asr_min_chunk_seconds = 8.0
+asr_target_chunk_seconds = 18.0
+asr_max_chunk_seconds = 30.0
+# Un buffer >= min attend 1.5 s après la dernière région ; un buffer très court
+# attend jusqu'à 4 s pour tenter de récupérer davantage de contexte.
+asr_flush_idle_seconds = 1.5
+asr_short_flush_idle_seconds = 4.0
+# Contexte entre deux appels ASR (et seulement entre appels ASR), si la reprise
+# intervient rapidement.
+asr_context_overlap_ms = 2500
+asr_context_max_gap_ms = 5000
+# Après une coupure VAD naturelle, recopier une courte ancre de voix dans le
+# chunk suivant si la conversation reprend rapidement. Cette ancre est dédupliquée
+# après STT et sert à raccorder les speakers entre appels diarized_json.
+speaker_context_overlap_ms = 2000
+speaker_context_max_gap_ms = 5000
+source_poll_seconds = 1.0
+switch_overlap_ms = 200
+# Watchdog : restart ciblé si ffmpeg reste vivant sans produire de PCM.
+capture_stall_seconds = 6.0
+capture_restart_cooldown_seconds = 0.5
+
+[audio.session_retention]
+# none = aucun audio persistant; rolling = derniers N / âge / quota;
+# flagged-only = uniquement sessions explicitement protégées; all = tout conserver.
+mode = "rolling"
+keep_sessions = 5
+max_age_days = 3
+max_disk_mb = 2048
+
+[daemon]
+capture_microphone = true
+capture_system_monitor = true
+# Les defaults restent capturés pour le mode ambiant. En plus, les endpoints
+# non-default réellement ouverts par d'autres clients audio sont suivis.
+capture_default_fallback = true
+# 1.22: false par défaut pour éviter de transcrire deux fois la même conversation
+# (micro PC + smartphone, par exemple). Les sources peuvent être activées dans l'UI.
+capture_all_physical_microphones = false
+capture_active_streams = true
+# Complète la vue PipeWire-Pulse avec les streams natifs PipeWire reliés dans le graphe.
+capture_native_pipewire_streams = true
+max_concurrent_capture_streams = 8
+stream_discovery_seconds = 1.0
+# Lorsqu'un endpoint disparaît (switch), conserver brièvement l'ancienne capture
+# afin que la nouvelle puisse être ouverte avant sa fermeture.
+stream_close_grace_seconds = 2.0
+# Fenêtre de continuité conversationnelle utilisée pour rattacher un nouveau
+# stream à la session live en cours.
+session_correlation_window_seconds = 30.0
+processing_workers = 2
+session_idle_close_seconds = 900
+job_max_attempts = 3
+status_interval_seconds = 2.0
+pause_on_start = false
+deduplicate_cross_source = true
+deduplicate_similarity = 0.88
+delete_audio_after_processing = true
+
+[refinement]
+provider = "main"
+# "auto" préfère un modèle text-generation généraliste exposé par /v1/models.
+model = "auto"
+temperature = 0.0
+max_completion_tokens = 4000
+# Batching quota-aware : un appel couvre jusqu'à 48 segments / 9000 caractères.
+# refine-session est idempotent : les segments déjà à jour ne sont pas renvoyés au LLM.
+batch_segments = 48
+batch_max_chars = 9000
+structured_output = true
+retry_split_on_invalid_json = true
+# Préférence historique conservée pour compatibilité/observabilité ; la profondeur ne provoque plus d'échec.
+max_retry_calls = 2
+# Garde-fou réel sur le nombre total d'appels au provider pendant refine-session.
+max_provider_calls_per_run = 24
+
+[speaker]
+# Voiceprint local CPU portable. Signal conservateur de continuité/identité,
+# pas une authentification biométrique. Aucun audio permanent n'est ajouté.
+enabled = true
+# portable = moteur historique sans dépendance; hybrid = portable + neural si prêt; neural = neural seulement.
+backend = "portable"
+# Moteur neural CPU optionnel. Ambient ne télécharge jamais implicitement le modèle depuis l'API/service.
+neural_model = "wespeaker-resnet34"
+neural_allow_download = false
+neural_auto_match_threshold = 0.68
+neural_proposed_match_threshold = 0.50
+# Poids du signal neural lorsque portable + neural sont disponibles.
+neural_weight = 0.72
+min_quality = 0.16
+# Préécoute locale : quelques WAV courts sont conservés séparément du spool STT.
+preview_samples_enabled = true
+preview_sample_min_seconds = 2.0
+preview_sample_max_seconds = 15.0
+preview_samples_per_cluster = 3
+preview_pre_margin_ms = 300
+preview_post_margin_ms = 800
+preview_lease_seconds = 30
+preview_activation_timeout_seconds = 3.0
+auto_match_threshold = 0.975
+proposed_match_threshold = 0.94
+auto_match_margin = 0.02
+proposed_match_margin = 0.012
+# Au plus N références d'un même source_node participent au score d'un profil.
+max_matching_refs_per_device = 2
+# V1.25 : l'identité S1/S2 intra-session est décidée segment par segment par
+# les embeddings acoustiques. Le speaker renvoyé par le STT/diarizer n'est qu'un
+# bootstrap lorsque le signal est absent ou ambigu.
+intra_session_recognition = true
+intra_session_match_confidence = 0.80
+intra_session_split_confidence = 0.45
+intra_session_match_margin = 0.03
+# Assistance textuelle explicite; ne modifie jamais un profil automatiquement.
+identity_llm_enabled = true
+identity_provider = "main"
+identity_model = "auto"
+identity_max_completion_tokens = 2500
+# Vide = prompt système fourni par Ambient.
+identity_prompt = ""
+
+[speaker.diarization]
+# Diarisation externe locale, indépendante du STT. En V1.25 elle sert d'abord
+# à raffiner les frontières de tours, même si le STT fournit déjà des speakers.
+# Le label natif STT est conservé comme prior/provenance, pas comme identité finale.
+# off | sherpa_onnx
+backend = "off"
+# false = best-effort : si sherpa est absent/en erreur, conserver quand même le transcript STT.
+required = false
+
+[speaker.diarization.sherpa_onnx]
+binary = "sherpa-onnx-offline-speaker-diarization"
+segmentation_model = ""
+embedding_model = ""
+# 0 = nombre de speakers inconnu, utiliser cluster_threshold.
+num_clusters = 0
+cluster_threshold = 0.90
+timeout_seconds = 300
+
+[attachments]
+max_upload_mb = 20
+max_extracted_chars = 120000
+# Budget maximum de texte de PJ injecté dans un prompt LLM.
+llm_context_chars = 24000
+
+[documents]
+# Vide = hérite de refinement.provider. Fixer explicitement seulement si les documents utilisent une autre API.
+provider = ""
+model = "auto"
+temperature = 0.0
+max_completion_tokens = 6000
+# Vides = prompts par défaut intégrés. Peuvent être remplacés dans config.toml.
+conversation_prompt = ""
+summary_prompt = ""
+
+[documents.jobs]
+# Les clics de génération créent des jobs persistants; aucun appel LLM n'est
+# requis pour accepter la demande. Les jobs sont repris après redémarrage.
+enabled = true
+retry_initial_seconds = 60
+retry_max_seconds = 3600
+# 0 = retries illimités.
+max_attempts = 0
+poll_seconds = 1.0
+
+[documents.export]
+# Copie documentaire indépendante de SQLite. Une nouvelle génération du même
+# type remplace atomiquement le fichier précédent; supprimer la session ne
+# supprime jamais cette copie externe.
+enabled = false
+root = ""
+# Patterns supportés au minimum : {YYYY}/{MM}/{DD} et {YYYY}/{MM}.
+tree_pattern = "{YYYY}/{MM}/{DD}"
+# session_slug = session-<id> et reste stable même si le titre change.
+filename_pattern = "{date}-{session_slug}-{document_type}.md"
+types = ["summary", "conversation", "batch_transcript", "raw_transcript"]
+
+[api]
+host = "127.0.0.1"
+port = 8766
+# Frontends locaux autorisés à appeler /api/v1 depuis un autre port.
+cors_origins = [
+  "http://127.0.0.1:5173",
+  "http://localhost:5173",
+  "http://127.0.0.1:3000",
+  "http://localhost:3000",
+]
+max_page_size = 200
+sse_poll_seconds = 1.0
+
+[storage]
+# Compatibilité historique. Pour une installation simple, data_root suffit encore.
+data_root = "~/.local/share/ambient-transcriber/data"
+# 1.22: séparation hot/cold. Mettre hot_root sur SSD et archive_root sur le gros volume USB.
+# Si ces clés sont présentes, DB/event/staging sont dérivés de hot_root et l'audio retenu d'archive_root.
+# hot_root = "~/.local/share/ambient-transcriber/hot"
+# archive_root = "/media/user/ARCHIVE/AudioWork"
+# database_path = "~/.local/share/ambient-transcriber/hot/transcriber.sqlite3"
+# event_log_path = "~/.local/share/ambient-transcriber/hot/pipewire-events.jsonl"
+# retained_audio_path = "/media/user/ARCHIVE/AudioWork/retained-audio"
+# retained_audio_staging_path = "~/.local/share/ambient-transcriber/hot/retained-audio-staging"
+# archive_on_close = true
+
+[batch]
+# V1.26 : retranscription offline indépendante de la transcription live.
+# false par défaut pour éviter de lancer un modèle local lourd sans choix explicite.
+enabled = false
+auto_enqueue_closed_sessions = true
+# 1.30 : ne jamais retraiter automatiquement une session ayant déjà un batch completed.
+auto_reprocess_completed_sessions = false
+# API/Backend 1.28 : deux classes de fenêtres.
+# guarded_windows respecte pause_when_live_session_open et require_idle_processing_queue.
+# unrestricted_windows autorise le batch même si une session live/queue est active.
+# En cas de chevauchement, unrestricted gagne.
+guarded_windows = ["19:00-23:00", "07:00-09:00"]
+unrestricted_windows = ["23:00-07:00"]
+# Compatibilité <=1.27 : si guarded_windows est absente, l'ancienne clé windows est utilisée.
+# windows = ["22:00-04:00"]
+timezone = "local"
+scan_interval_seconds = 60.0
+max_enqueue_per_scan = 200
+max_attempts = 3
+# Le worker coupe les longues sessions en tranches et peut céder entre deux tranches
+# si une capture/session live ou du backlog STT prioritaire apparaît.
+chunk_seconds = 300
+pause_when_live_session_open = true
+require_idle_processing_queue = true
+# L'audio rolling est protégé pendant l'attente du passage batch.
+retention_hours = 168
+
+[batch.transcript]
+# Les speakers restent toujours conservés en base; ce flag ne concerne que le rendu Markdown.
+include_speakers = true
+
+[batch.documents]
+# Après un batch finalisé (nettoyé si le cleanup LLM est activé), créer les
+# documents manquants via la file asynchrone documentaire.
+generate_conversation = true
+generate_summary = true
+only_if_missing = true
+
+[batch.transcript_cleanup]
+# Activé par défaut : le STT batch termine d'abord, puis le nettoyage LLM est
+# repris de façon asynchrone. Une panne LLM laisse le brut disponible.
+enabled = true
+# Vides = hérite de documents puis refinement.
+provider = ""
+model = "auto"
+use_context_documents = true
+temperature = 0.0
+max_completion_tokens = 6000
+# 0 = auto-détection de la fenêtre depuis /v1/models quand elle est exposée.
+max_input_tokens = 0
+fallback_input_chars = 24000
+context_chars = 12000
+carry_chars = 600
+retry_initial_seconds = 60
+retry_max_seconds = 3600
+# 0 = retry indéfini.
+max_attempts = 0
+# Vide = prompt conservateur intégré (nettoyage, jamais résumé).
+prompt = ""
+
+[batch.stt]
+# Paramétrage STT totalement indépendant du live.
+backend = "local_whisper"
+provider = "main"
+provider_model = ""
+model = ""
+language = "fr"
+response_format = "verbose_json"
+
+[batch.stt.local_whisper]
+runtime = "faster-whisper"
+model = "small"
+device = "auto"
+compute_type = "int8"
+allow_download = false
+download_root = ""
+cpu_threads = 0
+num_workers = 1
+beam_size = 3
+word_timestamps = true
+
+[batch.stt.local_vosk]
+# Utilisé lorsque batch.stt.backend = "local_vosk".
+model_path = ""
+word_timestamps = true
+max_alternatives = 0
+sample_rate = 16000

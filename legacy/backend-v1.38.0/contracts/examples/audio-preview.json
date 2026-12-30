@@ -1,0 +1,7 @@
+{
+  "preview_id": "8d27d8b9f13f4a3b9f8b45ee11223344",
+  "audio_url": "/api/v1/audio-previews/8d27d8b9f13f4a3b9f8b45ee11223344/media",
+  "expires_at": "2026-08-21T18:30:00+02:00",
+  "pre_margin_ms": 300,
+  "post_margin_ms": 800
+}

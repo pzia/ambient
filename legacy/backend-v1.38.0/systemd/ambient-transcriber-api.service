@@ -1,0 +1,19 @@
+[Unit]
+Description=Ambient Transcriber - API locale et UI de production
+Documentation=file:%h/.local/share/ambient-transcriber/current/README.md
+After=ambient-transcriber.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/ambient-transcriber api-serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/ambient-transcriber/data -%t/ambient-transcriber
+UMask=0077
+
+[Install]
+WantedBy=default.target

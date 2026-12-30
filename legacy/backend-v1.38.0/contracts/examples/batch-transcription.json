@@ -1,0 +1,43 @@
+{
+  "id": "7d3d9ea13e9c4ba2a99f15a82cf49b7a",
+  "session_id": 42,
+  "state": "completed",
+  "backend": "local_whisper",
+  "model": "small",
+  "language": "fr",
+  "config_hash": "sha256-config",
+  "config": {
+    "backend": "local_whisper"
+  },
+  "source_hash": "sha256-audio",
+  "source": {
+    "archives": [
+      {
+        "id": 8,
+        "duration_ms": 3600000
+      }
+    ]
+  },
+  "document_id": 91,
+  "attempts": 1,
+  "warnings": [],
+  "last_error": null,
+  "created_at": "2026-09-06T20:55:00+02:00",
+  "updated_at": "2026-09-07T00:12:30+02:00",
+  "started_at": "2026-09-07T00:01:00+02:00",
+  "completed_at": "2026-09-07T00:12:30+02:00",
+  "segment_count": 128,
+  "display_name": "Whisper small",
+  "logical_key": "42:sha256-config:sha256-audio",
+  "recovered_after_restart": false,
+  "recovery_count": 0,
+  "recovered_at": null,
+  "progress": 0.42,
+  "audio_total_seconds": 3600.0,
+  "audio_processed_seconds": 1512.0,
+  "audio_remaining_seconds": 2088.0,
+  "eta_seconds": 980,
+  "current_chunk": 6,
+  "chunk_count": 15,
+  "effective_rtf": 0.469
+}

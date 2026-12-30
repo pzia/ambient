@@ -1,0 +1,41 @@
+{
+  "selected": "sherpa_onnx",
+  "items": [
+    {
+      "id": "off",
+      "kind": "disabled",
+      "selected": false,
+      "configured": true,
+      "available": true,
+      "ready": true,
+      "capabilities": {
+        "offline": true,
+        "speaker_intervals": false,
+        "confidence": false
+      }
+    },
+    {
+      "id": "sherpa_onnx",
+      "kind": "local_binary",
+      "runtime": "sherpa-onnx",
+      "selected": true,
+      "configured": true,
+      "available": true,
+      "ready": true,
+      "binary": "/opt/ambient/bin/sherpa-onnx-offline-speaker-diarization",
+      "segmentation_model": "/opt/ambient/models/diarization/segmentation/model.onnx",
+      "embedding_model": "/opt/ambient/models/diarization/3dspeaker.onnx",
+      "num_clusters": 0,
+      "cluster_threshold": 0.9,
+      "required": false,
+      "last_error": null,
+      "last_success_at": "2026-08-29T18:55:00+0200",
+      "last_duration_ms": 742,
+      "capabilities": {
+        "offline": true,
+        "speaker_intervals": true,
+        "confidence": false
+      }
+    }
+  ]
+}

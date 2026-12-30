@@ -1,0 +1,8 @@
+{
+  "session_id": 42,
+  "speaker_profile_id": 7,
+  "speaker_clusters": ["S1", "S4", "M2"],
+  "updated_segments": 63,
+  "deactivated_embeddings": 11,
+  "already_absent": false
+}

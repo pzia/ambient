@@ -1,0 +1,9 @@
+{
+  "id": "batch-run-now-example",
+  "session_id": 42,
+  "state": "cancelled",
+  "cancel_requested": true,
+  "previous_state": "pending",
+  "cancel_requested_at": "2026-09-08T18:00:00+02:00",
+  "cancelled_at": "2026-09-08T18:00:00+02:00"
+}

@@ -1,0 +1,19 @@
+{
+  "session_id": 41,
+  "view": "utterances",
+  "items": [
+    {
+      "id": "u-927",
+      "started_at_ms": 123420,
+      "ended_at_ms": 129870,
+      "segment_ids": [927, 928],
+      "text": "Je voudrais reprendre le point sur le budget. On a deux hypothèses.",
+      "speaker_profile_id": 3,
+      "speaker_cluster": "S1",
+      "speaker_display": "Alexandre",
+      "speaker_confidence": 0.982,
+      "source_kind": "microphone",
+      "source_node": "alsa_input.usb-example"
+    }
+  ]
+}

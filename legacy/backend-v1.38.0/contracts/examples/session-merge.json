@@ -1,0 +1,31 @@
+{
+  "dry_run": true,
+  "session_ids": [
+    42,
+    43
+  ],
+  "order": [
+    42,
+    43
+  ],
+  "compatible": true,
+  "incompatibilities": [],
+  "result": {
+    "segment_count": 224,
+    "duration_ms": 4829200,
+    "audio_available": true
+  },
+  "documents_preserved_on_sources": 7,
+  "attachments_preserved_on_sources": 2,
+  "batch_transcriptions_preserved_on_sources": 3,
+  "new_batch_required": true,
+  "warnings": [],
+  "pending_batch_jobs_to_cancel": [
+    {
+      "session_id": 42,
+      "job_id": "batch-source-pending",
+      "state": "pending"
+    }
+  ],
+  "new_batch_will_be_enqueued": true
+}

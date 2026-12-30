@@ -1,0 +1,74 @@
+{
+  "active": {
+    "live": "provider:main:openai/whisper-large-v3",
+    "batch": "whisper-small"
+  },
+  "items": [
+    {
+      "id": "provider:main:openai/whisper-large-v3",
+      "display_name": "main · openai/whisper-large-v3",
+      "backend": "provider",
+      "provider": "main",
+      "model": "openai/whisper-large-v3",
+      "language": "fr",
+      "response_format": "diarized_json",
+      "source": "configured_backend",
+      "scopes": [
+        "live",
+        "batch"
+      ],
+      "active": {
+        "live": true,
+        "batch": false
+      },
+      "configured": true,
+      "available": null,
+      "ready": null,
+      "selectable": true
+    },
+    {
+      "id": "whisper-small",
+      "display_name": "Whisper Small",
+      "backend": "local_whisper",
+      "provider": null,
+      "model": "/home/user/.local/share/ambient-transcriber/hot/models/whisper/small",
+      "language": "fr",
+      "response_format": "json",
+      "source": "speech.models",
+      "scopes": [
+        "live",
+        "batch"
+      ],
+      "active": {
+        "live": false,
+        "batch": true
+      },
+      "configured": true,
+      "available": true,
+      "ready": true,
+      "selectable": true
+    },
+    {
+      "id": "vosk-refined",
+      "display_name": "Vosk Refined",
+      "backend": "local_vosk",
+      "provider": null,
+      "model": "/media/user/DATA/sttloop-models/refined/latest",
+      "language": "fr",
+      "response_format": "json",
+      "source": "speech.models",
+      "scopes": [
+        "live",
+        "batch"
+      ],
+      "active": {
+        "live": false,
+        "batch": false
+      },
+      "configured": true,
+      "available": true,
+      "ready": true,
+      "selectable": true
+    }
+  ]
+}

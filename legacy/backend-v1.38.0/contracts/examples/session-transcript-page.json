@@ -1,0 +1,24 @@
+{
+  "session_id": 42,
+  "view": "utterances",
+  "items": [
+    {
+      "id": "u-801",
+      "started_at_ms": 1200,
+      "ended_at_ms": 6800,
+      "segment_ids": [801, 802, 803],
+      "text": "Bonjour, voici une utterance consolidée qui peut traverser une frontière physique de lecture.",
+      "speaker_profile_id": 7,
+      "speaker_cluster": "S1",
+      "speaker_display": "Alice",
+      "speaker_confidence": 0.93,
+      "source_kind": "microphone",
+      "source_node": "mic"
+    }
+  ],
+  "page": {
+    "limit": 200,
+    "next_cursor": "eyJpZCI6ODAzLCJ2IjoxLCJ2aWV3IjoidXR0ZXJhbmNlcyJ9",
+    "has_more": true
+  }
+}

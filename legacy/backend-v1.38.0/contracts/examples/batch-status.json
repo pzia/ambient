@@ -1,0 +1,77 @@
+{
+  "enabled": true,
+  "auto_enqueue_closed_sessions": true,
+  "window_open": true,
+  "windows": [
+    "19:00-23:00",
+    "07:00-09:00"
+  ],
+  "schedule": {
+    "guarded_windows": [
+      "19:00-23:00",
+      "07:00-09:00"
+    ],
+    "unrestricted_windows": [
+      "23:00-07:00"
+    ],
+    "active_mode": "unrestricted",
+    "block_reason": "none",
+    "legacy_windows_in_use": false
+  },
+  "timezone": "local",
+  "pause_when_live_session_open": true,
+  "require_idle_processing_queue": true,
+  "pressure": {
+    "open_sessions": 0,
+    "processing_jobs": 0,
+    "batch_pending": 3,
+    "batch_running": 0,
+    "batch_completed": 12,
+    "batch_failed": 0,
+    "batch_cancelling": 0,
+    "batch_cancelled": 0
+  },
+  "stt": {
+    "backend": "local_whisper",
+    "language": "fr",
+    "local_whisper": {
+      "model": "small",
+      "compute_type": "int8"
+    }
+  },
+  "config_source": {
+    "path": "/home/user/.config/ambient-transcriber/config.toml",
+    "loaded_at": "2026-09-07T08:15:00+02:00",
+    "loaded_mtime_ns": 1788761700000000000,
+    "current_mtime_ns": 1788761700000000000,
+    "stale": false
+  },
+  "recent": [
+    {
+      "id": "batch-progress-demo",
+      "session_id": 42,
+      "state": "running",
+      "backend": "local_whisper",
+      "model": "small",
+      "display_name": "Whisper small",
+      "language": "fr",
+      "config_hash": "demo",
+      "config": {},
+      "source_hash": "demo",
+      "source": {},
+      "attempts": 1,
+      "warnings": [],
+      "created_at": "2026-09-09T14:00:00+02:00",
+      "updated_at": "2026-09-09T14:08:00+02:00",
+      "progress": 0.42,
+      "audio_total_seconds": 3600.0,
+      "audio_processed_seconds": 1512.0,
+      "audio_remaining_seconds": 2088.0,
+      "eta_seconds": 980,
+      "current_chunk": 6,
+      "chunk_count": 15,
+      "effective_rtf": 0.469
+    }
+  ],
+  "auto_reprocess_completed_sessions": false
+}

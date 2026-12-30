@@ -1,0 +1,11 @@
+{
+  "id": 42,
+  "origin": "live_capture",
+  "status": "open",
+  "title": "Réunion projet",
+  "started_at": "2026-09-03T08:00:00Z",
+  "ended_at": null,
+  "continued_at": "2026-09-03T13:15:00Z",
+  "previous_ended_at": "2026-09-03T09:12:00Z",
+  "replaced_session_id": null
+}

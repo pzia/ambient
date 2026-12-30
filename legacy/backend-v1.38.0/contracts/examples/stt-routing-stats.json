@@ -1,0 +1,71 @@
+{
+  "mode": "hybrid",
+  "overflow_provider": "albert",
+  "session_id": 128,
+  "total": {
+    "chunks": 95,
+    "audio_seconds": 1490.0,
+    "input_audio_seconds": 1531.2,
+    "words": 5136,
+    "chars": 29842,
+    "text_metric_chunks": 95
+  },
+  "local": {
+    "chunks": 74,
+    "audio_seconds": 1122.0,
+    "input_audio_seconds": 1154.4,
+    "words": 3842,
+    "chars": 22317,
+    "text_metric_chunks": 74,
+    "latency_ms": 692000,
+    "avg_latency_ms": 9351.4,
+    "realtime_factor": 0.599
+  },
+  "overflow": {
+    "chunks": 21,
+    "audio_seconds": 368.0,
+    "input_audio_seconds": 376.8,
+    "words": 1294,
+    "chars": 7525,
+    "text_metric_chunks": 21,
+    "latency_ms": 59640,
+    "avg_latency_ms": 2840.0,
+    "realtime_factor": 0.158
+  },
+  "other": {
+    "chunks": 0,
+    "audio_seconds": 0.0,
+    "input_audio_seconds": 0.0,
+    "words": 0,
+    "chars": 0,
+    "text_metric_chunks": 0,
+    "latency_ms": 0,
+    "avg_latency_ms": null,
+    "realtime_factor": null
+  },
+  "percentages": {
+    "overflow_chunks": 22.105,
+    "overflow_audio": 24.698,
+    "overflow_words": 25.195,
+    "overflow_chars": 25.216
+  },
+  "text_metrics": {
+    "complete": true,
+    "coverage_chunks": 95,
+    "missing_chunks": 0,
+    "coverage_percent": 100.0
+  },
+  "route_reasons": {
+    "fixed": 68,
+    "backlog-threshold": 21,
+    "backlog-recovered": 6
+  },
+  "overflow_reasons": {
+    "backlog-threshold": 21
+  },
+  "transitions": {
+    "to_overflow": 3,
+    "to_local": 3
+  },
+  "recent": []
+}

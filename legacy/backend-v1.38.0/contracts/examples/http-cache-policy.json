@@ -1,0 +1,16 @@
+{
+  "api_version": "1.23.0",
+  "policies": {
+    "openapi": "public, max-age=300",
+    "storage": "private, max-age=30, stale-while-revalidate=60",
+    "stt_catalog": "private, max-age=30, stale-while-revalidate=120",
+    "probed_backend_catalog": "private, max-age=5, stale-while-revalidate=15",
+    "mutable_business_get": "private, no-cache",
+    "runtime": "no-store"
+  },
+  "conditional_request": {
+    "response_etag": "\"sha256-0123456789abcdef\"",
+    "request_header": "If-None-Match",
+    "unchanged_status": 304
+  }
+}

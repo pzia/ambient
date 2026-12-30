@@ -1,0 +1,15 @@
+{
+  "batch_id": "7d3d9ea13e9c4ba2a99f15a82cf49b7a",
+  "session_id": 42,
+  "batch_state": "completed",
+  "live_word_count": 812,
+  "batch_word_count": 826,
+  "word_edit_distance": 41,
+  "word_agreement": 0.9504,
+  "change_count": 17,
+  "changes": [
+    {"type":"replace","live":"le devis","batch":"les deux devis","live_range":[120,122],"batch_range":[121,124]}
+  ],
+  "changes_truncated": false,
+  "can_promote": true
+}

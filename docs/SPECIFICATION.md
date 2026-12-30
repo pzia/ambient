@@ -92,7 +92,7 @@ L'organisation précise du menu, de l'accueil et du transcript n'a pas reçu de 
 
 Sources examinées précédemment : backend 1.38.0, UI 0.38.0, contrat 1.29.0, SQLite v25. Contrats identiques (94 paths, 109 opérations) ; 270 tests Python unittest et 261 tests UI passaient dans l'environnement d'audit, 45 tests Python fonctionnels non collectés par unittest. Ni test matériel Ubuntu 26.04, ni benchmark des nouveaux modèles n'ont été effectués.
 
-Fondations à réutiliser si les archives licenciées sont fournies au développeur : capture PipeWire et VAD, déduplication, sessions, rétention, queue de travaux, diarisation et profils, audit, pagination, SSE, benchmark, exports, reprise batch, contrôle Record/Live. Simplifier la configuration historique, les copies de contrat et les installateurs séparés ; remplacer HTTP maison ; refondre l'édition et la réconciliation. Aucun code historique ni archive n'est publié dans la présente initialisation documentaire.
+Fondations à étudier dans les sources de référence de `legacy/` et à réutiliser après vérification des licences : capture PipeWire et VAD, déduplication, sessions, rétention, queue de travaux, diarisation et profils, audit, pagination, SSE, benchmark, exports, reprise batch, contrôle Record/Live. Simplifier la configuration historique, les copies de contrat et les installateurs séparés ; remplacer HTTP maison ; refondre l'édition et la réconciliation. Une sélection de sources, de tests et de contrats historiques est conservée dans `legacy/` ; elle ne constitue ni une dépendance ni un contrat normatif pour la nouvelle version.
 
 ## 10. Décisions restant ouvertes
 

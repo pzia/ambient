@@ -1,0 +1,13 @@
+{
+  "session_id": 15,
+  "speaker_cluster": "S1",
+  "previous_profile_ids": [
+    3
+  ],
+  "rejected_profile_ids": [
+    3
+  ],
+  "updated_segments": 12,
+  "deactivated_embeddings": 8,
+  "already_unidentified": false
+}

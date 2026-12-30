@@ -1,0 +1,27 @@
+{
+  "id": "local_moss",
+  "kind": "local_binary",
+  "runtime": "moss-transcribe.cpp",
+  "selected": true,
+  "configured": true,
+  "available": true,
+  "ready": true,
+  "binary": "/opt/ambient/bin/moss-transcribe",
+  "model": "moss-transcribe-q5_k.gguf",
+  "model_path": "/opt/ambient/models/moss/moss-transcribe-q5_k.gguf",
+  "device": "auto",
+  "threads": 8,
+  "response_format": "json",
+  "max_new_tokens": 8192,
+  "last_error": null,
+  "last_success_at": "2026-08-29T18:55:00+0200",
+  "last_duration_ms": 1240,
+  "capabilities": {
+    "timestamps": true,
+    "word_timestamps": false,
+    "diarization": true,
+    "language_detection": true,
+    "streaming": false,
+    "hotwords": false
+  }
+}

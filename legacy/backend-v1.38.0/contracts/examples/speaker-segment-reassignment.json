@@ -1,0 +1,13 @@
+{
+  "operation_id": "7aa91f",
+  "operation_type": "segment-speaker-reassignment",
+  "session_id": 12,
+  "segment_ids": [
+    1234,
+    1235
+  ],
+  "source_speaker_cluster": "S1",
+  "target_speaker_cluster": "M3",
+  "target_profile_id": 42,
+  "undo_available": true
+}

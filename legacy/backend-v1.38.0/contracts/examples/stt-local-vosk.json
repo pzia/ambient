@@ -1,0 +1,22 @@
+{
+  "id": "local_vosk",
+  "kind": "local_inprocess",
+  "runtime": "vosk",
+  "selected": false,
+  "configured": true,
+  "available": true,
+  "ready": true,
+  "model": "/media/user/DATA/sttloop-models/refined/latest",
+  "language": "fr",
+  "sample_rate": 16000,
+  "model_loaded": true,
+  "last_error": null,
+  "last_success_at": null,
+  "capabilities": {
+    "timestamps": true,
+    "word_timestamps": true,
+    "diarization": false,
+    "streaming": false,
+    "language_detection": false
+  }
+}

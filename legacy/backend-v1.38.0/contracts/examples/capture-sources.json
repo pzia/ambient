@@ -1,0 +1,25 @@
+{
+  "items": [
+    {
+      "key": "input:alsa_input.internal",
+      "kind": "microphone",
+      "direction": "input",
+      "endpoint_name": "alsa_input.internal",
+      "device_label": "Built-in Audio",
+      "default": true,
+      "preference": true,
+      "effective_enabled": true
+    },
+    {
+      "key": "input:bluez_input.phone",
+      "kind": "microphone",
+      "direction": "input",
+      "endpoint_name": "bluez_input.phone",
+      "device_label": "Smartphone",
+      "default": false,
+      "preference": false,
+      "effective_enabled": false
+    }
+  ],
+  "active_targets": []
+}

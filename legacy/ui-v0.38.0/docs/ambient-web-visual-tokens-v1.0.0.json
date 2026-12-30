@@ -1,0 +1,40 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "ambient": {
+    "color": {
+      "brand": {"$type": "color", "$value": "#3157D5"},
+      "brandText": {"$type": "color", "$value": "#2948B8"},
+      "brandSoft": {"$type": "color", "$value": "#EAF0FF"},
+      "recording": {"$type": "color", "$value": "#E1000F"},
+      "success": {"$type": "color", "$value": "#18753C"},
+      "text": {"$type": "color", "$value": "#3A3A3A"},
+      "title": {"$type": "color", "$value": "#161616"},
+      "muted": {"$type": "color", "$value": "#666666"},
+      "surface": {"$type": "color", "$value": "#FFFFFF"},
+      "surfaceAlt": {"$type": "color", "$value": "#F6F6F6"}
+    },
+    "radius": {
+      "xs": {"$type": "dimension", "$value": "2px"},
+      "sm": {"$type": "dimension", "$value": "2px"},
+      "md": {"$type": "dimension", "$value": "4px"}
+    },
+    "space": {
+      "1": {"$type": "dimension", "$value": "4px"},
+      "2": {"$type": "dimension", "$value": "8px"},
+      "3": {"$type": "dimension", "$value": "12px"},
+      "4": {"$type": "dimension", "$value": "16px"},
+      "6": {"$type": "dimension", "$value": "24px"},
+      "8": {"$type": "dimension", "$value": "32px"}
+    }
+  },
+  "dsfrMapping": {
+    "action": "--background-action-high-blue-france",
+    "actionText": "--text-action-high-blue-france",
+    "text": "--text-default-grey",
+    "title": "--text-title-grey",
+    "mention": "--text-mention-grey",
+    "error": "--text-default-error",
+    "success": "--text-default-success",
+    "disabled": "--text-disabled-grey"
+  }
+}

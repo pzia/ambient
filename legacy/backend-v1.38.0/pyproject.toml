@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ambient-transcriber"
+version = "1.38.0"
+description = "Daemon de transcription continue local-first sous Ubuntu/PipeWire avec providers configurables"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "Ambient Transcriber contributors"}]
+dependencies = []
+
+[project.optional-dependencies]
+speaker-neural = ["speakeronnx"]
+stt-whisper = ["faster-whisper>=1.1.0"]
+stt-vosk = ["vosk>=0.3.45"]
+dev = ["ruff>=0.6"]
+
+[project.scripts]
+ambient-transcriber = "ambient_transcriber.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = ["contracts", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E701", "E702"]

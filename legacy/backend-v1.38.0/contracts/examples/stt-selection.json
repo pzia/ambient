@@ -1,0 +1,15 @@
+{
+  "live": {
+    "model_id": "provider:main:openai/whisper-large-v3",
+    "backend": "provider",
+    "provider": "main",
+    "model": "openai/whisper-large-v3"
+  },
+  "batch": {
+    "model_id": "whisper-small",
+    "backend": "local_whisper",
+    "provider": null,
+    "model": "/home/user/.local/share/ambient-transcriber/hot/models/whisper/small"
+  },
+  "restart_required": false
+}

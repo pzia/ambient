@@ -1,0 +1,17 @@
+{
+  "scope": "acoustic",
+  "dry_run": true,
+  "generation_before": 2,
+  "generation_after": 3,
+  "profiles_preserved": 14,
+  "profiles_removed": 0,
+  "assignments_removed": 0,
+  "embeddings_invalidated": 486,
+  "observations_invalidated": 731,
+  "samples_retained": 214,
+  "samples_excluded_from_learning": 214,
+  "calibrations_reset": 2,
+  "aliases_removed": 0,
+  "restart_required": false,
+  "restart_components": []
+}

@@ -1,0 +1,74 @@
+{
+  "request": {
+    "audio_archive_id": 12,
+    "range_start_ms": 30000,
+    "range_end_ms": 90000,
+    "target_ids": [
+      "albert-whisper-v3",
+      "whisper-local-turbo",
+      "moss-q5"
+    ],
+    "reference_text": null,
+    "repetitions": 2,
+    "warmup": true
+  },
+  "result_excerpt": {
+    "reference_provided": false,
+    "results": [
+      {
+        "id": "albert-whisper-v3",
+        "state": "completed",
+        "latency_ms": 4200,
+        "rtf": 0.07,
+        "latency_median_ms": 4200,
+        "latency_runs_ms": [
+          4000,
+          4400
+        ]
+      },
+      {
+        "id": "whisper-local-turbo",
+        "state": "completed",
+        "latency_ms": 72000,
+        "rtf": 1.2,
+        "latency_median_ms": 72000,
+        "latency_runs_ms": [
+          71800,
+          72200
+        ]
+      },
+      {
+        "id": "moss-q5",
+        "state": "completed",
+        "latency_ms": 155000,
+        "rtf": 2.58,
+        "latency_median_ms": 155000,
+        "latency_runs_ms": [
+          154800,
+          155200
+        ]
+      }
+    ],
+    "pairwise": [
+      {
+        "left_id": "albert-whisper-v3",
+        "right_id": "whisper-local-turbo",
+        "word_agreement": 0.94,
+        "word_edit_distance": 7
+      }
+    ],
+    "benchmark": {
+      "repetitions": 2,
+      "warmup": true,
+      "latency_stat": "median"
+    },
+    "ranking": {
+      "speed": [
+        "albert-whisper-v3",
+        "whisper-local-turbo",
+        "moss-q5"
+      ],
+      "quality_then_speed": []
+    }
+  }
+}

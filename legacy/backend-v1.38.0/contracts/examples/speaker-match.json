@@ -1,0 +1,4 @@
+{
+  "request": {"speaker_cluster": "S2", "profile_id": 3},
+  "response": {"session_id": 41, "speaker_cluster": "S2", "speaker_profile_id": 3, "updated_segments": 18}
+}

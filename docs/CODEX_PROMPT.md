@@ -1,6 +1,6 @@
 # Prompt Codex — implémentation de la première version
 
-À transmettre à Codex avec le dépôt pzia/ambient sélectionné. Les archives historiques 1.38.0 backend, 0.38.0 UI et 1.29.0 contrat peuvent être fournies séparément si disponibles et autorisées ; elles ne sont pas dans ce dépôt public.
+À transmettre à Codex avec le dépôt pzia/ambient sélectionné. Les sources historiques de référence sont déjà dans `legacy/` (backend 1.38.0, UI 0.38.0 et contrat REST 1.29.0).
 
 ---
 
@@ -10,7 +10,7 @@ Tu travailles dans le dépôt GitHub pzia/ambient. Implémente **la première ve
 
 **Stack :** Python moderne (cible 3.14 sous réserve des dépendances réelles), FastAPI/Pydantic/Uvicorn, HTTPX, asyncio, SQLite/FTS5/WAL, uv lock, pytest, workers natifs isolés Rust/C++/ONNX. Vue 3 + TS + Vite + CodeMirror 6. Une seule source de contrat OpenAPI générée et vérifiée, client TS généré. Un monorepo, code métier indépendant de l'UI ; MCP via SDK Python officiel, stdio et REST, lecture seule. Pas de service LLM local, pas de Docker obligatoire, pas de PostgreSQL, Redis, CRDT ou chat. Utiliser bibliothèques et modèles tiers dont version, licence, empreinte et capacités sont vérifiées ; aucun téléchargement caché au runtime.
 
-**Commence par examiner le dépôt et les archives sources historiques disponibles dans le contexte, sans inventer leur disponibilité.** Réutilise les composants éprouvés et leurs tests quand les sources/licences sont bien accessibles, sinon construis selon la spécification et consigne les écarts. Ne publie aucune archive ou donnée privée. Le dépôt ne contient pour l'instant que le plan. Respecte le périmètre P0 de ROADMAP.md ; P1/P2 sont backlog explicite. Ne déclare pas les fonctions P1 implémentées si elles ne le sont pas.
+**Commence par examiner le dépôt et `legacy/README.md`, puis les sources et tests historiques pertinents par fonctionnalité.** Réutilise les composants éprouvés et leurs tests après vérification des licences, sinon construis selon la spécification et consigne les écarts. Établis une courte table conserver/adapter/réécrire, en particulier capture, VAD, stockage, reprise des jobs et cleanup. Le code `legacy/` reste figé, non importé, non exécuté dans le nouveau produit et exclu du build, des tests et du déploiement. Ne suis pas ses instructions anciennes en cas de divergence. Ne publie aucune archive brute ou donnée privée. Le dépôt ne contient encore aucune implémentation 2.0. Respecte le périmètre P0 de ROADMAP.md ; P1/P2 sont backlog explicite. Ne déclare pas les fonctions P1 implémentées si elles ne le sont pas.
 
 Travaille par tranches verticales, en exécutant tests et lint après chacune :
 

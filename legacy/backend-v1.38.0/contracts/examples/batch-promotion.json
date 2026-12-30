@@ -1,0 +1,11 @@
+{
+  "batch_id": "7d3d9ea13e9c4ba2a99f15a82cf49b7a",
+  "session_id": 42,
+  "strategy": "revision",
+  "superseded_segment_count": 94,
+  "new_segment_count": 87,
+  "revision": 2,
+  "dry_run": false,
+  "created_segment_ids": [1001,1002,1003],
+  "promoted": true
+}

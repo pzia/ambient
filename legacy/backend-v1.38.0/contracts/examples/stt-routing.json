@@ -1,0 +1,20 @@
+{
+  "mode": "hybrid",
+  "active_route": "overflow-provider",
+  "reason": "backlog-threshold",
+  "thresholds": {
+    "offload_after_audio_seconds": 45.0,
+    "offload_after_oldest_seconds": 30.0,
+    "recover_below_audio_seconds": 10.0
+  },
+  "backlog": {
+    "pending_chunks": 1,
+    "pending_audio_seconds": 20.0,
+    "running_chunks": 1,
+    "running_audio_seconds": 30.0,
+    "work_audio_seconds": 50.0,
+    "oldest_pending_age_seconds": 12.4,
+    "oldest_pending_at": "2026-09-03T14:00:00+00:00"
+  },
+  "overflow_config_error": null
+}

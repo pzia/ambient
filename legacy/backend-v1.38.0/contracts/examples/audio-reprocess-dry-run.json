@@ -1,0 +1,26 @@
+{
+  "dry_run": true,
+  "plan": {
+    "session_id": 12,
+    "archive_ids": [
+      5
+    ],
+    "processing": "full",
+    "strategy": "replace",
+    "range_start_ms": 60000,
+    "range_end_ms": 120000,
+    "effective_range": {
+      "start_ms": 60000,
+      "end_ms": 120000
+    },
+    "affected_segment_ids": [
+      120,
+      121,
+      122
+    ],
+    "affected_segment_count": 3,
+    "destructive": true,
+    "will_add_segments": true,
+    "will_update_speakers": true
+  }
+}

@@ -1,0 +1,42 @@
+# Mémoire technique d'Ambient — non distribuée avec le nouveau produit
+
+Ce répertoire est destiné à accélérer le développement d'Ambient 2.0 et à donner du contexte aux agents Codex. Il ne contient pas la nouvelle application. Les exigences dans `docs/` et les instructions de la racine `AGENTS.md` priment sur toute documentation ancienne.
+
+## Provenance et intégrité
+
+Les 451 fichiers de référence (3 589 741 octets) ont été extraits des deux archives source mises à disposition par le mainteneur. Chaque fichier sélectionné a été comparé octet par octet à son archive d'origine ; les empreintes des blobs Git ont également été vérifiées. Les versions sont celles des archives (certains titres README historiques sont en retard sur leur propre version).
+
+| Source | Fichiers sélectionnés | SHA-256 de l'archive source (archive non incluse) |
+| --- | ---: | --- |
+| ambient-transcriber-v1.38.0.zip | 346 | `2a38d504d2d75965dda74263184c7c92e257eb34ccd0d9f234422d322cc7fb43` |
+| ambient-transcriber-ui-v0.38.0-project.zip | 105 | `942d5fc34249c3a6d2612c8dc3d300bf50fa708ba6f12f96532913fa9bf4e7c4` |
+
+Le contrat API v1.29.0 est inclus dans `backend-v1.38.0/contracts/` ; on ne duplique pas les autres copies historiques du contrat. Les fichiers sont stockés en texte, lisibles et recherchables, plutôt que sous forme de ZIP. Les modes exécutables ne sont pas reproduits.
+
+## Navigation pour le développement
+
+| Sujet | Références historiques à examiner (et tester avant réutilisation) |
+| --- | --- |
+| Capture PipeWire et provenance | [audio.py](backend-v1.38.0/src/ambient_transcriber/audio.py), [streams.py](backend-v1.38.0/src/ambient_transcriber/streams.py), [daemon_capture.py](backend-v1.38.0/src/ambient_transcriber/daemon_capture.py) |
+| VAD et regroupement ASR | [vad.py](backend-v1.38.0/src/ambient_transcriber/vad.py), [asr_buffer.py](backend-v1.38.0/src/ambient_transcriber/asr_buffer.py), [hallucination_guard.py](backend-v1.38.0/src/ambient_transcriber/hallucination_guard.py) |
+| STT, fournisseurs, benchmark | [stt_backends.py](backend-v1.38.0/src/ambient_transcriber/stt_backends.py), [stt_selection.py](backend-v1.38.0/src/ambient_transcriber/stt_selection.py), [providers.py](backend-v1.38.0/src/ambient_transcriber/providers.py), [reference_benchmark.py](backend-v1.38.0/src/ambient_transcriber/reference_benchmark.py) |
+| Sessions, reprise et lots | [daemon_sessions.py](backend-v1.38.0/src/ambient_transcriber/daemon_sessions.py), [batch.py](backend-v1.38.0/src/ambient_transcriber/batch.py), [daemon_batch.py](backend-v1.38.0/src/ambient_transcriber/daemon_batch.py), [persistence/batch_progress.py](backend-v1.38.0/src/ambient_transcriber/persistence/batch_progress.py) |
+| Stockage, rétention, migration | [storage.py](backend-v1.38.0/src/ambient_transcriber/storage.py), [persistence/schema.py](backend-v1.38.0/src/ambient_transcriber/persistence/schema.py), [retention.py](backend-v1.38.0/src/ambient_transcriber/retention.py), [data_migration.py](backend-v1.38.0/src/ambient_transcriber/data_migration.py) |
+| Locuteurs et corrections | [diarization.py](backend-v1.38.0/src/ambient_transcriber/diarization.py), [speaker_recognition.py](backend-v1.38.0/src/ambient_transcriber/speaker_recognition.py), [voiceprints.py](backend-v1.38.0/src/ambient_transcriber/voiceprints.py), [segment_corrections.py](backend-v1.38.0/src/ambient_transcriber/segment_corrections.py) |
+| Diagnostic, installation, update et ancien cleanup | [doctor.py](backend-v1.38.0/src/ambient_transcriber/doctor.py), [verification.py](backend-v1.38.0/src/ambient_transcriber/verification.py), [config](backend-v1.38.0/config/), [scripts](backend-v1.38.0/scripts/), [unités systemd historiques](backend-v1.38.0/systemd/) |
+| REST et UI | [contrat OpenAPI historique](backend-v1.38.0/contracts/openapi.json), [CCR et exigences anciennes](backend-v1.38.0/contracts/change-requests/), [UI : API](ui-v0.38.0/src/api.js), [composants fonctionnels](ui-v0.38.0/src/features/) |
+| Tests de régression | [Backend](backend-v1.38.0/tests/), [Frontend](ui-v0.38.0/tests/) |
+| Documentation et décisions | [Backend](backend-v1.38.0/docs/), [Frontend](ui-v0.38.0/docs/) |
+
+## Règles d'utilisation
+
+- Consulter les composants par fonctionnalité, réutiliser les principes, implémentations et cas de tests pertinents après audit ; ne pas migrer en bloc l'ancien daemon HTTP, la base, la configuration, le frontend JS ou les installateurs.
+- Établir la correspondance avec la nouvelle architecture et les tests P0. Le contrat REST historique n'impose ni la conservation des 109 opérations ni la compatibilité ascendante de l'API.
+- Ne pas exécuter les scripts historiques sur une installation réelle. Construire, tester et distribuer la nouvelle version hors de `legacy/`. Prévoir une exclusion explicite de ce répertoire dans les builds, tests, paquets et releases.
+- Le backend historique fournit une [licence MIT](backend-v1.38.0/LICENSE), conservée telle quelle. Aucune licence autonome n'a été trouvée dans le projet UI fourni ; vérifier les droits et la licence de la nouvelle distribution avant de réutiliser ou redistribuer du code UI. L'autorisation du mainteneur de publier cette mémoire n'est pas une nouvelle licence open-source.
+- Les snapshots ne sont pas un produit prêt à exécuter : certains artefacts que les anciens scripts attendent ont volontairement été retirés. Pas de dépendances runtime sur ces fichiers.
+- Ce dépôt est public. Aucun dump SQLite, audio, transcript utilisateur, empreinte vocale, configuration personnelle, secret, modèle ou log d'audit n'a été sélectionné. Une recherche de motifs usuels de secrets dans les fichiers retenus a été effectuée ; elle ne constitue pas un audit de sécurité exhaustif.
+
+## Éléments volontairement écartés
+
+Les autres archives ZIP, releases historiques encapsulées, copies répétées des contrats et handoffs anciens, workflow multi-dépôts obsolète, `dist/`, catalogues UI générés, images de marque, bytecode, caches et journaux d'audit restent hors de Git. Le contrat REST, les CCR, les types, les exemples et les tests nécessaires à la compréhension ont été conservés dans le backend. Les exemples et scripts anciens peuvent contenir des chemins illustratifs : ce ne sont pas des chemins à purger sans validation.

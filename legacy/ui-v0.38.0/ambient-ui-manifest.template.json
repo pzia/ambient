@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "ambient-transcriber-ui",
+  "ui_version": "0.38.0",
+  "api": {
+    "major": 1,
+    "minimum": "1.29.0"
+  },
+  "entrypoint": "index.html",
+  "version": "0.38.0"
+}

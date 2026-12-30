@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "provider_name": "main",
+      "service": "stt",
+      "period": null,
+      "unit": "requests",
+      "used": 91,
+      "limit": 100,
+      "remaining": 9,
+      "resets_at": "2026-09-01T14:00:00+00:00",
+      "status": "warning",
+      "provenance": "response_headers",
+      "freshness_at": "2026-09-01T13:00:00+00:00",
+      "provider_block_kind": null
+    },
+    {
+      "provider_name": "main",
+      "service": "llm",
+      "period": null,
+      "unit": null,
+      "used": null,
+      "limit": null,
+      "remaining": null,
+      "resets_at": null,
+      "status": "unknown",
+      "provenance": "unavailable",
+      "freshness_at": null,
+      "provider_block_kind": null
+    }
+  ]
+}

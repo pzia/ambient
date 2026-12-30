@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+build/
+dist/
+*.egg-info/
+.env
+*.sqlite3
+*.wav
+*.mp3
+*.m4a
+verification-*.json

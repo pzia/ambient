@@ -1,0 +1,15 @@
+{
+  "id": "arp_01JEXAMPLE",
+  "session_id": 42,
+  "state": "cancelled",
+  "progress": 0.61,
+  "cancel_requested_at": "2026-09-03T12:30:00Z",
+  "cancelled_at": "2026-09-03T12:30:03Z",
+  "result": {
+    "created_segment_ids": [],
+    "duplicate_segment_ids": [],
+    "superseded_segment_ids": [],
+    "updated_segment_ids": [],
+    "warnings": ["job_cancelled_by_user"]
+  }
+}

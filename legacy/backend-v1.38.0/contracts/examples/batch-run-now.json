@@ -1,0 +1,13 @@
+{
+  "id": "batch-run-now-example",
+  "session_id": 42,
+  "state": "pending",
+  "run_now": true,
+  "bypassed_guards": [
+    "schedule_window",
+    "live_session_open",
+    "processing_queue_busy"
+  ],
+  "accepted": true,
+  "reused": false
+}

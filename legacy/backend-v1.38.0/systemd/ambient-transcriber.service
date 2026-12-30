@@ -1,0 +1,26 @@
+[Unit]
+Description=Ambient Transcriber - daemon continu PipeWire
+Documentation=file:%h/.local/share/ambient-transcriber/current/README.md
+After=pipewire.service pipewire-pulse.service wireplumber.service
+Wants=pipewire.service pipewire-pulse.service wireplumber.service
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/ambient-transcriber/secrets.env
+ExecStart=%h/.local/bin/ambient-transcriber run
+Restart=on-failure
+RestartSec=5
+# Keep the local HTTP/UI process responsive when STT saturates the CPU.
+Nice=5
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/ambient-transcriber/data %t/ambient-transcriber
+RuntimeDirectory=ambient-transcriber
+RuntimeDirectoryMode=0700
+UMask=0077
+
+[Install]
+WantedBy=default.target
