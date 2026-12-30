@@ -1,0 +1,9 @@
+{
+  "uuid": "ambient-applet@ambient",
+  "name": "Ambient",
+  "description": "Indicateur Ambient : état Record/Live, commandes rapides et ouverture de l'interface",
+  "version": 1,
+  "shell-version": ["48", "49", "50"],
+  "url": "https://github.com/pzia/ambient",
+  "gettext-domain": "ambient-applet"
+}
