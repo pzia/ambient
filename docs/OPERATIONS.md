@@ -59,14 +59,23 @@ Les archives historiques mentionnaient ~/.config/ambient-transcriber, ~/.local/s
 
 Une version produit SemVer. Pour initialisation documentaire aucune release n'est publiée. Release taggée CI avec artefact backend+UI+contrat et dépendances/model registry verrouillés, checksum et provenance vérifiable (attestation/signature selon mécanisme retenu), changelog, sources/licences. Le client ne tire pas la branche main non vérifiée.
 
-ambient update :
-1. Lire dernière release stable (canal prerelease explicite), comparer versions, verrouiller l'update.
-2. Télécharger artefact et vérifier checksum/provenance, arch/x86_64 et compat Ubuntu/Python, espace libre, extraction sûre sans traversal/symlinks dangereux.
-3. Stage release + environnement de dépendances isolé ; vérifier installation et import avant bascule. Ne pas modifier venv en cours.
-4. Enregistrer états Record/Live, services, config, jobs. Arrêter proprement, établir snapshot technique cohérent DB/config strictement nécessaire au rollback (distinct des sauvegardes utilisateur), effectuer migrations.
-5. Bascule atomique du lien current, restart et vérification (doctor/health, contrat, migration, services). Configuration et données courantes conservées.
-6. Si échec, rollback code + environnement + DB/config compatible, état service restauré ; éviter toute perte de données nouvellement saisies, bloquer mutation pendant la fenêtre de validation. Rapport précis. Si rollback impossible, conserver snapshot et arrêter en état sûr.
-7. Nettoyer staging et snapshot temporaire selon succès ; conserver la release précédente pour retour sûr. Aucun nettoyage legacy ; locks et reprise après interruption.
+ambient update (canal `git`, défaut) :
+1. Résout la revision GitHub : `main` par défaut, ou `--ref <sha|branche|tag>`.
+2. Télécharge l'archive sources dans un répertoire temporaire, extraction sûre sans traversal.
+3. Prépare un stage isolé ; détecte les composants modifiés et compile uniquement ceux nécessaires (frontend, backend).
+4. Récupère les modèles déclarés par la source (`models/manifest.json`) avec versions, checksums SHA256 et licences.
+5. Crée une sauvegarde technique (distincte des sauvegardes utilisateur) et un snapshot SQLite cohérent.
+6. Vérifie la compatibilité du schéma SQLite (`user_version`, `sqlite_master`) ; refuse les migrations interschémas non supportées.
+7. Suspend la capture si active, arrête les services nécessaires, gère l'applet GNOME si la réinstallation l'exige.
+8. Bascule atomique du lien current, redémarre les services dans leur état initial (actifs s'ils l'étaient, arrêtés sinon), restaure l'applet si elle était active.
+9. En cas d'échec, rollback code + environnement + schéma via le snapshot ; état sûr explicite si rollback impossible.
+10. Applique la rétention des sauvegardes techniques : 3 versions antérieures maximum et 24 heures maximum, sans supprimer le snapshot du rollback en cours ni les sauvegardes utilisateur.
+
+Ancien canal releases GitHub (conservé) :
+
+```bash
+ambient update --channel release [--prerelease]
+```
 
 ## 7. CI
 
@@ -155,49 +164,33 @@ curl http://127.0.0.1:8765/api/v1/attachments/{id} \
 - PDF parsé sans exécution JavaScript (pypdf)
 - Stockage dans la table `runtime` (compatible updater)
 
-## 8. Passer de l’alpha.1 installée à l’alpha.2 depuis les sources
+## 8. Passer de l’alpha.1 installée à l’alpha.2
 
-Ce parcours est réservé à un checkout de confiance sur Ubuntu 26.04, Python 3.14 et Node 24. Il ne nécessite ni tag ni téléchargement d’une release. Ne pas utiliser `install.sh` pour remplacer une installation existante. Pour une nouvelle installation, suivre le README.
+Le déploiement desde les sources se fait avec la commande unique `ambient update`.
 
-1. Suspendre **Enregistrer**. Vérifier que les modifications sont enregistrées, que la file est vide et que `pending_clips` vaut zéro. Fermer les onglets Ambient. Laisser les services API et cœur actifs. Si une applet est en cours, l’arrêter avec `systemctl --user stop ambient-applet`. Garder les variables XDG de l’installation initiale.
-2. Depuis le terminal Bash du compte habituel, sans sudo, vérifier le montage et l’état initial. Utiliser un disque de confiance. La sauvegarde contient des textes privés. Cette procédure ne copie ni pistes ni pièces jointes.
+1. Suspendre **Enregistrer**. Vérifier que les modifications sont enregistrées, que la file est vide et que `pending_clips` vaut zéro. Fermer les onglets Ambient. Garder les variables XDG de l’installation initiale.
 
 ```bash
 ambient version
 ambient doctor --deep --json
-df -h "$HOME"
-mountpoint -q "/run/media/$USER/KDATAS" && echo "KDATAS monté"
 ```
 
-3. Après la fusion de la PR, relever son SHA de fusion complet sur GitHub. Le bloc suivant demande ce SHA et fonctionne aussi depuis le checkout détaché de l’alpha.1. Il refuse les modifications locales. Avec NVM, lancer `nvm use 24` avant le bloc.
+2. Lancer la mise à jour vers la revision souhaitée (SHA de fusion, branche ou tag) :
 
 ```bash
-(
-  set -eu
-  umask 077
-  disk="/run/media/$USER/KDATAS"
-  mountpoint -q "$disk"
-  cd "$disk/Work/ambient-v2"
-  test -z "$(git status --porcelain)"
-  git fetch origin refs/heads/main:refs/remotes/origin/main
-  read -r -p "SHA GitHub de fusion alpha.2 : " revision
-  [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-  git merge-base --is-ancestor "$revision" origin/main
-  git switch --detach "$revision"
-  (cd frontend && npm ci && npm run build)
-  base="${XDG_DATA_HOME:-$HOME/.local/share}/ambient"
-  test "$(ambient version)" = 2.0.0-alpha.1
-  mountpoint -q "$disk"
-  mkdir -p "$disk/Ambient-2/backups"
-  zip="$disk/Ambient-2/backups/avant-alpha2-$(date +%Y%m%d-%H%M%S).zip"
-  UV_PYTHON=3.14 PYTHONPATH=. "$base/current/.venv/bin/python" -s -P \
-    -m deploy.from_source --backup "$zip"
-)
+ambient update --ref <sha-de-fusion-alpha2>
 ```
 
-Le script construit un environnement distinct sur le SSD, vérifie le schéma SQLite et teste la restauration du ZIP dans un espace temporaire. Il conserve les données, réglages, modèles et la version précédente. Il utilise le verrou et le mécanisme de bascule de l’updater. Un échec du contrôle de l’API entraîne un retour automatique. Après interruption, reprendre le bloc avec une nouvelle destination pour le ZIP. L’applet facultative n’est ni installée comme service supplémentaire ni activée par cette commande.
+Sans `--ref`, `ambient update` déploie `main`. La commande :
+- télécharge les sources dans un stage isolé,
+- compile uniquement les composants modifiés,
+- récupère les modèles déclarés avec checksums et licences,
+- crée une sauvegarde technique et un snapshot SQLite,
+- vérifie la compatibilité du schéma,
+- suspend la capture, bascule atomiquement, redémarre les services dans leur état initial,
+- retourne automatiquement en arrière en cas d’échec.
 
-4. Vérifier `2.0.0-alpha.2`, deux services actifs, une base intègre, Tiny disponible, puis rouvrir l’interface et contrôler les anciennes sessions ainsi que le volume d’archives dans les réglages.
+3. Vérifier `2.0.0-alpha.2`, deux services actifs, une base intègre, Tiny disponible, puis rouvrir l’interface et contrôler les anciennes sessions ainsi que le volume d’archives dans les réglages.
 
 ```bash
 ambient version
@@ -206,25 +199,10 @@ ambient doctor --deep --json
 ambient open
 ```
 
-5. Pour revenir à l’installation initiale alpha.1 après une bascule réussie, suspendre la capture, fermer les onglets et arrêter l’applet si elle tourne. Le bloc refuse une autre version initiale ou une mise à jour inachevée. Il change uniquement le code et son environnement. Conserver le ZIP, ne pas restaurer une ancienne base par-dessus les nouvelles corrections.
+5. Pour revenir à l’installation initiale après une bascule réussie, suspendre la capture et fermer les onglets. La version précédente est conservée dans `releases/`. Le retour arrière restaure le code, l’environnement, les services et le schéma via le snapshot technique. Ne pas restaurer une ancienne base par-dessus les nouvelles corrections.
 
 ```bash
-(
-  set -eu
-  base="${XDG_DATA_HOME:-$HOME/.local/share}/ambient"
-  exec 9>"$base/update.lock"
-  flock -n 9
-  test ! -e "$base/.update-pending"
-  test "$(ambient version)" = 2.0.0-alpha.2
-  test "$("$base/releases/initial/launcher" version)" = 2.0.0-alpha.1
-  ln -s "$base/releases/initial" "$base/.return-$$"
-  trap 'ambient start' EXIT
-  ambient stop
-  mv -Tf "$base/.return-$$" "$base/current"
-  sync -f "$base"
-)
-ambient version
-ambient doctor --deep --json
+ambient update --ref <sha-de-la-version-initiale>
 ```
 
 ## 9. Vérifier la continuité et la latence de l’alpha.2
