@@ -35,9 +35,11 @@ def main():
 
         return update("--prerelease" in args)
     if cmd == "core":
-        from . import archive, audio, jobs, providers
+        from . import archive, audio, jobs, providers, spool
 
         signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+        if spool.recover():
+            print('{"error":"SPOOL.PENDING"}', flush=True)
         for task in (jobs.run, archive.run, providers.run):
             threading.Thread(target=task, daemon=True).start()
         audio.capture()

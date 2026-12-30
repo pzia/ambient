@@ -1,17 +1,15 @@
-import hashlib
 import json
-import os
 import shutil
 import subprocess as sp
 import threading
 import time
 import uuid
-import wave
 from datetime import UTC, datetime
 
+from . import spool
 from .config import AudioConfig
 from .core import create
-from .live import Preview, conversation
+from .live import Preview
 from .store import db, root, settings
 from .vad import EnergyVADSegmenter
 
@@ -35,41 +33,7 @@ def room():
 def save(pcm, source, start, sid=None, aid=None):
     if not room():
         raise OSError("STORAGE.FULL")
-    aid = aid or uuid.uuid4().hex
-    path = root() / "hot" / aid
-    with path.open("xb") as f:
-        with wave.open(f, "wb") as w:
-            w.setparams((1, 2, 16000, 0, "NONE", ""))
-            w.writeframes(pcm)
-        f.flush()
-        os.fsync(f.fileno())
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    ms = len(pcm) // 32
-    with db(True) as d:
-        if sid is None:
-            sid = conversation(d, start)
-            d.execute(
-                "update sessions set active=max(active,?) where id=?",
-                (start + ms / 1000, sid),
-            )
-        duplicate = d.execute(
-            "select 1 from assets where sid=? and sha=? and abs(start-?)<1",
-            (sid, sha, start),
-        ).fetchone()
-        d.execute(
-            "insert into assets(id,sid,source,start,ms,sha) values(?,?,?,?,?,?)",
-            (aid, sid, source, start, ms, sha),
-        )
-        if (
-            not duplicate
-            or d.execute("select 1 from ops where oid=?", ("audio:" + aid,)).fetchone()
-        ):
-            for profile in settings(d).profiles:
-                d.execute(
-                    "insert or ignore into jobs(asset,profile) values(?,?)",
-                    (aid, profile),
-                )
-    return sid
+    return spool.save(pcm, source, start, sid, aid or uuid.uuid4().hex)
 
 
 def decode(file):

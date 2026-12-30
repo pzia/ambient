@@ -1,0 +1,193 @@
+"""Recoverable handoff from capture/import to the SQLite job queue."""
+
+import fcntl
+import hashlib
+import io
+import os
+import re
+import sqlite3
+import wave
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .live import conversation
+from .store import db, root, settings
+
+
+class Clip(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
+    version: Literal[1] = 1
+    aid: str = Field(pattern="^[0-9a-f]{32}$")
+    sid: int | None
+    source: str
+    start: float
+    ms: int = Field(ge=0)
+    sha: str = Field(pattern="^[0-9a-f]{64}$")
+    profiles: list[Literal["tiny", "nano", "2b"]]
+
+
+@contextmanager
+def directory(path: Path, lock: bool = False):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if lock:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def write(path: Path, data: bytes):
+    with path.open("xb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def save(pcm, source, start, sid, aid):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes(pcm)
+    data = buf.getvalue()
+    with db() as d:
+        profiles = settings(d).profiles
+    clip = Clip(
+        aid=aid,
+        sid=sid,
+        source=source,
+        start=start,
+        ms=len(pcm) // 32,
+        sha=hashlib.sha256(data).hexdigest(),
+        profiles=profiles,
+    )
+    folder = root() / "hot" / ("pending-" + clip.aid)
+    folder.mkdir(mode=0o700)
+    with directory(folder, True) as fd, directory(folder.parent) as parent:
+        os.fsync(parent)
+        write(folder / "clip.json", clip.model_dump_json().encode())
+        os.fsync(fd)
+        write(folder / "audio.wav", data)
+        os.fsync(fd)
+        return publish(folder, clip, parent)
+
+
+def register(clip: Clip):
+    with db(True) as d:
+        existing = d.execute(
+            "select sid,sha from assets where id=?", (clip.aid,)
+        ).fetchone()
+        if existing:
+            if existing["sha"] != clip.sha:
+                raise ValueError("SPOOL.CONFLICT")
+            return existing["sid"]
+        sid = clip.sid
+        preview = d.execute(
+            "select sid from ops where oid=?", ("audio:" + clip.aid,)
+        ).fetchone()
+        if sid is None:
+            sid = preview[0] if preview else conversation(d, clip.start)
+            d.execute(
+                "update sessions set active=max(coalesce(active,?),?) where id=?",
+                (clip.start, clip.start + clip.ms / 1000, sid),
+            )
+        duplicate = d.execute(
+            "select 1 from assets where sid=? and sha=? and abs(start-?)<1",
+            (sid, clip.sha, clip.start),
+        ).fetchone()
+        d.execute(
+            "insert into assets(id,sid,source,start,ms,sha) values(?,?,?,?,?,?)",
+            (clip.aid, sid, clip.source, clip.start, clip.ms, clip.sha),
+        )
+        if not duplicate or preview:
+            d.executemany(
+                "insert or ignore into jobs(asset,profile) values(?,?)",
+                [(clip.aid, p) for p in clip.profiles],
+            )
+        return sid
+
+
+def acknowledge(folder: Path, parent: int):
+    # A crash here can leave either file. The committed row is authoritative.
+    for name in ("audio.wav", "clip.json"):
+        (folder / name).unlink(missing_ok=True)
+    folder.rmdir()
+    os.fsync(parent)
+
+
+def publish(folder: Path, clip: Clip, parent: int):
+    wav = folder / "audio.wav"
+    target = folder.parent / clip.aid
+    if (
+        wav.is_symlink()
+        or not wav.is_file()
+        or hashlib.sha256(wav.read_bytes()).hexdigest() != clip.sha
+    ):
+        raise ValueError("SPOOL.CHECKSUM")
+    # Never replace an unrelated file. The additional name costs no audio copy.
+    try:
+        os.link(wav, target, follow_symlinks=False)
+    except FileExistsError:
+        if target.is_symlink() or not target.samefile(wav):
+            raise
+    os.fsync(parent)
+    sid = register(clip)
+    acknowledge(folder, parent)
+    return sid
+
+
+def recover():
+    hot = root() / "hot"
+    pending = []
+    with directory(hot) as parent:
+        for folder in hot.glob("pending-*"):
+            if not re.fullmatch("pending-[a-f0-9]{32}", folder.name):
+                continue
+            try:
+                with directory(folder, True):
+                    aid = folder.name[8:]
+                    with db() as d:
+                        row = d.execute(
+                            "select sha,volume from assets where id=?", (aid,)
+                        ).fetchone()
+                    manifest = folder / "clip.json"
+                    if manifest.is_symlink():
+                        raise ValueError
+                    if row and not (folder / "audio.wav").exists():
+                        acknowledge(folder, parent)
+                        continue
+                    clip = Clip.model_validate_json(manifest.read_bytes())
+                    if clip.aid != aid:
+                        raise ValueError
+                    if row:
+                        wav = folder / "audio.wav"
+                        if (
+                            row[0] != clip.sha
+                            or wav.is_symlink()
+                            or hashlib.sha256(wav.read_bytes()).hexdigest() != clip.sha
+                        ):
+                            raise ValueError
+                        # A missing local link can be reconstructed from the
+                        # pending inode. Never resurrect a purged or moved clip.
+                        if row["volume"] == "":
+                            publish(folder, clip, parent)
+                        else:
+                            acknowledge(folder, parent)
+                    else:
+                        pending.append((folder, clip))
+            except (ValueError, OSError, sqlite3.Error):
+                continue
+        for folder, clip in sorted(pending, key=lambda item: item[1].start):
+            try:
+                with directory(folder, True):
+                    publish(folder, clip, parent)
+            except (ValueError, OSError, sqlite3.Error):
+                continue
+    return pending_count()
+
+
+def pending_count():
+    return sum(1 for _ in (root() / "hot").glob("pending-*"))

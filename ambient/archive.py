@@ -6,6 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from . import spool
 from .audio import room
 from .store import db, root, rows, settings
 
@@ -118,6 +119,8 @@ def maintain():
 def run():
     while True:
         try:
+            if spool.pending_count():
+                spool.recover()
             maintain()
         except OSError:
             print('{"error":"STORAGE.WRITE"}', flush=True)

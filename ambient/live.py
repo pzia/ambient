@@ -15,8 +15,8 @@ slot = threading.BoundedSemaphore(1)
 
 def conversation(d, start):
     r = d.execute(
-        "select id from sessions where active>? order by active desc limit 1",
-        (start - 300,),
+        "select id from sessions where active>? and active<? order by active desc limit 1",
+        (start - 300, start + 300),
     ).fetchone()
     return r[0] if r else create(d, active=start)
 

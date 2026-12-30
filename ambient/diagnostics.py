@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 import time
 
-from . import archive, audio, jobs
+from . import archive, audio, jobs, spool
 from .store import db, rows, settings
 
 
@@ -21,6 +21,7 @@ def doctor(deep=False):
         version="2.0.0-alpha.1",
         sqlite=sqlite3.sqlite_version,
         integrity=integrity,
+        pending_clips=spool.pending_count(),
         space=audio.room(),
         ffmpeg=bool(shutil.which("ffmpeg")),
         sources=len(audio.sources()),
