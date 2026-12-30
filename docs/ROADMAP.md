@@ -1,5 +1,7 @@
 # Feuille de route et critères d'acceptation
 
+Pour les critères bloquants de la première alpha, voir [la décision de validation](VALIDATION_ALPHA.md). Les contrôles dans la fenêtre sont P0 et l’applet GNOME permanente est P1.
+
 ## 1. Livraison visée
 
 v2.0.0-alpha.1 : première tranche verticale réellement utilisable, installable et testable sur Ubuntu 26.04, CPU 16 Go, en français. Préversion non stable. L'objectif est de valider la continuité capture -> transcription -> édition -> persistance -> REST/MCP, puis les traitements opportunistes. Il ne faut pas livrer une coquille UI ou un benchmark fictif.

@@ -1,0 +1,290 @@
+import asyncio
+import json
+import subprocess
+import uuid
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, StrictBool
+
+from . import archive, audio, core, providers
+from .access import authorize
+from .config import Settings
+from .diagnostics import doctor
+from .store import db, rows, settings
+
+app = FastAPI(version="2.0.0-alpha.1", title="Ambient")
+P = "/api/v1"
+URL = "http://127.0.0.1:8765"
+
+
+class ImportLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"].rstrip("/") != P + "/import":
+            return await self.app(scope, receive, send)
+        remaining = (
+            audio.MAX_INPUT + 65536
+        )  # multipart envelope, file checked separately
+
+        async def bounded():
+            nonlocal remaining
+            message = await receive()
+            remaining -= len(message.get("body", b""))
+            if remaining < 0:
+                raise HTTPException(413)
+            return message
+
+        await self.app(scope, bounded, send)
+
+
+app.add_middleware(ImportLimit)
+
+
+@app.middleware("http")
+async def guard(req: Request, next_call):
+    rid = uuid.uuid4().hex
+    if req.headers.get("host") != URL[7:] or req.headers.get("origin", URL) != URL:
+        return JSONResponse({}, 403)
+    if req.url.path.startswith(P):
+        code = authorize(
+            req.method, req.url.path[len(P) :], req.headers.get("authorization", "")
+        )
+        if code != 200:
+            return JSONResponse({}, code)
+    try:
+        r = await next_call(req)
+    except Exception:
+        print(json.dumps(dict(id=rid, error="API.INTERNAL")), flush=True)
+        return JSONResponse({"id": rid}, 500)
+    r.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "X-Request-ID": rid,
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src blob:; frame-ancestors 'none'",
+        }
+    )
+    return r
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    return JSONResponse({"error": "Paramètres invalides"}, 422)
+
+
+@app.exception_handler(KeyError)
+async def missing(request, exc):
+    return JSONResponse({}, 404)
+
+
+@app.get(P + "/status")
+def status() -> dict:
+    return doctor()
+
+
+@app.get(P + "/settings")
+def config() -> Settings:
+    with db() as d:
+        return settings(d)
+
+
+@app.get(P + "/devices")
+def devices() -> dict:
+    return dict(sources=audio.sources(), volumes=list(archive.volumes()))
+
+
+@app.put(P + "/settings")
+def configure(c: Settings) -> Settings:
+    with db(True) as d:
+        d.execute("update config set value=?", (c.model_dump_json(),))
+    return c
+
+
+class CaptureToggle(BaseModel):
+    enabled: StrictBool
+
+
+@app.put(P + "/capture/record")
+def set_record(t: CaptureToggle) -> bool:
+    with db(True) as d:
+        d.execute(
+            "update config set value=json_set(value,'$.record',?) where id=1",
+            (t.enabled,),
+        )
+    return t.enabled
+
+
+@app.put(P + "/capture/live")
+def set_live(t: CaptureToggle) -> bool:
+    with db(True) as d:
+        d.execute(
+            "update config set value=json_set(value,'$.live',?) where id=1",
+            (t.enabled,),
+        )
+    return t.enabled
+
+
+@app.get(P + "/sessions")
+def listing(q: str = "", offset: int = 0) -> list[dict]:
+    sql = "select id,title,rev,pin,active,created from sessions"
+    params = []
+    if q:
+        sql += " where id in (select rowid from search where search match ?)"
+        params.append('"' + q.replace('"', '""') + '"')
+    with db() as d:
+        return rows(
+            d, sql + " order by id desc limit 100 offset ?", *params, max(offset, 0)
+        )
+
+
+@app.post(P + "/sessions")
+def new() -> int:
+    with db(True) as d:
+        return core.create(d)
+
+
+@app.post(P + "/import")
+def ingest(file: UploadFile) -> int:
+    if not (file.content_type or "").startswith("audio/"):
+        raise HTTPException(415)
+    try:
+        return audio.decode(file.file)
+    except audio.Oversized:
+        raise HTTPException(413) from None
+    except (ValueError, subprocess.SubprocessError):
+        raise HTTPException(422) from None
+
+
+@app.get(P + "/sessions/{sid}")
+def get(sid: int) -> dict:
+    with db() as d:
+        return core.transcript(d, sid)
+
+
+@app.post(P + "/sessions/{sid}/speakers")
+def speaker(sid: int, alias: str) -> int:
+    with db(True) as d:
+        return core.confirm(d, sid, alias)
+
+
+@app.get(P + "/sessions/{sid}/raw")
+def raw(sid: int) -> list[dict]:
+    with db() as d:
+        return rows(
+            d,
+            "select jobs.id,asset,profile,state,tries,due,result,events from jobs join assets on assets.id=asset where sid=? order by jobs.id",
+            sid,
+        )
+
+
+@app.post(P + "/jobs/{jid}/{action}")
+def control_job(jid: int, action: Literal["cancel", "retry"]) -> str:
+    with db(True) as d:
+        try:
+            return core.control_job(d, jid, action)
+        except core.Conflict:
+            raise HTTPException(409, "État incompatible") from None
+
+
+@app.put(P + "/sessions/{sid}/pin")
+def pin(sid: int, value: bool) -> bool:
+    with db(True) as d:
+        core.session(d, sid)
+        d.execute("update sessions set pin=? where id=?", (value, sid))
+    return value
+
+
+@app.get(P + "/audio/{aid}")
+def preview(aid: str):
+    with db() as d:
+        if settings(d).record:
+            raise HTTPException(409, "Suspendre la capture pour écouter")
+        a = d.execute("select * from assets where id=?", (aid,)).fetchone()
+        if not a:
+            raise KeyError
+    path = archive.location(a)
+    if not path.is_file() or path.is_symlink():
+        raise KeyError
+    return FileResponse(path, media_type="audio/wav")
+
+
+@app.post(P + "/sessions/{sid}/operations")
+def edit(sid: int, e: core.Edit) -> int:
+    try:
+        with db(True) as d:
+            return core.change(d, sid, e)
+    except core.Conflict:
+        raise HTTPException(409, "Révision concurrente") from None
+
+
+def changes(sid, after):
+    with db() as d:
+        return rows(
+            d,
+            "select rev,origin,payload from ops where sid=? and rev>? order by rev limit 128",
+            sid,
+            after,
+        )
+
+
+@app.get(P + "/sessions/{sid}/events")
+async def events(sid: int, request: Request, after: int = 0):
+    async def feed(cursor):
+        while True:
+            for op in await asyncio.to_thread(changes, sid, cursor):
+                cursor = op["rev"]
+                yield f"id: {cursor}\ndata: {json.dumps(op)}\n\n"
+            yield ": ping\n\n"
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(
+        feed(int(request.headers.get("last-event-id", after))),
+        media_type="text/event-stream",
+    )
+
+
+@app.post(P + "/provider-key")
+async def key(request: Request) -> bool:
+    data = await request.body()
+    if len(data) > 4096 or not data.isascii() or b"\n" in data:
+        raise HTTPException(422)
+    with db() as d:
+        c = settings(d)
+    if not c.provider:
+        raise HTTPException(409)
+    archive.publish(providers.credentials(c.provider), data)
+    return True
+
+
+@app.get(P + "/sessions/{sid}/documents")
+def documents(sid: int) -> list[dict]:
+    with db() as d:
+        return rows(
+            d, "select * from documents where sid=? order by rev desc limit 50", sid
+        )
+
+
+@app.post(P + "/sessions/{sid}/stt/{aid}")
+def external(sid: int, aid: str) -> bool:
+    with db(True) as d:
+        if not settings(d).allow_stt:
+            raise HTTPException(403)
+        if not d.execute(
+            "select 1 from assets where sid=? and id=?", (sid, aid)
+        ).fetchone():
+            raise KeyError
+        providers.enqueue(d, sid, aid)
+    return True
+
+
+dist = Path(__file__).resolve().parents[1] / "frontend/dist"
+if dist.exists():
+    app.mount("/", StaticFiles(directory=dist, html=True))

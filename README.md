@@ -4,7 +4,47 @@
 
 Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS. Elle capture les conversations depuis PipeWire, transcrit en français avec des modèles CPU légers, permet la correction en direct ou différée dans un véritable éditeur de texte et expose ses données par REST et MCP. Elle ne contient pas de chat généraliste : les agents externes utilisent le MCP.
 
-**État du dépôt : conception initialisée, implémentation à réaliser.** La première livraison fonctionnelle visée est `v2.0.0-alpha.1`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo.
+**Préversion de développement installable, validation matérielle en attente.** La première livraison fonctionnelle visée est `v2.0.0-alpha.1`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo.
+
+## Essayer la préversion
+
+Utiliser un compte Ubuntu 26.04 x86_64 de test avec systemd utilisateur, Python 3.14, [uv](https://docs.astral.sh/uv/), la commande GitHub `gh` avec attestations et, depuis les sources, Node 24. Vérifier la provenance du code avant installation. Les démons ne téléchargent aucun modèle.
+
+```bash
+sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin
+# Depuis la racine du dépôt, omettre la ligne npm avec l'archive déjà compilée
+(cd frontend && npm ci && npm run build)
+./deploy/install.sh
+export PATH="$HOME/.local/bin:$PATH"
+ambient doctor --json
+ambient open
+```
+
+Le script installe un environnement isolé dans `$XDG_DATA_HOME/ambient/releases` (par défaut `~/.local/share/ambient/releases`), la commande et deux services utilisateur démarrés à la connexion. La capture est désactivée initialement. `ambient open` ouvre la boucle locale sur le port 8765 avec un jeton dans le fragment. Utiliser un profil de navigateur privé, ne jamais partager l’URL initiale. Vérifier l’état avec `ambient status`, consulter `ambient logs`, arrêter avec `ambient stop` ou relancer avec `ambient restart`. `ambient uninstall` désactive les unités et garde les fichiers.
+
+### Activer la transcription française
+
+Depuis les sources ou l’archive, installer explicitement les profils souhaités. Tiny nécessite Rust avec l’édition 2024 (test effectué avec 1.101.0) et un compilateur C. Prévoir plusieurs Go temporaires pour la récupération des sources. Les liens, licences et limites figurent dans [le rapport alpha](docs/ALPHA.md).
+
+```bash
+./deploy/tiny.sh
+./deploy/cohere.sh --2b  # omettre --2b pour Nano seul
+ambient doctor --deep --json
+```
+
+Dans **Réglages**, sélectionner une ou plusieurs entrées PipeWire, dont éventuellement un moniteur de sortie, les modèles et le stockage. Appliquer avant l’import ou la capture. Vérifier le consentement avant **Enregistrer**. Surveiller le nombre de flux actifs, sélectionner la conversation puis saisir les corrections directement. **Transcription** suspend ou reprend les traitements indépendamment de la capture. **Audio et versions** affiche les résultats bruts. Suspendre la capture pour écouter un extrait avec Ctrl+Espace. Ctrl+F recherche dans le document. Les lignes `! note`, `@Amélie : texte` et les tags `#suivi.des-actions` sont conservés. Une correction concurrente incompatible permet de sauver le brouillon dans une copie.
+
+Dans **Audio et versions**, annuler un travail en attente ou en cours, ou relancer un échec ou une annulation. Le modèle doit être installé et activé. Un travail annulé conserve son audio et peut donc occuper du disque jusqu’à sa relance. Une version terminée reste immuable.
+
+Par défaut, Nano et 2B attendent 15 secondes d’inactivité GNOME. Si le compteur est inaccessible, le diagnostic indique `IDLE_UNAVAILABLE`. Régler le délai à zéro pour désactiver ce seul contrôle. Les conditions d’alimentation, de CPU et de mémoire restent applicables.
+
+### Exploitation
+
+- Vérifier `pending_clips` dans `ambient doctor --json` après un redémarrage. Si le nombre persiste entre deux contrôles espacés de 15 secondes, conserver les répertoires concernés pour diagnostic local. Ils contiennent des données confidentielles.
+- Configurer le client MCP de confiance en stdio, commande absolue `~/.local/bin/ambient` (développer le tilde), argument `mcp`. Les 11 outils en lecture seule donnent accès au contenu privé via REST. Le client qui les appelle peut communiquer ce contenu à son fournisseur. Lancer uniquement avec un agent autorisé.
+- `ambient backup /chemin/neuf.zip` sauvegarde la base textuelle et les réglages sans clés ni pistes. `ambient restore /chemin/neuf.zip` exige une destination sans base. Restaurer uniquement une sauvegarde personnelle de confiance, puis lancer `ambient setup` dans cette racine. Les consentements distants et l’enregistrement sont désactivés dans la copie. Le ZIP reste confidentiel.
+- `ambient support-bundle /chemin/diagnostic.zip` crée le rapport local. `ambient update` suit les versions stables attestées, `ambient update --prerelease` inclut les préversions. Aucune release n’est créée par l’installation. Ne pas essayer la mise à jour sur le poste réel avant validation.
+- Nettoyage historique autonome et volontaire, procédure et limites dans [ALPHA.md](docs/ALPHA.md#nettoyage-historique). Ne jamais le lancer pour installer ou mettre à jour.
 
 ## Prérequis cibles
 
@@ -34,4 +74,4 @@ Les exemples sont fictifs. Il est interdit de committer des transcriptions réel
 
 Python moderne (3.14 à valider), FastAPI et Pydantic, SQLite/FTS5, workers natifs Rust/C++/ONNX, PipeWire et FFmpeg, SDK MCP Python, Vue 3 + TypeScript + Vite + CodeMirror 6. Les choix précis des runtimes STT seront validés sur le poste cible, pas déduits des seules déclarations des modèles.
 
-Une licence de distribution doit être confirmée par le mainteneur avant publication du code ; le backend historique indiquait MIT. La réutilisation des composants et modèles tiers reste soumise à leurs licences respectives.
+Le code original Ambient est sous [licence MIT](LICENSE), y compris les contributions historiques dont le mainteneur détient les droits. Les composants tiers conservent leurs licences propres. Voir [la matrice de provenance et les critères de validation](docs/VALIDATION_ALPHA.md).

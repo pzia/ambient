@@ -1,0 +1,766 @@
+<script setup lang="ts">
+import { ref, onMounted } from "vue";
+import { basicSetup, EditorView } from "codemirror";
+import { keymap } from "@codemirror/view";
+import { Transaction } from "@codemirror/state";
+import createClient from "openapi-fetch";
+import type { paths, components } from "./schema";
+const secret = ref(""),
+  documents = ref<any[]>([]);
+const baseUrl = "/api/v1";
+if (location.hash) {
+  sessionStorage.token = location.hash.slice(1);
+  history.replaceState(null, "", "/");
+}
+const headers = { Authorization: "Bearer " + sessionStorage.token };
+const client = createClient<paths>({ baseUrl: location.origin, headers });
+async function request(path: string, method = "GET", body?: any) {
+  const r = await fetch(baseUrl + path, {
+    method,
+    headers: {
+      ...headers,
+      ...(body instanceof FormData
+        ? {}
+        : { "Content-Type": "application/json" }),
+    },
+    body: body instanceof FormData ? body : JSON.stringify(body),
+  });
+  if (!r.ok) throw Error(String(r.status));
+  return r.json();
+}
+const list = ref<any[]>([]),
+  doc = ref<any>(),
+  cfg = ref<any>(),
+  devices = ref<any>(),
+  health = ref<any>(),
+  query = ref(""),
+  state = ref(""),
+  panel = ref(false),
+  nav = ref(true),
+  host = ref<HTMLElement>(),
+  message = ref(""),
+  raw = ref<any[]>([]),
+  audio = ref("");
+let view: EditorView,
+  controller: AbortController,
+  rev = 0,
+  shadow = "",
+  busy = false,
+  blocked = false,
+  timer: number;
+type Edit = components["schemas"]["Edit"];
+let pending: Edit | undefined;
+function diff(a: string, b: string): Edit {
+  const x = Array.from(a),
+    y = Array.from(b);
+  let i = 0,
+    j = 0;
+  while (i < x.length && x[i] === y[i]) i++;
+  while (
+    j < Math.min(x.length, y.length) - i &&
+    x[x.length - j - 1] === y[y.length - j - 1]
+  )
+    j++;
+  return {
+    base: rev,
+    oid: crypto.randomUUID(),
+    pos: i,
+    before: x.slice(i, x.length - j).join(""),
+    insert: y.slice(i, y.length - j).join(""),
+  };
+}
+function key() {
+  return "draft-" + doc.value.id;
+}
+function draft() {
+  sessionStorage.setItem(
+    key(),
+    JSON.stringify({ text: view.state.doc.toString(), rev, pending }),
+  );
+  state.value = blocked ? "Conflit · brouillon conservé" : "En attente";
+  clearTimeout(timer);
+  timer = window.setTimeout(save, 300);
+}
+function conflict() {
+  blocked = true;
+  state.value = "Conflit · brouillon conservé";
+}
+function apply(e: Edit, remote: boolean) {
+  const a = Array.from(shadow);
+  if (
+    a.slice(e.pos, e.pos + Array.from(e.before).length).join("") !== e.before ||
+    e.pos > a.length
+  )
+    return conflict();
+  const from = a.slice(0, e.pos).join("").length;
+  if (
+    remote &&
+    (pending || view.state.doc.toString() !== shadow) &&
+    (from !== shadow.length || e.before)
+  )
+    return conflict();
+  shadow =
+    shadow.slice(0, from) + e.insert + shadow.slice(from + e.before.length);
+  if (remote) {
+    const start =
+      from === shadow.length - e.insert.length && !e.before
+        ? view.state.doc.length
+        : from;
+    view.dispatch({
+      changes: { from: start, to: start + e.before.length, insert: e.insert },
+      annotations: [
+        Transaction.remote.of(true),
+        Transaction.addToHistory.of(false),
+      ],
+    });
+  }
+}
+async function save() {
+  if (busy || blocked || !view) return;
+  busy = true;
+  try {
+    while (!blocked && (pending || view.state.doc.toString() !== shadow)) {
+      pending ??= diff(shadow, view.state.doc.toString());
+      draft();
+      const ack = await request(
+        "/sessions/" + doc.value.id + "/operations",
+        "POST",
+        pending,
+      );
+      // A concurrent tail append precedes our acknowledgement. Wait for ordered replay.
+      if (ack !== rev + 1) return;
+      apply(pending, false);
+      rev = ack;
+      pending = undefined;
+    }
+    if (!blocked) {
+      state.value = "Enregistré";
+      sessionStorage.removeItem(key());
+    }
+  } catch (e) {
+    if (String(e).includes("409")) conflict();
+    else {
+      draft();
+      state.value = "Hors ligne · nouvelle tentative";
+    }
+  } finally {
+    busy = false;
+  }
+}
+async function listen(id: number, signal: AbortSignal) {
+  while (!signal.aborted && !blocked) {
+    try {
+      const r = await fetch(
+        baseUrl + "/sessions/" + id + "/events?after=" + rev,
+        { headers, signal },
+      );
+      const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = "";
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += value;
+        let end;
+        while ((end = buf.indexOf("\n\n")) >= 0) {
+          const data = buf
+            .slice(0, end)
+            .split("\n")
+            .find((l) => l.startsWith("data: "));
+          buf = buf.slice(end + 2);
+          if (!data) continue;
+          const op = JSON.parse(data.slice(6)),
+            e = JSON.parse(op.payload);
+          if (op.rev <= rev || signal.aborted) continue;
+          if (op.rev !== rev + 1) return conflict();
+          if (busy) {
+            await reader.cancel();
+            throw Error();
+          }
+          const own = pending?.oid === e.oid;
+          apply(e, !own);
+          if (blocked) return;
+          rev = op.rev;
+          if (own) pending = undefined;
+          if (pending || view.state.doc.toString() !== shadow) draft();
+          else {
+            state.value = "Enregistré";
+            sessionStorage.removeItem(key());
+          }
+        }
+      }
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 450));
+  }
+}
+async function refresh() {
+  list.value = await request("/sessions?q=" + encodeURIComponent(query.value));
+}
+async function select(id: number) {
+  if (
+    view &&
+    (busy || pending || blocked || view.state.doc.toString() !== shadow)
+  ) {
+    message.value = "Sauvegarde en attente";
+    return;
+  }
+  const s = await request("/sessions/" + id);
+  if (
+    view &&
+    (busy || pending || blocked || view.state.doc.toString() !== shadow)
+  )
+    return;
+  controller?.abort();
+  view?.destroy();
+  controller = new AbortController();
+  doc.value = s;
+  rev = s.rev;
+  shadow = s.body;
+  raw.value = [];
+  documents.value = [];
+  message.value = "";
+  audio.value = "";
+  const local = JSON.parse(sessionStorage.getItem(key()) || "null");
+  state.value = "Enregistré";
+  view = new EditorView({
+    doc: local?.text ?? shadow,
+    parent: host.value,
+    extensions: [
+      keymap.of([
+        {
+          key: "Ctrl-Space",
+          run: () => {
+            preview();
+            return true;
+          },
+        },
+      ]),
+      basicSetup,
+      EditorView.lineWrapping,
+      EditorView.updateListener.of((u) => {
+        if (
+          u.docChanged &&
+          !u.transactions.some((t) => t.annotation(Transaction.remote))
+        )
+          draft();
+      }),
+    ],
+  });
+  if (local && local.text !== shadow) {
+    if (local.rev !== rev) conflict();
+    else {
+      pending = local.pending;
+      draft();
+    }
+  }
+  listen(id, controller.signal);
+}
+async function forkDraft() {
+  const id = await request("/sessions", "POST");
+  const text = view.state.doc.toString();
+  await request("/sessions/" + id + "/operations", "POST", {
+    oid: crypto.randomUUID(),
+    base: 0,
+    pos: 0,
+    before: "",
+    insert: text,
+  });
+  if (text !== view.state.doc.toString()) return;
+  sessionStorage.removeItem(key());
+  pending = undefined;
+  shadow = text;
+  blocked = false;
+  await select(id);
+  await refresh();
+}
+async function toggle() {
+  const current = await request("/settings");
+  if (cfg.value.record) {
+    URL.revokeObjectURL(audio.value);
+    audio.value = "";
+  }
+  await request("/settings", "PUT", {
+    ...current,
+    record: cfg.value.record,
+    live: cfg.value.live,
+  });
+  await check();
+}
+async function add() {
+  await select(await request("/sessions", "POST"));
+  await refresh();
+  view.focus();
+}
+async function configure() {
+  const { error } = await client.PUT("/api/v1/settings", { body: cfg.value });
+  if (!error && secret.value) {
+    await fetch(baseUrl + "/provider-key", {
+      method: "POST",
+      headers,
+      body: secret.value,
+    });
+    secret.value = "";
+  }
+  message.value = error ? "Paramètres refusés" : "Paramètres enregistrés";
+  await check();
+}
+async function check() {
+  health.value = await request("/status");
+}
+async function upload(e: Event) {
+  for (const f of (e.target as HTMLInputElement).files!) {
+    const body = new FormData();
+    body.append("file", f);
+    try {
+      await select(await request("/import", "POST", body));
+      await refresh();
+    } catch {
+      message.value = "Import impossible";
+    }
+  }
+}
+const jobLabels: Record<string, string> = {
+  pending: "En attente",
+  running: "En cours",
+  completed: "Terminé",
+  cancelling: "Annulation en cours",
+  cancelled: "Annulé",
+  failed: "Échec",
+};
+async function controlJob(jid: number, action: "cancel" | "retry") {
+  const { error } = await client.POST("/api/v1/jobs/{jid}/{action}", {
+    params: { path: { jid, action } },
+  });
+  if (error)
+    message.value = "État du travail modifié. Vérifiez la nouvelle liste.";
+  await details();
+}
+async function details() {
+  const id = doc.value.id;
+  const path = "/sessions/" + id;
+  const [docs, versions, current] = await Promise.all([
+    request(path + "/documents"),
+    request(path + "/raw"),
+    request(path),
+  ]);
+  if (id !== doc.value.id) return;
+  documents.value = docs;
+  raw.value = versions;
+  doc.value = current;
+}
+async function preview() {
+  if (!view || blocked) return;
+  await save();
+  if (busy || pending || blocked) return;
+  const id = doc.value.id;
+  const data = await request("/sessions/" + id);
+  if (
+    id !== doc.value.id ||
+    data.rev !== rev ||
+    shadow !== view.state.doc.toString()
+  )
+    return;
+  const pos = Array.from(
+    shadow.slice(0, view.state.selection.main.from),
+  ).length;
+  const hit = data.passages.find(
+    (a: any) => a.range && a.range[0] <= pos && pos < a.range[1],
+  );
+  if (!hit) {
+    message.value = "Aucun passage audio associé";
+    return;
+  }
+  doc.value = data;
+  message.value = "Position approximative · extrait complet";
+  await play(hit.id);
+}
+async function play(id: string) {
+  const r = await fetch(baseUrl + "/audio/" + id, { headers });
+  if (!r.ok) {
+    message.value =
+      r.status === 409
+        ? "Suspendez la capture avant l’écoute"
+        : "Audio indisponible";
+    return;
+  }
+  URL.revokeObjectURL(audio.value);
+  audio.value = URL.createObjectURL(await r.blob());
+}
+function end() {
+  view.dispatch({
+    selection: { anchor: view.state.doc.length },
+    scrollIntoView: true,
+  });
+  view.focus();
+}
+onMounted(async () => {
+  try {
+    cfg.value = (await client.GET("/api/v1/settings")).data;
+    request("/devices").then((d) => (devices.value = d));
+    await refresh();
+    if (list.value.length) await select(list.value[0].id);
+    await check();
+    setInterval(() => {
+      if (panel.value)
+        request("/devices")
+          .then((d) => (devices.value = d))
+          .catch(() => {});
+      refresh().then(() => {
+        if (!doc.value && list.value[0]?.active) select(list.value[0].id);
+      });
+      if (
+        raw.value.some((j) =>
+          ["pending", "running", "cancelling"].includes(j.state),
+        )
+      ) {
+        const id = doc.value.id;
+        request("/sessions/" + id + "/raw")
+          .then((rows) => {
+            if (doc.value.id === id) raw.value = rows;
+          })
+          .catch(() => {});
+      }
+      check().catch(() => (health.value = null));
+    }, 4000);
+  } catch {
+    message.value = "Connexion impossible · lancez ambient open";
+  }
+});
+</script>
+<template>
+  <header>
+    <button @click="nav = !nav" aria-label="Sessions">☰</button
+    ><strong>∿ Ambient</strong>
+    <template v-if="cfg"
+      ><button
+        :class="{ red: cfg.record }"
+        @click="
+          cfg.record = !cfg.record;
+          toggle();
+        "
+      >
+        {{ cfg.record ? "■ Suspendre" : "● Enregistrer" }}
+      </button>
+      <label
+        ><input
+          type="checkbox"
+          v-model="cfg.live"
+          @change="toggle"
+        />Transcription</label
+      >
+      <span>{{ health ? health.streams + " flux actifs" : "Déconnecté" }}</span>
+      <button @click="panel = !panel">Réglages</button></template
+    >
+  </header>
+  <div role="status">{{ message }}</div>
+  <main>
+    <aside v-show="nav">
+      <button class="primary" @click="add">＋ Nouvelle session</button>
+      <label class="file"
+        >Importer un audio<input
+          type="file"
+          accept="audio/*"
+          multiple
+          @change="upload"
+      /></label>
+      <input
+        type="search"
+        placeholder="Rechercher…"
+        v-model="query"
+        @input="refresh"
+      />
+      <button
+        v-for="s in list"
+        :key="s.id"
+        @click="select(s.id)"
+        :class="{ active: s.id === doc?.id }"
+      >
+        {{ s.pin ? "★ " : "" }}{{ s.title }} · {{ s.id
+        }}<small>{{ new Date(s.created * 1000).toLocaleString("fr") }}</small>
+      </button>
+    </aside>
+    <section>
+      <div v-if="doc" class="bar">
+        <button
+          @click="
+            request(
+              '/sessions/' + doc.id + '/pin?value=' + !doc.pin,
+              'PUT',
+            ).then((v) => (doc.pin = v))
+          "
+        >
+          {{ doc.pin ? "★ Épinglée" : "☆ Épingler" }}
+        </button>
+        <span>{{ state }}</span><button
+          v-if="state.includes('Conflit')"
+          @click="forkDraft"
+        >
+          Sauver dans une copie</button
+        ><button @click="details">Audio et versions</button
+        ><button title="Extrait approximatif · Ctrl+Espace" @click="preview">
+          Écouter</button
+        ><button @click="end">Fin ↓</button>
+      </div>
+      <p v-else>
+        Créez une session ou sélectionnez une source dans les réglages.
+      </p>
+      <div ref="host" class="editor"></div>
+      <div
+        class="versions"
+        v-if="
+          documents.length ||
+          raw.length ||
+          doc?.passages.length ||
+          doc?.speakers.length
+        "
+      >
+        <button
+          v-for="(value, alias) in doc.profiles"
+          :disabled="!!value"
+          @click="
+            request(
+              '/sessions/' +
+                doc.id +
+                '/speakers?alias=' +
+                encodeURIComponent(String(alias)),
+              'POST',
+            ).then(details)
+          "
+        >
+          {{ value ? "✓" : "Confirmer" }} @{{ alias }}
+        </button>
+        <audio v-if="audio" controls autoplay :src="audio"></audio>
+        <button v-for="a in doc.passages" @click="play(a.id)">
+          {{ a.purged ? "Purgé" : "▶" }} {{ a.source }} · {{ a.ms / 1000 }} s
+        </button>
+        <template v-if="cfg.allow_stt"
+          ><button
+            v-for="a in doc.passages"
+            @click="request('/sessions/' + doc.id + '/stt/' + a.id, 'POST')"
+          >
+            Envoyer à {{ cfg.provider }} · {{ a.source }} {{ a.start }}
+          </button></template
+        >
+        <p v-for="d in documents">
+          {{ d.kind }} · v{{ d.rev }} · {{ d.value }}
+        </p>
+        <p v-for="j in raw" :key="j.id">
+          #{{ j.id }} · {{ j.profile }} · {{ jobLabels[j.state] }}
+          {{ j.result }}
+          <button
+            v-if="['running', 'pending'].includes(j.state)"
+            @click="controlJob(j.id, 'cancel')"
+          >
+            Annuler
+          </button>
+          <button
+            v-if="['failed', 'cancelled'].includes(j.state)"
+            @click="controlJob(j.id, 'retry')"
+          >
+            Relancer
+          </button>
+        </p>
+      </div>
+    </section>
+    <aside v-if="panel && devices" class="settings">
+      <h3>Sources</h3>
+      <label v-for="s in devices.sources"
+        ><input type="checkbox" v-model="cfg.sources" :value="s" />{{
+          s
+        }}</label
+      >
+      <p v-if="!devices.sources.length">Aucune source PipeWire</p>
+      <h3>Modèles CPU</h3>
+      <label v-for="p in ['tiny', 'nano', '2b']"
+        ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{ p }} ·
+        {{ health?.models[p] ? "détecté" : "indisponible" }}</label
+      >
+      <label
+        >Threads
+        <input type="number" v-model.number="cfg.threads" min="1" max="6"
+      /></label>
+      <label
+        >Inactivité GNOME avant Nano et 2B (secondes)
+        <input
+          type="number"
+          min="0"
+          max="3600"
+          v-model.number="cfg.idle_seconds"
+      /></label>
+      <small
+        >0 désactive le contrôle d’inactivité. La protection sur batterie reste
+        active.</small
+      >
+      <p v-if="health?.heavy_admission === 'IDLE_UNAVAILABLE'">
+        Compteur GNOME indisponible. Traitements lourds en attente.
+      </p>
+      <h3>Archives</h3>
+      <select v-model="cfg.volume">
+        <option value="">Disque local</option>
+        <option v-for="v in devices.volumes">{{ v }}</option>
+      </select>
+      <label
+        >Jours <input type="number" v-model.number="cfg.days" min="1"
+      /></label>
+      <h3>Fournisseur facultatif</h3>
+      <input
+        placeholder="URL HTTPS"
+        v-model="cfg.provider"
+        @input="cfg.allow_summary = cfg.allow_stt = false"
+      />
+      <input placeholder="Modèle de résumé" v-model="cfg.summary_model" />
+      <label
+        ><input type="checkbox" v-model="cfg.allow_summary" />Envoyer
+        automatiquement les textes des sessions closes, historique compris, pour
+        résumé</label
+      >
+      <input placeholder="Modèle audio" v-model="cfg.stt_model" />
+      <label
+        ><input type="checkbox" v-model="cfg.allow_stt" />Autoriser l’envoi
+        manuel de pistes audio</label
+      >
+      <input
+        type="password"
+        placeholder="Clé du fournisseur"
+        v-model="secret"
+      />
+      <button class="primary" @click="configure">Appliquer</button>
+      <h3>Diagnostic</h3>
+      <pre>{{ JSON.stringify(health, null, 2) }}</pre>
+    </aside>
+  </main>
+</template>
+<style>
+:root {
+  font: 15px system-ui;
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #192626);
+  --ink: light-dark(#153b37, #dbefec);
+  --bg: light-dark(#f3f6f5, #122020);
+  --line: light-dark(#dce5e2, #324644);
+  color: var(--ink);
+  background: var(--bg);
+}
+body {
+  margin: 0;
+}
+header,
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+strong {
+  font-size: 22px;
+  letter-spacing: -1px;
+  margin-right: auto;
+}
+button,
+input,
+select,
+.file {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  padding: 9px;
+  cursor: pointer;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+button:hover,
+.active {
+  border-color: #168372;
+}
+.active {
+  box-shadow: inset 4px 0 #168372;
+}
+.primary {
+  background: #09695e;
+  color: white;
+}
+.red {
+  background: #aa2837;
+  color: white;
+}
+main {
+  display: flex;
+  height: calc(100dvh - 100px);
+}
+aside {
+  width: 218px;
+  padding: 16px;
+  overflow: auto;
+  flex-shrink: 0;
+}
+aside > * {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+small {
+  display: block;
+  opacity: 0.7;
+  margin-top: 5px;
+}
+.file input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  margin-top: 6px;
+}
+section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--paper);
+}
+.bar span {
+  margin-right: auto;
+}
+.editor {
+  flex: 1;
+  min-height: 0;
+}
+.cm-editor {
+  height: 100%;
+  font-size: 17px;
+}
+.cm-editor .cm-content {
+  padding: 24px;
+  line-height: 1.75;
+  caret-color: var(--ink);
+}
+.cm-editor .cm-scroller {
+  font-family: system-ui;
+  overflow: auto;
+}
+.cm-editor .cm-gutters {
+  background: var(--bg);
+  color: var(--ink);
+}
+.settings {
+  width: 264px;
+}
+.versions {
+  overflow: auto;
+  max-height: 160px;
+  padding: 8px;
+}
+p,
+[role="status"] {
+  padding: 4px 18px;
+}
+[role="status"] {
+  min-height: 20px;
+}
+pre {
+  white-space: pre-wrap;
+}
+</style>

@@ -1,0 +1,62 @@
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from .config import Settings
+
+
+def root():
+    return Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "ambient"
+
+
+@contextmanager
+def db(write=False):
+    d = sqlite3.connect(root() / "hot/db", timeout=8, isolation_level=None)
+    try:
+        d.row_factory = sqlite3.Row
+        d.execute("pragma foreign_keys=on")
+        with d:
+            d.execute("begin immediate" if write else "begin")
+            yield d
+    finally:
+        d.close()
+
+
+def init():
+    for p in ("", "hot", "models", "archive"):
+        (root() / p).mkdir(mode=0o700, parents=True, exist_ok=True)
+    with sqlite3.connect(root() / "hot/db") as d:
+        d.execute("pragma journal_mode=wal")
+        if d.execute("pragma user_version").fetchone()[0] > 1:
+            raise RuntimeError("Schéma incompatible")
+        d.executescript("""
+  begin immediate;
+  create table if not exists config(id integer primary key,value text);
+  create table if not exists sessions(id integer primary key,title text,body text default '',rev integer default 0,pin integer default 0,active real,created real);
+  create virtual table if not exists search using fts5(body);
+  create table if not exists ops(seq integer primary key,sid integer references sessions,rev integer,origin text,payload text,oid text unique,unique(sid,rev));
+  create table if not exists assets(id text primary key,sid integer references sessions,source text,start real,ms integer,sha text,volume text default '',done real);
+  create table if not exists jobs(id integer primary key,asset text references assets,profile text,state text default 'pending',tries integer default 0,due real default 0,result text,events text,unique(asset,profile));
+  create table if not exists runtime(key text primary key,value text);
+  create table if not exists documents(sid integer references sessions,rev integer,kind text,source text,value text,primary key(sid,rev,kind,source));
+  create table if not exists requests(sid integer references sessions,rev integer,kind text,source text,provider text,model text,tries integer default 0,due real default 0,primary key(sid,rev,kind,source));
+  create table if not exists speakers(id integer primary key,alias text unique,name text);
+  create index if not exists ready on jobs(profile,state,due);
+  create index if not exists tracks on assets(sid,start);
+  pragma user_version=1;
+  commit;
+  """)
+        d.execute(
+            "insert or ignore into config values(1,?)", (Settings().model_dump_json(),)
+        )
+
+
+def settings(d):
+    return Settings.model_validate_json(
+        d.execute("select value from config").fetchone()[0]
+    )
+
+
+def rows(d, sql, *params):
+    return [dict(r) for r in d.execute(sql, params)]

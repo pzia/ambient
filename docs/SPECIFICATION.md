@@ -1,5 +1,7 @@
 # Spécification produit — Ambient 2.0
 
+Pour les critères bloquants de la première alpha, voir [la décision de validation](VALIDATION_ALPHA.md). Les contrôles dans la fenêtre sont P0 et l’applet GNOME permanente est P1.
+
 Statut : décisions consolidées au 30 décembre 2026 ; les propositions techniques et éléments non arbitrés sont signalés. Cette spécification remplace les anciennes propositions de chat intégré et d'éditeur par blocs.
 
 ## 1. Vision et cible
