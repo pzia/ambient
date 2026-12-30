@@ -85,14 +85,43 @@ Les tests isolent les racines XDG. Le test Chromium à 1280 × 800 injecte un aj
 
 ## Nettoyage historique
 
+**Le périmètre de `--purge` a changé. Il efface toutes les cibles inventoriées, y compris les enregistrements conservés, les profils, les secrets locaux, les corpus et les modèles dédiés. Le ZIP ne sauvegarde que les textes reconnus.** Copier séparément les autres fichiers à conserver. Utiliser Python 3.11 ou supérieur, sans sudo, sans installation d’Ambient ni paquet pip. Sous Linux, systemctl est nécessaire si des unités utilisateur sont détectées.
+
+Fermer les applications historiques et arrêter le pont actif avec `phone-bridge stop`. Monter les disques concernés. Depuis le dépôt, examiner la liste complète avant chaque opération. Pour le fichier autonome, adapter le nom du script.
+
 ```bash
 python3 deploy/cleanup_legacy.py
 python3 deploy/cleanup_legacy.py --zip "$HOME/ambient-historique.zip"
-# Uniquement sur instance jetable validée, destination neuve obligatoire
+(cd "$HOME" && sha256sum -c ambient-historique.zip.sha256)
+```
+
+Le premier appel inventorie sans rien supprimer. Le second crée un ZIP privé et son empreinte. Ouvrir le ZIP et vérifier les textes attendus. À chaque appel, répéter les mêmes options de sélection, avec des chemins absolus. Exemple d’inventaire étendu, à adapter aux répertoires réellement présents.
+
+```bash
+python3 deploy/cleanup_legacy.py \
+  --work "/mnt/disque/Work" \
+  --sttloop "$HOME/projets/sttloop" \
+  --workspace "/mnt/disque/boucle" \
+  --hot "/mnt/disque/hot" \
+  --store "/mnt/disque/AudioWork/retained-audio" \
+  --moss "/opt/ambient/models/moss" \
+  --moss "$HOME/.cache/huggingface/hub/models--OpenMOSS-Team--MOSS-Transcribe-Diarize"
+```
+
+- Les répertoires dédiés sous les racines XDG du domicile, les commandes locales, les lanceurs, les unités utilisateur reconnues et leurs liens sont ciblés. Cela inclut Ambient Transcriber, Phone Bridge, STTLoop et MOSS Transcribe. Un dossier dédié est supprimé avec tout son contenu, même les fichiers ajoutés manuellement.
+- Le domicile, Work, work et les parents ajoutés par `--work` sont examinés pour les projets STTLoop et les dossiers dédiés sttloop-work, sttloop-tools, sttloop-models, sttloop-corpus et moss-models. Le projet conserve ses sources et son entrée audio déclarée. Son environnement virtuel et son .env sont supprimés. Un espace personnalisé doit contenir state.sqlite3. Seuls cette base, ses annexes et les dossiers cache, corpus, exports et models y sont ciblés.
+- `--hot` exige transcriber.sqlite3 et cible aussi ses annexes, le journal PipeWire, les pistes conservées et les modèles Whisper et Sherpa reconnus. `--store` désigne un dossier dédié entier de nom reconnu. Les chemins de configuration hors périmètre demandent une vérification manuelle. Une base configurée hors inventaire bloque la purge.
+- `--moss` sélectionne un fichier moss-transcribe*.gguf, les GGUF MOSS d’un dossier moss ou le cache précis indiqué ci-dessus. Vérifier si d’autres outils utilisent ces poids. Les autres caches partagés, les fichiers de démarrage du shell, les tâches cron, les réglages Bluetooth, les installations système et Ambient 2.0 restent hors périmètre. Aucun balayage global des disques.
+
+Après validation sur une copie jetable, la commande suivante recrée une archive à une **nouvelle destination** hors des cibles et lance la suppression sans autre question. Exemple pour les emplacements standard uniquement.
+
+```bash
 python3 deploy/cleanup_legacy.py --zip "$HOME/ambient-purge.zip" --purge
 ```
 
-La seule base prise en charge est `$XDG_DATA_HOME/ambient-transcriber/hot/transcriber.sqlite3`, sous le domicile. La purge arrête et désactive les deux unités historiques standard si présentes. L’outil exporte les segments bruts, finaux, affinés, documents de conversation, résultats batch et checkpoints reconnus. Il vérifie SQLite, UTF-8, le manifeste, les comptes, les empreintes des textes et le ZIP avant suppression de cette base et de ses fichiers auxiliaires. Aucun texte ou incohérence entraîne un refus. Le ZIP et le fichier .sha256 restent privés. Les anciennes pistes, chemins personnalisés, bases supplémentaires, installateurs, unités, liens, caches et configurations ne sont pas supprimés. Les autres données internes de la base, dont les profils, ne sont pas sauvegardées. Une écriture ou un changement de montage concurrent reste un risque. Ne pas utiliser sur le poste réel sans audit préalable.
+Le script contrôle les bases SQLite, les segments Ambient bruts, finaux et affinés, documents de conversation, résultats batch, checkpoints, variantes STTLoop locale, enseignant, élève, humaine et arbitre, ainsi que les exports texte reconnus. Il vérifie le ZIP, le manifeste, les comptes, UTF-8 et les empreintes SHA-256. Une base inconnue ou illisible bloque la purge. Réserver `--allow-empty` aux installations dont l’absence de textes est confirmée. Cette option ne répare aucune base.
+
+Les unités peuvent être arrêtées même en cas d’échec ultérieur. La suppression n’est pas atomique. Ne pas relancer les applications ni modifier les montages en cours de traitement. Après interruption, conserver l’archive et refaire un inventaire. Validation sur fixtures uniquement, sans essai destructif sur un poste réel.
 
 ## Écarts et validation restante
 

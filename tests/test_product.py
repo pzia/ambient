@@ -130,6 +130,7 @@ def test_update(tmp_path, monkeypatch):
 
 
 def test_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setattr(
         legacy.subprocess,
         "run",
@@ -150,6 +151,7 @@ def test_cleanup(tmp_path, monkeypatch):
     assert not path.exists()
     with zipfile.ZipFile(z) as f:
         assert json.loads(f.read("manifest.json"))["count"] == 2
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.symlink_to(z)
     with pytest.raises(ValueError):
         legacy.cleanup(tmp_path / "no", True)

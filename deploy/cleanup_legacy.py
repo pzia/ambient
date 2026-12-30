@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Independent, fail-closed export for the documented v1 database."""
+"""Nettoyage utilisateur Ambient v1, Phone Bridge, STTLoop et MOSS. Python 3.11+."""
 
 import argparse
 import hashlib
 import json
 import os
+import re
+import shlex
 import sqlite3
+import stat
 import subprocess
+import sys
+import tomllib
 import zipfile
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 
 def fingerprint(p):
     s = p.lstat()
-    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+    return s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
 def transcripts(conn):
@@ -22,6 +28,21 @@ def transcripts(conn):
     tables = {
         r[0] for r in conn.execute("select name from sqlite_master where type='table'")
     }
+    if {"audio_files", "segments"} <= tables:
+        fields = [
+            "local_text",
+            "teacher_text",
+            "student_text",
+            "human_text",
+            "adjudicator_text",
+        ]
+        for file_id, segment, *values in conn.execute(
+            "select file_id,id,local_text,teacher_text,student_text,human_text,adjudicator_text from segments order by file_id,id"
+        ):
+            for field, value in zip(fields, values, strict=True):
+                if value:
+                    yield int(file_id), int(segment), field, value.encode()
+        return
     if not {"sessions", "segments"} <= tables:
         raise ValueError("Schéma inconnu")
     for sid, i, *values in conn.execute(
@@ -58,121 +79,717 @@ def transcripts(conn):
                 yield int(sid), int(i), f"checkpoint-{n}", item["text"].encode()
 
 
-def cleanup(out, purge=False):
-    home = Path.home().resolve()
-    base = (
-        Path(os.environ.get("XDG_DATA_HOME", home / ".local/share"))
-        / "ambient-transcriber"
-    )
-    path = base / "hot/transcriber.sqlite3"
-    if (
-        not base.is_absolute()
-        or path.resolve() != path
-        or not base.is_relative_to(home)
-        or ".." in base.parts
-    ):
-        raise ValueError("Racine ambiguë")
-    if not path.exists():
-        print("Base standard absente. Aucun effacement.")
-        return
-    files = [Path(str(path) + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
-    if any(
-        p.is_symlink()
-        or (
-            p.exists()
-            and (not p.is_file() or p.owner() != home.owner() or p.stat().st_nlink != 1)
-        )
-        for p in files
-    ):
-        raise ValueError("Propriété ambiguë")
-    print(
-        "Inventaire",
-        path,
-        "seule base standard prise en charge. Autres fichiers conservés.",
-    )
-    if not out:
-        if purge:
-            raise ValueError("ZIP obligatoire")
-        return
-    if out.resolve().is_relative_to(base):
-        raise ValueError("Destination interne")
-    if purge and Path("/run/systemd/system").exists():
-        for unit in ("ambient-transcriber.service", "ambient-transcriber-api.service"):
-            result = subprocess.run(
-                ["systemctl", "--user", "show", unit, "-p", "LoadState", "--value"],
-                capture_output=True,
-                text=True,
+APPS = (
+    "ambient-transcriber",
+    "ambient-transcriber-ui",
+    "phone-bridge",
+    "sttloop",
+    "sttloop-work",
+    "sttloop-models",
+    "sttloop-tools",
+    "sttloop-corpus",
+    "moss-transcribe",
+    "moss-transcribe.cpp",
+)
+COMMANDS = (
+    "ambient-transcriber",
+    "ambient-transcriber-ui",
+    "phone-bridge",
+    "sttloop",
+    "moss-transcribe",
+)
+SERVICES = re.compile(
+    r"(?:ambient-transcriber(?:-api|-ui)?(?:-v[0-9.]+)?|phone-bridge|sttloop(?:-review|-train|-runner)?|moss-transcribe)\.(?:service|timer)"
+)
+STORES = {
+    "sttloop-work",
+    "sttloop-models",
+    "sttloop-corpus",
+    "sttloop-tools",
+    "stt-corpus",
+    "retained-audio",
+    "retained-audio-staging",
+    "ambient-transcriber",
+    "phone-bridge",
+    "moss-transcribe",
+    "moss-models",
+}
+DB_SUFFIXES = (".sqlite3", ".sqlite", ".db")
+HF_MODEL = "models--OpenMOSS-Team--MOSS-Transcribe-Diarize"
+
+
+def exists(p):
+    return p.exists() or p.is_symlink()
+
+
+def absolute(p):
+    p = Path(p).expanduser()
+    if not p.is_absolute() or ".." in p.parts or p.parent.resolve() != p.parent:
+        raise ValueError(f"Chemin ambigu ou redirigé : {p}")
+    return p
+
+
+def mounts():
+    result = set()
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        raw = line.split()[4]
+        result.add(Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), raw)))
+    return result
+
+
+def stt_paths(project):
+    env = project / ".env"
+    options = {}
+    if exists(env):
+        if env.is_symlink():
+            raise ValueError(f"Lien interdit : {env}")
+        for line in env.read_text().splitlines():
+            match = re.match(r"^\s*(?:export\s+)?(STTLOOP_[A-Z_]+)\s*=(.*)", line)
+            if not match or match[1] not in {
+                "STTLOOP_WORKSPACE",
+                "STTLOOP_CORPUS_ROOT",
+                "STTLOOP_TRAIN_MODELS_ROOT",
+                "STTLOOP_TRAIN_BASE_MODEL",
+                "STTLOOP_VOSK_MODEL",
+                "STTLOOP_AUDIO_ROOT",
+            }:
+                continue
+            words = shlex.split(match[2], comments=True)
+            if not words or not words[0]:
+                continue
+            if len(words) != 1 or "$" in words[0]:
+                raise ValueError(f"Chemin non résolu : {match[1]}")
+            options[match[1]] = project / Path(words[0]).expanduser()
+    options.setdefault("STTLOOP_WORKSPACE", project / "sttloop-work")
+    options.setdefault("STTLOOP_AUDIO_ROOT", project / "audio")
+    return options
+
+
+class Plan:
+    def __init__(self):
+        home = Path.home()
+        self.home = absolute(home)
+        if (
+            home.resolve() != home
+            or home == Path("/")
+            or home.stat().st_uid != os.getuid()
+        ):
+            raise ValueError("Domicile ambigu")
+        self.roots = set()
+        self.units = set()
+        self.keep = {
+            home / ".local/share/ambient",
+            home / ".config/ambient",
+            Path(__file__).resolve(),
+        }
+        self.warnings = set()
+        self.required = set()
+        self.workspaces = set()
+        self.mounts = mounts()
+
+    def add(self, path, link=False):
+        if not exists(path):
+            return
+        path = absolute(path)
+        if (
+            (path.is_symlink() and not link)
+            or path in self.mounts
+            or self.home.is_relative_to(path)
+        ):
+            raise ValueError(f"Racine interdite : {path}")
+        if (
+            path.is_dir()
+            and not path.is_symlink()
+            and (
+                link
+                or SERVICES.fullmatch(path.name)
+                or path.suffix in {".desktop", ".gguf"}
             )
-            if result.stdout.strip() == "loaded":
-                subprocess.run(
-                    ["systemctl", "--user", "disable", "--now", unit], check=True
+        ):
+            raise ValueError(f"Fichier attendu : {path}")
+        if path.is_dir() and not path.is_symlink() and (path / ".git").exists():
+            self.warnings.add(f"Dépôt Git conservé : {path}")
+            return
+        if not any(path.is_relative_to(p) for p in self.roots):
+            self.roots = {p for p in self.roots if not p.is_relative_to(path)}
+            self.roots.add(path)
+
+    def store(self, p):
+        if p.name not in STORES:
+            raise ValueError(f"Nom de stockage non dédié : {p}")
+        if not exists(p):
+            self.warnings.add(f"Stockage absent : {p}")
+            return
+        self.add(p)
+
+    def configured(self, p):
+        # A configuration string alone never authorizes deleting a shared parent.
+        if not p:
+            return
+        p = Path(p).expanduser()
+        if not p.is_absolute() or ".." in p.parts:
+            self.warnings.add("Chemin configuré non absolu ou ambigu, conservé")
+            return
+        if any(p.is_relative_to(root) for root in self.roots):
+            return
+        for parent in (p, *p.parents):
+            if parent.name in STORES and parent.is_relative_to(self.home):
+                self.add(parent)
+                return
+        self.warnings.add(f"Hors périmètre, vérifier le montage et les options : {p}")
+
+    def project(self, p):
+        p = absolute(p)
+        if (
+            p.is_symlink()
+            or not (p / "sttloop/config.py").is_file()
+            or not (p / "sttloop/db.py").is_file()
+        ):
+            raise ValueError(f"Projet STTLoop non reconnu : {p}")
+        if any(p.is_relative_to(k) for k in self.keep):
+            raise ValueError(f"Projet dans une zone protégée : {p}")
+        self.keep.add(p)
+        for key, path in stt_paths(p).items():
+            if key == "STTLOOP_AUDIO_ROOT":
+                self.keep.add(path.resolve())
+                self.warnings.add(f"Entrée audio préservée : {path}")
+            else:
+                if key == "STTLOOP_WORKSPACE" and path != p / "sttloop-work":
+                    self.required.add(path)
+                if path not in self.workspaces:
+                    self.configured(path)
+        for name in (
+            ".env",
+            ".venv",
+            "sttloop.egg-info",
+            "sttloop-tools",
+            "sttloop-work",
+            "sttloop-models",
+            "sttloop/__pycache__",
+        ):
+            self.add(p / name)
+        self.warnings.add(f"Sources STTLoop conservées : {p}")
+
+    def hot(self, p):
+        p = absolute(p)
+        if p.is_symlink() or not (p / "transcriber.sqlite3").is_file():
+            raise ValueError(f"Base Ambient absente : {p}")
+        for name in (
+            "transcriber.sqlite3",
+            "transcriber.sqlite3-wal",
+            "transcriber.sqlite3-shm",
+            "transcriber.sqlite3-journal",
+            "pipewire-events.jsonl",
+            "retained-audio",
+            "retained-audio-staging",
+            "models/whisper",
+            "models/sherpa-onnx",
+        ):
+            self.add(p / name)
+
+    def discover(self, projects, work, stores, moss, hot, workspaces):
+        home = self.home
+        bases = set()
+        for key, default in (
+            ("DATA", ".local/share"),
+            ("CONFIG", ".config"),
+            ("STATE", ".local/state"),
+            ("CACHE", ".cache"),
+            ("RUNTIME", f"/run/user/{os.getuid()}"),
+        ):
+            var = "XDG_RUNTIME_DIR" if key == "RUNTIME" else f"XDG_{key}_HOME"
+            locations = {Path(os.getenv(var) or home / default)}
+            if key != "RUNTIME":
+                locations.add(home / default)
+            for base in locations:
+                if not base.exists():
+                    continue
+                if not base.is_relative_to(home) and base != Path(
+                    f"/run/user/{os.getuid()}"
+                ):
+                    self.warnings.add(f"XDG externe à vérifier : {base}")
+                    continue
+                bases.add(base)
+                self.keep.add(base / "ambient")
+                for name in APPS:
+                    self.add(base / name)
+                if key == "CONFIG":
+                    units = base / "systemd/user"
+                    if units.is_dir():
+                        for unit in units.iterdir():
+                            if SERVICES.fullmatch(unit.name):
+                                self.add(unit)
+                                self.units.add(unit.name)
+                        for unit in [
+                            *units.glob("*.wants/*"),
+                            *units.glob("*.requires/*"),
+                        ]:
+                            if (
+                                SERVICES.fullmatch(unit.name)
+                                and unit.is_symlink()
+                                and unit.resolve() == units / unit.name
+                            ):
+                                self.add(unit, link=True)
+                                self.units.add(unit.name)
+                    for app in COMMANDS:
+                        self.add(base / "autostart" / (app + ".desktop"))
+                if key == "DATA":
+                    for app in COMMANDS:
+                        self.add(base / "applications" / (app + ".desktop"))
+        for cmd in COMMANDS:
+            self.add(home / ".local/bin" / cmd, link=True)
+        for key in ("PHONE_BRIDGE_INSTALL_ROOT", "PHONE_BRIDGE_STATE_DIR"):
+            if os.getenv(key):
+                self.configured(os.environ[key])
+        for parent in {home, home / "Work", home / "work", *map(absolute, work)}:
+            for name in (
+                "sttloop-work",
+                "sttloop-models",
+                "sttloop-tools",
+                "sttloop-corpus",
+                "moss-models",
+            ):
+                self.add(parent / name)
+            for candidate in [parent / "sttloop", *parent.glob("sttloop-v[0-9]*")]:
+                if (candidate / "sttloop/config.py").is_file():
+                    projects.add(candidate)
+        for p in workspaces:
+            p = absolute(p)
+            if p.is_symlink() or not (p / "state.sqlite3").is_file():
+                raise ValueError(f"Base STTLoop absente : {p}")
+            self.workspaces.add(p)
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                self.add(p / ("state.sqlite3" + suffix))
+            for name in ("cache", "corpus", "exports", "models"):
+                self.add(p / name)
+        for p in hot:
+            self.hot(p)
+        for p in stores:
+            self.store(p)
+        for p in projects:
+            self.project(p)
+        for base in bases:
+            config = base / "ambient-transcriber/config.toml"
+            if not config.exists():
+                continue
+            if config.is_symlink():
+                raise ValueError("Configuration redirigée")
+            cfg = tomllib.loads(config.read_text())
+            for key, val in cfg.get("storage", {}).items():
+                if key in {
+                    "data_root",
+                    "hot_root",
+                    "database_path",
+                    "retained_audio_path",
+                    "retained_audio_staging_path",
+                    "event_log_path",
+                }:
+                    if val and key in ("database_path", "hot_root", "data_root"):
+                        self.required.add(Path(val).expanduser())
+                    self.configured(val)
+                if key == "archive_root" and val:
+                    self.configured(Path(val) / "retained-audio")
+
+            def models(section):
+                for key, val in section.items():
+                    if isinstance(val, dict):
+                        models(val)
+                    elif (
+                        key in ("model_path", "download_root", "model")
+                        and isinstance(val, str)
+                        and val.startswith(("/", "~/"))
+                    ):
+                        self.configured(val)
+
+            models(cfg)
+        # Shared caches are opt-in, scoped to a single named model.
+        for p in (
+            home / ".cache/huggingface/hub" / HF_MODEL,
+            home / ".local/share/moss",
+            home / ".cache/moss",
+            Path("/opt/ambient/models/moss"),
+        ):
+            if exists(p) and p not in moss:
+                self.warnings.add(f"MOSS conservé sans --moss {p}")
+        for path in moss:
+            path = absolute(path)
+            if not path.exists() or not (
+                path.name == HF_MODEL
+                or path.name == "moss"
+                or re.fullmatch(r"moss-transcribe[-.\w]*\.gguf", path.name, re.I)
+            ):
+                raise ValueError("Chemin MOSS non reconnu")
+            if path.name == "moss":
+                if path.is_symlink():
+                    raise ValueError("MOSS redirigé")
+                for f in path.iterdir():
+                    if re.fullmatch(r"moss[-.\w]*\.gguf", f.name, re.I) and f.is_file():
+                        self.add(f)
+                    else:
+                        self.warnings.add(f"Fichier MOSS non identifié conservé : {f}")
+            else:
+                self.add(path)
+        for root in self.roots:
+            if any(
+                k.is_relative_to(root) or (root.is_relative_to(k) and k not in projects)
+                for k in self.keep
+            ):
+                raise ValueError(f"Chevauchement avec un emplacement protégé : {root}")
+        self.required = {
+            p
+            for p in self.required
+            if p not in self.workspaces
+            and not any(
+                p.is_relative_to(r)
+                or (r.parent == p and r.name == "transcriber.sqlite3")
+                for r in self.roots
+            )
+        }
+        for p in self.required:
+            self.warnings.add(f"Stockage à monter ou à désigner explicitement : {p}")
+        return self
+
+
+def inventory(plan):
+    result = {}
+    mounted = mounts()
+
+    def visit(path):
+        st = path.lstat()
+        if path in mounted or path.name == ".git" or st.st_uid != os.getuid():
+            raise ValueError(f"Montage, dépôt ou propriétaire différent : {path}")
+        result[path] = fingerprint(path)
+        if stat.S_ISDIR(st.st_mode):
+            for child in path.iterdir():
+                visit(child)
+        elif stat.S_ISLNK(st.st_mode):
+            if path.name.endswith(DB_SUFFIXES + ("-wal", "-shm", "-journal")):
+                raise ValueError(f"Lien de base interdit : {path}")
+            # Only unlink the directory entry, never traverse its target.
+        elif not (stat.S_ISREG(st.st_mode) or stat.S_ISSOCK(st.st_mode)):
+            raise ValueError(f"Type non géré : {path}")
+        elif (
+            path.name.endswith(DB_SUFFIXES + ("-wal", "-shm", "-journal"))
+            and st.st_nlink != 1
+        ):
+            raise ValueError(f"Base partagée : {path}")
+
+    for path in sorted(plan.roots):
+        absolute(path)
+        visit(path)
+    return result
+
+
+def stop_units(plan):
+    if not plan.units:
+        return
+    if not Path("/run/systemd/system").is_dir():
+        raise ValueError("Impossible de vérifier les services systemd")
+    for unit in sorted(plan.units, key=lambda name: not name.endswith(".timer")):
+        subprocess.run(["systemctl", "--user", "stop", unit], check=True, timeout=60)
+        state = subprocess.run(
+            ["systemctl", "--user", "show", unit, "-p", "ActiveState", "--value"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if state.stdout.strip() not in ("inactive", "failed"):
+            raise ValueError(f"Service encore actif : {unit}")
+
+
+def check_running(files):
+    for p, s in files.items():
+        if p.name == "state.json" and "phone-bridge" in p.parts and stat.S_ISREG(s[2]):
+            if json.loads(p.read_bytes()).get("active"):
+                raise ValueError(
+                    "Pont actif. Exécuter phone-bridge stop avant la purge."
                 )
-            elif result.stdout.strip() != "not-found":
-                raise RuntimeError("État service inconnu")
-    conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
-    try:
-        conn.execute("begin")
-        conn.execute("select count(*) from sqlite_master").fetchone()
-        initial = {p: fingerprint(p) for p in files if p.exists()}
-        entries = list(transcripts(conn))
-    finally:
-        conn.close()
-    if not entries:
-        raise ValueError("Aucun texte, purge refusée")
-    manifest = []
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != os.getuid() or int(proc.name) == os.getpid():
+                continue
+            args = (proc / "cmdline").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if not args:
+            continue
+        exe = Path(os.fsdecode(args[0])).name
+        if exe in COMMANDS or (
+            exe.startswith(("python", "bash", "sh"))
+            and (
+                any(Path(os.fsdecode(a)).name in COMMANDS for a in args[1:3])
+                or any(
+                    a == b"-m"
+                    and b in (b"ambient_transcriber", b"phone_bridge", b"sttloop")
+                    for a, b in zip(args, args[1:], strict=False)
+                )
+            )
+        ):
+            raise ValueError(f"Processus actif à arrêter avant purge, PID {proc.name}")
+
+
+def is_database(p):
+    return p.name.endswith(DB_SUFFIXES) or bool(
+        re.fullmatch(r".+\.(db|sqlite3?)[.-](bak|backup|[0-9-]+)", p.name)
+    )
+
+
+def sources(files):
+    for p, info in sorted(files.items()):
+        if not stat.S_ISREG(info[2]):
+            continue
+        if is_database(p):
+            yield p, "sqlite"
+        elif p.name in ("text", "lm_text.txt") and "exports" in p.parts:
+            yield p, "kaldi"
+        elif p.suffix.lower() in (".txt", ".md") and (
+            "transcripts" in p.parts
+            or re.search(
+                r"-(?:conversation|batch_transcript|raw_transcript)\.md$", p.name
+            )
+        ):
+            yield p, "transcript"
+
+
+def read_sources(files):
+    entries = []
+    for number, (p, kind) in enumerate(sources(files), 1):
+        if kind == "sqlite":
+            with closing(sqlite3.connect(p.as_uri() + "?mode=ro", uri=True)) as conn:
+                conn.execute("pragma trusted_schema=off")
+                conn.execute("begin")
+                conn.execute("select count(*) from sqlite_master").fetchone()
+                before = fingerprint(p)
+                rows = list(transcripts(conn))
+                if before != fingerprint(p):
+                    raise ValueError("Base modifiée pendant la lecture")
+        else:
+            data = p.read_bytes()
+            data.decode("utf-8")
+            rows = [(0, 0, kind, data)] if data else []
+        for sid, i, version, data in rows:
+            name = f"source-{number:03}/{sid}/{i}-{version}.txt"
+            entries.append(
+                (
+                    dict(
+                        source=number,
+                        kind=kind,
+                        session=sid,
+                        version=version,
+                        name=name,
+                        sha256=hashlib.sha256(data).hexdigest(),
+                    ),
+                    data,
+                )
+            )
+    return entries
+
+
+def export(out, entries):
+    manifest = dict(count=len(entries), files=[m for m, data in entries])
     with zipfile.ZipFile(out, "x", zipfile.ZIP_DEFLATED) as z:
-        for sid, i, version, data in entries:
-            name = f"{sid}/{i}-{version}.txt"
-            z.writestr(name, data)
-            manifest.append(
-                dict(
-                    session=sid,
-                    version=version,
-                    name=name,
-                    sha256=hashlib.sha256(data).hexdigest(),
-                )
-            )
-        z.writestr(
-            "manifest.json",
-            json.dumps(
-                dict(source="transcriber.sqlite3", count=len(entries), files=manifest)
-            ),
-        )
+        for item, data in entries:
+            z.writestr(item["name"], data)
+        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
     with zipfile.ZipFile(out) as z:
         if (
             z.testzip()
+            or len(z.namelist()) != len(entries) + 1
             or len(set(z.namelist())) != len(entries) + 1
-            or json.loads(z.read("manifest.json"))["files"] != manifest
+            or json.loads(z.read("manifest.json")) != manifest
         ):
-            raise ValueError
-        for item in manifest:
+            raise ValueError("Manifeste ZIP invalide")
+        for item, _ in entries:
             data = z.read(item["name"])
-            data.decode()
+            data.decode("utf-8")
             if hashlib.sha256(data).hexdigest() != item["sha256"]:
-                raise ValueError
+                raise ValueError("Texte altéré")
     with out.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
         os.fsync(f.fileno())
-    with Path(str(out) + ".sha256").open("x") as f:
+    checksum = out.with_name(out.name + ".sha256")
+    with checksum.open("x") as f:
         f.write(digest + "  " + out.name + "\n")
         f.flush()
         os.fsync(f.fileno())
-    print(len(entries), "textes vérifiés")
+    with directory(out.parent) as fd:
+        os.fsync(fd)
+    if checksum.read_text() != digest + "  " + out.name + "\n":
+        raise ValueError("Empreinte invalide")
+    print(len(entries), "textes vérifiés dans", out)
+    return digest
+
+
+@contextmanager
+def directory(path):
+    fd = os.open("/", os.O_DIRECTORY)
+    try:
+        for part in path.parts[1:]:
+            child = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def erase(files):
+    # All descendants were enumerated. Unknown children prevent rmdir.
+    for p in sorted(files, key=lambda x: len(x.parts), reverse=True):
+        with directory(p.parent) as fd:
+            s = os.stat(p.name, dir_fd=fd, follow_symlinks=False)
+            if (s.st_dev, s.st_ino, s.st_mode) != files[p][:3]:
+                raise ValueError(f"Objet remplacé : {p}")
+            if stat.S_ISDIR(s.st_mode):
+                os.rmdir(p.name, dir_fd=fd)
+            else:
+                if (
+                    stat.S_ISREG(s.st_mode)
+                    and (s.st_size, s.st_mtime_ns) != files[p][3:5]
+                ):
+                    raise ValueError(f"Objet modifié : {p}")
+                os.unlink(p.name, dir_fd=fd)
+
+
+def cleanup(
+    out=None,
+    purge=False,
+    *,
+    projects=(),
+    workspaces=(),
+    work=(),
+    hot=(),
+    stores=(),
+    moss=(),
+    allow_empty=False,
+):
+    if purge and not out:
+        raise ValueError("ZIP obligatoire")
+    plan = Plan().discover(set(projects), work, stores, moss, hot, workspaces)
+    files = inventory(plan)
+    for p in sorted(plan.roots):
+        print("Cible", p)
+    for p, kind in sources(files):
+        print("Export", kind, p)
+    for warning in sorted(plan.warnings):
+        print("Attention", warning)
+    print(
+        len(files),
+        "objets,",
+        sum(s[3] for s in files.values() if stat.S_ISREG(s[2])) // 1048576,
+        "Mio logiques",
+    )
+    if not files:
+        print("Aucune cible détectée.")
+        return
+    if not out:
+        print("Inventaire uniquement, aucune suppression.")
+        return
+    out = absolute(out.absolute())
+    if not out.parent.is_dir() or any(out.is_relative_to(p) for p in plan.roots):
+        raise ValueError("Destination interne ou indisponible")
+    if exists(out) or exists(out.with_name(out.name + ".sha256")):
+        raise ValueError("Destination déjà utilisée")
     if purge:
-        if not out.is_file() or hashlib.sha256(out.read_bytes()).hexdigest() != digest:
-            raise ValueError
-        if path.resolve() != path or initial != {
-            p: fingerprint(p) for p in files if p.exists()
-        }:
-            raise RuntimeError("Base modifiée")
-        for p in initial:
-            p.unlink()
+        if plan.required:
+            raise ValueError("Stockage configuré hors inventaire, purge refusée")
+        stop_units(plan)
+        plan.roots = {p for p in plan.roots if exists(p)}
+        files = inventory(plan)
+        check_running(files)
+    entries = read_sources(files)
+    if not entries:
+        print("Aucune transcription trouvée.")
+        if purge and not allow_empty:
+            raise ValueError("Purge refusée sans textes")
+    # SQLite can create WAL/SHM sidecars even on a read-only connection.
+    snapshot = inventory(plan)
+    if set(sources(files)) != set(sources(snapshot)):
+        raise ValueError("Liste des sources modifiée")
+    for path, stamp in files.items():
+        if (
+            stat.S_ISREG(stamp[2])
+            and not path.name.endswith("-shm")
+            and snapshot.get(path) != stamp
+        ):
+            raise ValueError(f"Modification pendant la lecture : {path}")
+    digest = export(out, entries)
+    if purge:
+        check_running(snapshot)
+        if inventory(plan) != snapshot:
+            raise ValueError("Données modifiées, purge refusée")
+        with out.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                raise ValueError("Archive modifiée")
+        erase(snapshot)
+        if plan.units:
+            subprocess.run(
+                ["systemctl", "--user", "daemon-reload"], check=True, timeout=30
+            )
+        print("Nettoyage terminé. ZIP et empreinte conservés.")
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--zip", type=Path)
-    parser.add_argument("--purge", action="store_true")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--zip", type=Path, help="Créer et vérifier une archive neuve hors des cibles"
+    )
+    parser.add_argument(
+        "--purge",
+        action="store_true",
+        help="Supprimer toutes les cibles après vérification",
+    )
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="Accepter explicitement zéro texte si toutes les sources sont lisibles",
+    )
+    for option, help_text in (
+        (
+            "hot",
+            "Répertoire externe contenant transcriber.sqlite3, seuls les éléments reconnus sont ciblés",
+        ),
+        ("sttloop", "Projet STTLoop contenant .env et sttloop/config.py"),
+        ("workspace", "Espace STTLoop personnalisé contenant state.sqlite3"),
+        ("work", "Dossier parent de stockages dédiés"),
+        (
+            "store",
+            "Stockage dédié externe, par exemple sttloop-models ou retained-audio",
+        ),
+        ("moss", "GGUF moss-transcribe, dossier moss ou cache Hugging Face MOSS exact"),
+    ):
+        parser.add_argument(
+            "--" + option,
+            type=Path,
+            action="append",
+            default=[],
+            help=help_text + " (chemin absolu, répétable)",
+        )
     args = parser.parse_args()
-    cleanup(args.zip, args.purge)
+    try:
+        if os.getuid() == 0:
+            raise ValueError("Utiliser le compte utilisateur, sans sudo")
+        cleanup(
+            args.zip,
+            args.purge,
+            projects=args.sttloop,
+            workspaces=args.workspace,
+            hot=args.hot,
+            work=args.work,
+            stores=args.store,
+            moss=args.moss,
+            allow_empty=args.allow_empty,
+        )
+    except (
+        ValueError,
+        OSError,
+        sqlite3.Error,
+        zipfile.BadZipFile,
+        subprocess.SubprocessError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        print("Arrêt :", exc, file=sys.stderr)
+        sys.exit(1)

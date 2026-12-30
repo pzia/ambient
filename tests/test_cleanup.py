@@ -1,0 +1,254 @@
+import json
+import sqlite3
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from deploy import cleanup_legacy as tool
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "user"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    for key in list(tool.os.environ):
+        if key.startswith(("XDG_", "PHONE_BRIDGE_")):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(home / "run"))
+
+    def reject(*args, **kwargs):
+        pytest.fail("Commande réelle interdite")
+
+    monkeypatch.setattr(tool.subprocess, "run", reject)
+    return home
+
+
+def put(p, data="test"):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(data)
+    return p
+
+
+def ambient(p):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p)
+    con.executescript("""
+    PRAGMA journal_mode=WAL;
+    create table sessions(id);
+    create table segments(session_id,id,raw_text,final_text,refined_text);
+    insert into segments values(4,1,'brut','corrigé','précis');
+    """)
+    con.close()
+    return p
+
+
+def make_loop(project):
+    put(project / "sttloop/config.py")
+    put(project / "sttloop/db.py")
+    put(project / ".venv/bin/python")
+    put(
+        project / ".env",
+        "STTLOOP_WORKSPACE=./sttloop-work\nSECRET=PRIVATE\nSTTLOOP_AUDIO_ROOT=./audio",
+    )
+    path = project / "sttloop-work/state.sqlite3"
+    path.parent.mkdir()
+    con = sqlite3.connect(path)
+    con.executescript("""
+    create table audio_files(id);
+    create table segments(file_id,id,local_text,teacher_text,student_text,human_text,adjudicator_text,teacher_raw_json);
+    insert into segments values(4,1,'local','prof','élève','humain','arbitre','PRIVATE');
+    """)
+    con.close()
+    return path
+
+
+def test_full(home, tmp_path, monkeypatch):
+    base = home / ".local/share/ambient-transcriber"
+    ambient(base / "hot/transcriber.sqlite3")
+    ambient(base / "data/transcriber.sqlite3")
+    put(base / "releases/1/ambient")
+    (base / "current").symlink_to("releases/1")
+    put(base / "retained-audio/test.wav", "PRIVATE")
+    put(base / "transcripts/s1.md", "texte manuel")
+    put(home / ".config/ambient-transcriber/secrets.env", "PRIVATE")
+    put(home / ".local/bin/ambient-transcriber")
+    put(home / "run/phone-bridge/state.json", '{"active":false}')
+    put(home / ".config/phone-bridge/profiles.toml")
+    put(home / ".local/share/phone-bridge/releases/v3/phone_bridge.py")
+    put(home / ".local/bin/phone-bridge")
+    app = home / ".local/share/ambient/hot/db"
+    put(app)
+    units = home / ".config/systemd/user"
+    unit = put(
+        units / "ambient-transcriber.service",
+        "ExecStart=%h/.local/bin/ambient-transcriber run",
+    )
+    wanted = units / "default.target.wants" / unit.name
+    wanted.parent.mkdir()
+    wanted.symlink_to(unit)
+    new_unit = put(units / "ambient-api.service")
+    project = home / "Work/sttloop"
+    make_loop(project)
+    put(project / "sttloop-work/exports/v1/text", "utt-1 essai")
+    original = put(project / "audio/original.wav")
+    put(home / "Work/sttloop-models/refined/model.bin")
+    put(home / ".cache/moss-transcribe/weights")
+    hf = home / ".cache/huggingface/hub"
+    put(hf / tool.HF_MODEL / "blobs/weights")
+    other = put(hf / "another/blobs/weights")
+    external = tmp_path / "disk"
+    kept = put(external / "personal")
+    put(external / "retained-audio/s1.wav")
+    put(external / "sttloop-models/refined/v1/model")
+    (external / "sttloop-models/refined/latest").symlink_to(kept)
+    put(external / "moss/moss-transcribe-q5_k.gguf")
+    unrelated = put(external / "moss/unrelated.gguf")
+    calls = []
+
+    def system(cmd, **kwargs):
+        calls.append(cmd)
+        return SimpleNamespace(stdout="inactive")
+
+    monkeypatch.setattr(tool.subprocess, "run", system)
+    original_is_dir = Path.is_dir
+    monkeypatch.setattr(
+        Path, "is_dir", lambda p: str(p) == "/run/systemd/system" or original_is_dir(p)
+    )
+    options = dict(
+        stores=[external / "retained-audio"],
+        work=[external],
+        moss=[external / "moss", hf / tool.HF_MODEL],
+    )
+    tool.cleanup(**options)
+    assert not calls and unit.exists()
+    tool.cleanup(home / "copy.zip", **options)
+    assert not calls and original.exists() and base.exists()
+    tool.cleanup(home / "final.zip", True, **options)
+    assert not base.exists() and not wanted.is_symlink() and not unit.exists()
+    assert not (home / ".config/phone-bridge").exists()
+    assert not (home / "run/phone-bridge").exists()
+    assert not (home / ".local/bin/phone-bridge").exists()
+    assert not (project / ".env").exists() and not (project / ".venv").exists()
+    assert not (home / "Work/sttloop-models").exists()
+    assert not (external / "sttloop-models").exists()
+    assert not (external / "retained-audio").exists()
+    assert not (hf / tool.HF_MODEL).exists()
+    assert not (external / "moss/moss-transcribe-q5_k.gguf").exists()
+    assert all(p.exists() for p in (unrelated, other, kept, original, app, new_unit))
+    assert len(calls) == 3 and calls[-1][-1] == "daemon-reload"
+    with zipfile.ZipFile(home / "final.zip") as z:
+        manifest = json.loads(z.read("manifest.json"))
+        assert manifest["count"] == 13
+        texts = [z.read(n).decode() for n in z.namelist()]
+        assert "humain" in texts and all("PRIVATE" not in t for t in texts)
+        assert not z.testzip()
+    assert (home / "final.zip.sha256").exists()
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "corrupt_db",
+        "damaged_zip",
+        "changed_file",
+        "new_file",
+        "existing_zip",
+        "nested_zip",
+        "active_bridge",
+        "symlink",
+        "mount",
+        "unknown_db",
+    ],
+)
+def test_fail_closed(home, tmp_path, monkeypatch, reason):
+    base = home / ".local/share/ambient-transcriber"
+    db = ambient(base / "hot/transcriber.sqlite3")
+    profile = put(home / ".config/phone-bridge/profiles.toml")
+    out = home / "backup.zip"
+    original = tool.export
+    if reason == "corrupt_db":
+        put(home / "Work/sttloop-work/state.sqlite3", "bad")
+    if reason == "unknown_db":
+        put(base / "other.db", "unknown")
+    if reason == "active_bridge":
+        put(home / "run/phone-bridge/state.json", '{"active":true}')
+    if reason == "nested_zip":
+        out = base / "data.zip"
+    if reason == "existing_zip":
+        put(out)
+    if reason == "mount":
+        monkeypatch.setattr(tool, "mounts", lambda: {base / "hot"})
+    if reason == "symlink":
+        (home / "sttloop-models").symlink_to(tmp_path)
+
+    def export(path, entries):
+        digest = original(path, entries)
+        if reason == "damaged_zip":
+            path.write_bytes(b"bad")
+        if reason == "changed_file":
+            profile.write_text("changed")
+        if reason == "new_file":
+            put(base / "new")
+        return digest
+
+    monkeypatch.setattr(tool, "export", export)
+    with pytest.raises((ValueError, sqlite3.Error)):
+        tool.cleanup(out, True)
+    assert profile.exists() and db.exists()
+
+
+def test_empty_and_idempotent(home):
+    cmd = put(home / ".local/bin/phone-bridge")
+    z = home / "archive.zip"
+    with pytest.raises(ValueError):
+        tool.cleanup(z, True)
+    assert cmd.exists()
+    tool.cleanup(z, True, allow_empty=True)
+    assert not cmd.exists()
+    tool.cleanup(z, True, allow_empty=True)
+    assert z.exists()
+
+
+def test_input_overlap(home):
+    project = home / "sttloop"
+    db = make_loop(project)
+    put(project / ".env", "STTLOOP_AUDIO_ROOT=./sttloop-work/source")
+    with pytest.raises(ValueError):
+        tool.cleanup(home / "data.zip", True)
+    assert db.exists()
+
+
+def test_workspace(home, tmp_path):
+    project = home / "sttloop"
+    db = make_loop(project)
+    custom = tmp_path / "custom"
+    db.parent.rename(custom)
+    env = put(project / ".env", f"STTLOOP_WORKSPACE={custom}")
+    keep = put(custom / "notes")
+    model = put(custom / "models/model")
+    out = home / "archive.zip"
+    with pytest.raises(ValueError, match="hors inventaire"):
+        tool.cleanup(out, True)
+    assert env.exists()
+    tool.cleanup(out, True, workspaces=[custom])
+    assert keep.exists() and not model.exists() and not (custom / db.name).exists()
+
+
+def test_missing_disk(home):
+    cfg = put(
+        home / ".config/ambient-transcriber/config.toml",
+        '[storage]\nhot_root="/missing/external/hot"',
+    )
+    with pytest.raises(ValueError, match="hors inventaire"):
+        tool.cleanup(home / "test.zip", True, allow_empty=True)
+    assert cfg.exists()
+
+
+def test_command_directory(home):
+    file = put(home / ".local/bin/phone-bridge/personal")
+    with pytest.raises(ValueError, match="Fichier attendu"):
+        tool.cleanup(home / "test.zip", True, allow_empty=True)
+    assert file.exists()
