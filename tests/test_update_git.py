@@ -494,6 +494,57 @@ def test_tech_backups_distinct_from_user_backups(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Tests : décision de déploiement par revision (version identique mais nouveau code)
+# ---------------------------------------------------------------------------
+
+
+def test_deployment_decision_newer_version():
+    """Une version supérieure déclenche toujours le déploiement."""
+    assert (
+        update.deployment_decision("2.0.0a3", "2.0.0a2", None, "a" * 40) == "deploy"
+    )
+
+
+def test_deployment_decision_same_version_same_rev_up_to_date():
+    """Même version et même revision : déjà à jour."""
+    sha = "a" * 40
+    assert (
+        update.deployment_decision("2.0.0a2", "2.0.0a2", sha, sha) == "up-to-date"
+    )
+
+
+def test_deployment_decision_same_version_new_rev_deploys():
+    """Même version mais revision différente : de nouveaux commits à déployer."""
+    assert (
+        update.deployment_decision(
+            "2.0.0a2", "2.0.0a2", "b" * 40, "a" * 40
+        )
+        == "deploy"
+    )
+
+
+def test_deployment_decision_same_version_untracked_install_deploys():
+    """Installation sans revision tracée (from_source) : on déploie pour tracer."""
+    assert (
+        update.deployment_decision("2.0.0a2", "2.0.0a2", None, "a" * 40) == "deploy"
+    )
+
+
+def test_deployment_decision_older_version_downgrade():
+    """Une version strictement inférieure est refusée (pas de rétrogradation)."""
+    assert (
+        update.deployment_decision("2.0.0a1", "2.0.0a2", None, "a" * 40)
+        == "downgrade"
+    )
+    assert (
+        update.deployment_decision(
+            "2.0.0a1", "2.0.0a2", "b" * 40, "a" * 40
+        )
+        == "downgrade"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Tests : état initial des services, capture et applet (ticket #49)
 # ---------------------------------------------------------------------------
 
