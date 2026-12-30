@@ -151,6 +151,47 @@ def new() -> int:
         return core.create(d)
 
 
+class MergeRequest(BaseModel):
+    source_sid: int
+
+
+class SplitRequest(BaseModel):
+    pos: int
+
+
+@app.post(P + "/sessions/{sid}/merge")
+def merge(sid: int, req: MergeRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.merge(d, sid, req.source_sid)
+        except core.Conflict as e:
+            raise HTTPException(409, str(e)) from None
+        except KeyError:
+            raise HTTPException(404) from None
+
+
+@app.post(P + "/sessions/{sid}/split")
+def split(sid: int, req: SplitRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.split(d, sid, req.pos)
+        except core.Conflict as e:
+            raise HTTPException(409, str(e)) from None
+        except KeyError:
+            raise HTTPException(404) from None
+
+
+@app.post(P + "/sessions/{sid}/continue")
+def continue_session(sid: int) -> int:
+    with db(True) as d:
+        try:
+            return core.continue_session(d, sid)
+        except core.Conflict as e:
+            raise HTTPException(409, str(e)) from None
+        except KeyError:
+            raise HTTPException(404) from None
+
+
 @app.post(P + "/import")
 def ingest(file: UploadFile) -> int:
     if not (file.content_type or "").startswith("audio/"):
