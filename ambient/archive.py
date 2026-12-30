@@ -68,7 +68,36 @@ def publish(path, data):
         tmp.unlink(missing_ok=True)
 
 
+def finish_purge(a):
+    path = location(a)
+    if path.is_symlink():
+        raise OSError("Lien audio")
+    path.unlink(missing_ok=True)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    with db(True) as d:
+        d.execute("delete from runtime where key=?", ("purge:" + a["id"],))
+
+
 def maintain():
+    with db(True) as d:
+        # Repair duplicates left by older builds. No job means no future completion.
+        d.execute(
+            "update assets set done=? where done is null and not exists(select 1 from jobs where asset=assets.id)",
+            (time.time(),),
+        )
+        pending = rows(
+            d,
+            "select id,value as volume from assets join runtime on key='purge:'||assets.id where volume='purged'",
+        )
+    for item in pending:
+        try:
+            finish_purge(item)
+        except (KeyError, OSError):
+            continue
     with db() as d:
         c = settings(d)
         docs = rows(d, "select id,body,rev from sessions")
@@ -98,10 +127,14 @@ def maintain():
                         "select pin from sessions where id=?", (a["sid"],)
                     ).fetchone()[0]:
                         continue
-                    path.unlink()
+                    d.execute(
+                        "insert into runtime values(?,?)",
+                        ("purge:" + a["id"], a["volume"]),
+                    )
                     d.execute(
                         "update assets set volume='purged' where id=?", (a["id"],)
                     )
+                finish_purge(a)
             elif c.volume and not a["volume"] and dest != folder(""):
                 data = path.read_bytes()
                 if hashlib.sha256(data).hexdigest() != a["sha"]:
@@ -118,10 +151,7 @@ def maintain():
 
 def run():
     while True:
-        try:
-            if spool.pending_count():
-                spool.recover()
-            maintain()
-        except OSError:
-            print('{"error":"STORAGE.WRITE"}', flush=True)
+        if spool.pending_count():
+            spool.recover()
+        maintain()
         time.sleep(10)

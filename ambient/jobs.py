@@ -30,6 +30,14 @@ def verified(path, mtime):
 def available(profile, deep=False):
     m = root() / "models"
     tiny = profile == "tiny"
+    if tiny and deep:
+        try:
+            with (m / "tiny").open("rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            if (m / "tiny.sha256").read_bytes() != (digest + "  tiny\n").encode():
+                return False
+        except OSError:
+            return False
     files = (
         [m / "fr-de.tzf", m / "silero_vad.onnx"] if tiny else [m / (profile + ".gguf")]
     )

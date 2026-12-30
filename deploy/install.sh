@@ -7,17 +7,31 @@ units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 bin=$HOME/.local/bin
 test -s frontend/dist/index.html
 mkdir -p "$base/releases" "$bin" "$units"
-if [[ -e "$bin/ambient" && $(readlink "$bin/ambient" || true) != "$base/current/launcher" ]]; then echo "Commande déjà présente"; exit 1; fi
-if [[ -e "$base/current" ]]; then echo "Déjà installé. Utiliser ambient update"; exit 0; fi
-for unit in "$units/ambient-api.service" "$units/ambient-core.service"; do
- if [[ -e "$unit" || -L "$unit" ]]; then echo "Unité déjà présente : $unit"; exit 1; fi
-done
-stage=$(mktemp -d "$base/releases/alpha.XXXXXXXX")
-mkdir "$stage/frontend"
-mkdir "$stage/ambient" "$stage/deploy"
+exec 9>"$base/update.lock"
+flock -n 9
+stage=$base/releases/initial
+pending=$base/.installing
+if [[ -e "$bin/ambient" || -L "$bin/ambient" ]]; then
+ [[ $(readlink "$bin/ambient" || true) == "$base/current/launcher" ]] || { echo "Commande déjà présente"; exit 1; }
+fi
+if [[ ! -f $pending ]]; then
+ if [[ -e "$base/current" || -L "$base/current" ]]; then
+   test -x "$bin/ambient" && test -s "$units/ambient-api.service" && test -s "$units/ambient-core.service" || { echo "Installation incomplète sans journal"; exit 1; }
+   echo "Déjà installé. Utiliser ambient update"; exit 0
+ fi
+ for path in "$units/ambient-api.service" "$units/ambient-core.service" "$stage"; do
+   if [[ -e "$path" || -L "$path" ]]; then echo "Chemin déjà présent : $path"; exit 1; fi
+ done
+ touch "$pending"
+ sync -f "$base"
+fi
+if [[ ! -L "$base/current" ]]; then
+mkdir -p "$stage"
+mkdir -p "$stage/frontend"
+mkdir -p "$stage/ambient" "$stage/deploy"
 cp ambient/*.py ambient/LICENSE.vad "$stage/ambient/"
-cp deploy/*.sh deploy/*.py deploy/tiny.c "$stage/deploy/"
-cp -r contracts pyproject.toml uv.lock "$stage/"
+cp deploy/*.sh deploy/*.py deploy/Tiny.lock deploy/tiny.c "$stage/deploy/"
+cp -r LICENSE contracts pyproject.toml uv.lock "$stage/"
 cp -r frontend/dist "$stage/frontend/"
 cd "$stage"
 uv sync --frozen --no-dev --no-install-project
@@ -29,10 +43,14 @@ export PYTHONPATH="$(dirname "$(readlink -f "$0")")"
 exec "$PYTHONPATH/.venv/bin/python" -s -P -m ambient "$@"
 LAUNCH
 chmod 700 launcher
+sync -f "$stage"
 ln -s "$stage" "$base/current"
+fi
+test "$(readlink "$base/current")" = "$stage"
+test -x "$stage/launcher"
 ln -sfn "$base/current/launcher" "$bin/ambient"
 for part in api core; do
-cat >"$units/ambient-$part.service" <<UNIT
+cat >"$stage/ambient-$part.service" <<UNIT
 [Unit]
 Description=Ambient $part
 After=pipewire-pulse.service
@@ -48,8 +66,21 @@ TimeoutStopSec=15
 [Install]
 WantedBy=default.target
 UNIT
+unit="$units/ambient-$part.service"
+if [[ -e "$unit" || -L "$unit" ]]; then
+ test ! -L "$unit" && cmp "$stage/ambient-$part.service" "$unit" || exit 1
+else
+ temp=$(mktemp "$units/.ambient.XXXXXXXX")
+ cp "$stage/ambient-$part.service" "$temp"
+ ln "$temp" "$unit"
+ unlink "$temp"
+fi
 done
 if [[ ${1:-} != --no-services ]]; then
  systemctl --user daemon-reload
  systemctl --user enable --now ambient-api ambient-core
 fi
+sync -f "$units"
+sync -f "$bin"
+sync -f "$base"
+unlink "$pending"

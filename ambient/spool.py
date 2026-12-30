@@ -6,6 +6,7 @@ import io
 import os
 import re
 import sqlite3
+import time
 import wave
 from contextlib import contextmanager
 from pathlib import Path
@@ -102,7 +103,9 @@ def register(clip: Clip):
             "insert into assets(id,sid,source,start,ms,sha) values(?,?,?,?,?,?)",
             (clip.aid, sid, clip.source, clip.start, clip.ms, clip.sha),
         )
-        if not duplicate or preview:
+        if duplicate and not preview:
+            d.execute("update assets set done=? where id=?", (time.time(), clip.aid))
+        else:
             d.executemany(
                 "insert or ignore into jobs(asset,profile) values(?,?)",
                 [(clip.aid, p) for p in clip.profiles],

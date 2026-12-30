@@ -32,3 +32,12 @@ jobs:
         with:
           name: ambient
           path: ambient-linux-x86_64.tar.gz*
+  tiny-clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          export CARGO_HOME="$(mktemp -d)" XDG_DATA_HOME="$(mktemp -d)"
+          bash deploy/tiny.sh
+          cd "$XDG_DATA_HOME/ambient/models"
+          sha256sum -c tiny.sha256

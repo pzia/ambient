@@ -73,4 +73,4 @@ Les exemples sont fictifs. Il est interdit de committer des transcriptions réel
 
 Python moderne (3.14 à valider), FastAPI et Pydantic, SQLite/FTS5, workers natifs Rust/C++/ONNX, PipeWire et FFmpeg, SDK MCP Python, Vue 3 + TypeScript + Vite + CodeMirror 6. Les choix précis des runtimes STT seront validés sur le poste cible, pas déduits des seules déclarations des modèles.
 
-Une licence de distribution doit être confirmée par le mainteneur avant publication du code ; le backend historique indiquait MIT. La réutilisation des composants et modèles tiers reste soumise à leurs licences respectives.
+Le code original Ambient est sous [licence MIT](LICENSE), y compris les contributions historiques dont le mainteneur détient les droits. Les composants tiers conservent leurs licences propres.

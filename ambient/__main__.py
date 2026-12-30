@@ -6,6 +6,7 @@ import sqlite3
 import subprocess as sp
 import sys
 import threading
+import time
 import webbrowser
 import zipfile
 
@@ -13,6 +14,35 @@ from . import access
 from .store import init, root
 
 units = ["ambient-api.service", "ambient-core.service"]
+
+
+def supervise(task):
+    failures = 0
+    while True:
+        started = time.monotonic()
+        try:
+            task()
+            raise RuntimeError("Retour prématuré")
+        except BaseException as exc:
+            failures = 1 if time.monotonic() - started >= 60 else failures + 1
+            delay = min(30, 2 ** min(5, failures - 1))
+            print(
+                json.dumps(
+                    dict(
+                        error="WORKER.EXIT",
+                        worker=task.__module__,
+                        kind=type(exc).__name__,
+                        attempt=failures,
+                        retry_seconds=delay,
+                    )
+                ),
+                file=sys.stderr,
+                flush=True,
+            )
+            if failures >= 6:
+                # systemd restarts the entire core, including capture and recovery.
+                os._exit(1)
+            time.sleep(delay)
 
 
 def main():
@@ -42,7 +72,7 @@ def main():
         if spool.recover():
             print('{"error":"SPOOL.PENDING"}', flush=True)
         for task in (jobs.run, archive.run, providers.run):
-            threading.Thread(target=task, daemon=True).start()
+            threading.Thread(target=supervise, args=(task,), daemon=True).start()
         audio.capture()
         return
     if cmd == "backup":

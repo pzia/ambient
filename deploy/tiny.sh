@@ -16,7 +16,9 @@ else
  test "$(git rev-parse HEAD)" = "$rev"
  git diff --quiet HEAD
 fi
-cargo build --offline --release --features c-api
+# Revision with no external crates. A new dependency must update the lock.
+cp "$here/Tiny.lock" Cargo.lock
+cargo build --frozen --release --features c-api
 cc -Iinclude "$here/tiny.c" target/release/libtinyasr.a -lm -ldl -pthread -o "$dest/tiny.new"
 for file in fr-de.tzf silero_vad.onnx; do
  gzip -dc "models/$file.gz" >"$dest/$file.new"
@@ -25,4 +27,6 @@ done
 cp LICENSE "$dest/LICENSE.tiny"
 mv "$dest/tiny.new" "$dest/tiny"
 cd "$dest"
+sha256sum tiny > tiny.sha256.new
+mv tiny.sha256.new tiny.sha256
 sha256sum tiny fr-de.tzf silero_vad.onnx
