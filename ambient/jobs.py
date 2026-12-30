@@ -21,6 +21,18 @@ HASH = {
     "2b.gguf": "1d20179c4e6a1025b88be8b688e0fd3889064d81e78ba035c5dc9d1e1a722960",
 }
 
+HEAD_SILENCE_SAMPLES = 4800  # 0,3 s de silence en tête (contournement tinyasr #107)
+
+
+def tiny_input(pcm: bytes) -> bytes:
+    """PCM Tiny préfixé de 0,3 s de silence.
+
+    Contournement tinyasr #107 : une entrée qui commence en plein milieu de
+    parole (ou après une pause interne) produit une transcription vide en mode
+    session ; un court silence en tête la rétablit.
+    """
+    return b"\x00" * (HEAD_SILENCE_SAMPLES * 2) + pcm
+
 
 @functools.lru_cache(maxsize=12)
 def verified(path, mtime):
@@ -144,7 +156,7 @@ def infer(j, threads):
             with wave.open(f, "rb") as wav:
                 pcm = wav.readframes(wav.getnframes())
             inp = tempfile.TemporaryFile()
-            inp.write(pcm)
+            inp.write(tiny_input(pcm))
             inp.seek(0)
             cmd = [m / "tiny", m / "fr-de.tzf", m / "silero_vad.onnx", str(threads)]
         else:
