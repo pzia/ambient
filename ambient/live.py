@@ -10,6 +10,7 @@ from .core import create, reconcile
 from .jobs import available
 from .store import db, root, settings
 
+PREVIEW_TIMEOUT = 12.0
 slot = threading.BoundedSemaphore(1)
 
 
@@ -61,6 +62,13 @@ class Preview:
                 stderr=subprocess.DEVNULL,
             ) as p:
                 assert p.stdin and p.stdout
+
+                def expire():
+                    self.closed.set()
+                    p.kill()
+
+                deadline = threading.Timer(PREVIEW_TIMEOUT, expire)
+                deadline.start()
                 try:
                     while not self.closed.is_set():
                         frame = self.frames.get(timeout=2)
@@ -78,6 +86,7 @@ class Preview:
                                 reconcile(d, sid, self.id, "partial", text)
                             return
                 finally:
+                    deadline.cancel()
                     p.kill()
         except (OSError, ValueError, queue.Empty):
             return

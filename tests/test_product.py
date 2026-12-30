@@ -349,3 +349,22 @@ def test_idle_probe_timeout(monkeypatch):
     monkeypatch.setattr(jobs.sp, "check_output", timeout)
     assert jobs.admission(15) == "IDLE_UNAVAILABLE"
     assert jobs.admission(0) == "OK"
+
+
+def test_chunked(monkeypatch):
+    monkeypatch.setattr(audio, "MAX_INPUT", 12)
+    monkeypatch.setattr(audio, "decode_bounded", lambda stream: len(stream.read()))
+
+    def chunks(size):
+        yield b'--part\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\nContent-Type: audio/wav\r\n\r\n'
+        yield b"a" * 6
+        yield b"a" * (size - 6)
+        yield b"\r\n--part--\r\n"
+
+    for size, status in [(12, 200), (13, 413), (70000, 413)]:
+        response = client().post(
+            "/api/v1/import",
+            content=chunks(size),
+            headers={"Content-Type": "multipart/form-data; boundary=part"},
+        )
+        assert response.status_code == status

@@ -136,11 +136,15 @@ def reconcile(d, sid, asset, profile, text):
                 continue
             if r["origin"] == "upgrade" and op.pos == start and op.before == expected:
                 expected = op.insert
-            elif end < start:
+            elif end < start or (end == start and r["origin"] == "chronological"):
                 start += len(op.insert) - len(op.before)
             elif op.pos <= start + len(expected):
                 return
-        replacement = ("\n" if expected.startswith("\n") else "") + text.strip()
+        replacement = (
+            ("\n" if expected.startswith("\n") else "")
+            + text.strip()
+            + ("\n" if expected.endswith("\n") else "")
+        )
         if expected != replacement:
             change(
                 d,
@@ -155,17 +159,33 @@ def reconcile(d, sid, asset, profile, text):
                 "upgrade",
             )
         return
+    pos = len(s["body"])
+    following = d.execute(
+        """select a.id from assets a join assets b on b.id=? and a.sid=b.sid
+        join ops o on o.oid='audio:'||a.id where (a.start,a.id)>(b.start,b.id)
+        order by a.start,a.id limit 1""",
+        (asset,),
+    ).fetchone()
+    if following:
+        pos = anchors(d, sid)[following[0]][0]
+    middle = pos < len(s["body"])
+    # Insert at a line boundary. Never split a replacement or an annotation.
+    if middle and s["body"][pos] != "\n":
+        pos = s["body"].rfind("\n", 0, pos) + 1
+        insert = text.strip() + "\n"
+    else:
+        insert = ("\n" if s["body"] else "") + text.strip()
     change(
         d,
         sid,
         Edit(
             oid=oid,
             base=s["rev"],
-            pos=len(s["body"]),
+            pos=pos,
             before="",
-            insert=("\n" if s["body"] else "") + text.strip(),
+            insert=insert,
         ),
-        "append",
+        "chronological" if middle else "append",
     )
 
 
@@ -188,6 +208,8 @@ def anchors(d, sid):
             elif op.pos < span[1]:
                 span[0] = min(span[0], op.pos)
                 span[1] = max(op.pos + len(op.insert), span[1] + delta)
+        if row["origin"] == "chronological":
+            spans[op.oid.removeprefix("audio:")] = [op.pos, op.pos + len(op.insert)]
     return spans
 
 

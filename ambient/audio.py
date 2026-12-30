@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess as sp
+import tempfile
 import threading
 import time
 import uuid
@@ -36,7 +37,26 @@ def save(pcm, source, start, sid=None, aid=None):
     return spool.save(pcm, source, start, sid, aid or uuid.uuid4().hex)
 
 
+MAX_INPUT = 150_000_000
+
+
+class Oversized(ValueError):
+    pass
+
+
 def decode(file):
+    with tempfile.TemporaryFile() as bounded:
+        total = 0
+        while chunk := file.read(min(1024 * 1024, MAX_INPUT - total + 1)):
+            total += len(chunk)
+            if total > MAX_INPUT:
+                raise Oversized
+            bounded.write(chunk)
+        bounded.seek(0)
+        return decode_bounded(bounded)
+
+
+def decode_bounded(file):
     cmd = [
         "ffmpeg",
         "-v",
@@ -69,10 +89,24 @@ def decode(file):
     return sid
 
 
+def elapsed():
+    # Linux CLOCK_BOOTTIME includes suspend but ignores wall clock steps.
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+class CaptureClock:
+    def __init__(self):
+        self.offset = time.time() - elapsed()
+
+    def timestamp(self, tick):
+        return self.offset + tick
+
+
 class Track:
-    def __init__(self, name):
+    def __init__(self, name, clock):
+        self.clock = clock
         self.name = name
-        self.last = time.time()
+        self.last = elapsed()
         self.p = sp.Popen(
             [
                 "ffmpeg",
@@ -117,11 +151,12 @@ class Track:
         try:
             assert self.p.stdout
             while len(frame := self.p.stdout.read(640)) == 640:
-                now = datetime.now(UTC)
-                if now.timestamp() - self.last > 5:
+                tick = elapsed()
+                now = datetime.fromtimestamp(self.clock.timestamp(tick), UTC)
+                if tick - self.last > 5:
                     emit(vad.flush())
                     vad = EnergyVADSegmenter(AudioConfig())
-                self.last = now.timestamp()
+                self.last = tick
                 for seg in vad.feed(frame, now):
                     emit(seg)
                 if not vad.active and preview:
@@ -140,6 +175,7 @@ class Track:
 
 
 def capture():
+    clock = CaptureClock()
     tracks: dict[str, Track] = {}
     try:
         while True:
@@ -150,13 +186,13 @@ def capture():
                 if (
                     name not in wanted
                     or t.p.poll() is not None
-                    or time.time() - t.last > 5
+                    or elapsed() - t.last > 5
                 ):
                     t.p.kill()
                     t.thread.join(2)
                     del tracks[name]
             for name in wanted - tracks.keys():
-                tracks[name] = Track(name)
+                tracks[name] = Track(name, clock)
             with db(True) as d:
                 d.execute(
                     "insert or replace into runtime values('pcm',?)",
@@ -164,7 +200,7 @@ def capture():
                 )
                 d.execute(
                     "update sessions set active=null where active<=?",
-                    (time.time() - 300,),
+                    (clock.timestamp(elapsed()) - 300,),
                 )
             time.sleep(1)
     finally:

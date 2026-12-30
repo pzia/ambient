@@ -1,7 +1,6 @@
 import json
 import shutil
 import sqlite3
-import time
 
 from . import archive, audio, jobs, spool
 from .store import db, rows, settings
@@ -29,7 +28,7 @@ def doctor(deep=False):
         mounted=not c.volume or c.volume in archive.volumes(),
         record=c.record,
         live=c.live,
-        streams=sum(time.time() - t < 4 for t in json.loads(r[0])) if r else 0,
+        streams=sum(0 <= audio.elapsed() - t < 4 for t in json.loads(r[0])) if r else 0,
         models={p: jobs.available(p, deep) for p in ("tiny", "nano", "2b")},
         jobs=stats,
     )

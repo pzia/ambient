@@ -21,6 +21,31 @@ P = "/api/v1"
 URL = "http://127.0.0.1:8765"
 
 
+class ImportLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"].rstrip("/") != P + "/import":
+            return await self.app(scope, receive, send)
+        remaining = (
+            audio.MAX_INPUT + 65536
+        )  # multipart envelope, file checked separately
+
+        async def bounded():
+            nonlocal remaining
+            message = await receive()
+            remaining -= len(message.get("body", b""))
+            if remaining < 0:
+                raise HTTPException(413)
+            return message
+
+        await self.app(scope, bounded, send)
+
+
+app.add_middleware(ImportLimit)
+
+
 @app.middleware("http")
 async def guard(req: Request, next_call):
     rid = uuid.uuid4().hex
@@ -103,13 +128,12 @@ def new() -> int:
 
 @app.post(P + "/import")
 def ingest(file: UploadFile) -> int:
-    if (
-        not (file.content_type or "").startswith("audio/")
-        or (file.size or 0) > 150000000
-    ):
+    if not (file.content_type or "").startswith("audio/"):
         raise HTTPException(415)
     try:
         return audio.decode(file.file)
+    except audio.Oversized:
+        raise HTTPException(413) from None
     except (ValueError, subprocess.SubprocessError):
         raise HTTPException(422) from None
 

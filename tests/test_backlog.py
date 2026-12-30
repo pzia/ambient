@@ -85,3 +85,76 @@ def test_supervision(mod, err, monkeypatch, capsys):
         cli.supervise(mod.run)
     assert delays == [1, 2, 4, 8, 16]
     assert "PRIVATE" not in str(capsys.readouterr())
+
+
+def test_deadline(monkeypatch):
+    import sys
+
+    from ambient import live
+
+    real = subprocess.Popen
+    processes = []
+
+    def hang(cmd, **kwargs):
+        p = real([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
+        processes.append(p)
+        return p
+
+    monkeypatch.setattr(live.subprocess, "Popen", hang)
+    monkeypatch.setattr(live, "available", lambda *_: True)
+    monkeypatch.setattr(live, "PREVIEW_TIMEOUT", 0.2)
+    for size in (640, 1000000):
+        preview = live.Preview(1.0)
+        preview.feed(bytes(size))
+        assert live.slot.acquire(timeout=4)
+        live.slot.release()
+        assert processes[-1].poll() is not None
+
+
+def test_clock(monkeypatch):
+    from ambient.live import conversation
+
+    monkeypatch.setattr(audio, "elapsed", lambda: 10.0)
+    monkeypatch.setattr(audio.time, "time", lambda: 5000.0)
+    clock = audio.CaptureClock()
+    with store.db(True) as d:
+        sid = conversation(d, clock.timestamp(10))
+        for wall in (1.0, 1000000.0):
+            monkeypatch.setattr(audio.time, "time", lambda wall=wall: wall)
+            assert conversation(d, clock.timestamp(15)) == sid
+        assert conversation(d, clock.timestamp(310)) != sid
+
+
+def test_order():
+    from ambient import core
+
+    with store.db(True) as d:
+        sid = core.create(d)
+        for t in (1, 2, 3):
+            d.execute(
+                "insert into assets(id,sid,start) values(?,?,?)", (str(t), sid, t)
+            )
+        core.reconcile(d, sid, "3", "tiny", "trois")
+        core.change(
+            d,
+            sid,
+            core.Edit(oid="manual", base=1, pos=0, before="trois", insert="! Trois 🐦"),
+        )
+        for key, text in [("1", "un"), ("2", "deux"), ("3", "écrasé")]:
+            core.reconcile(d, sid, key, "tiny", text)
+        assert core.session(d, sid)["body"] == "un\ndeux\n! Trois 🐦"
+
+
+def test_binary_digest(monkeypatch):
+    import hashlib
+
+    m = store.root() / "models"
+    for name in ("tiny", "fr-de.tzf", "silero_vad.onnx"):
+        (m / name).write_bytes(b"fixture")
+        monkeypatch.setitem(jobs.HASH, name, hashlib.sha256(b"fixture").hexdigest())
+    (m / "tiny").chmod(0o700)
+    assert not jobs.available("tiny", True)
+    (m / "tiny.sha256").write_text(jobs.HASH["tiny"] + "  tiny\n")
+    assert jobs.available("tiny", True)
+    (m / "tiny").write_bytes(b"changed")
+    assert not jobs.available("tiny", True)
