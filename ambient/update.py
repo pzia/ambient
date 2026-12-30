@@ -746,6 +746,23 @@ def update_from_release(client: httpx.Client, prerelease: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
+def deployment_decision(
+    new_version: str, old_version: str, installed_rev: str | None, target_sha: str
+) -> str:
+    """Décide si une revision source doit être déployée.
+
+    Retourne ``downgrade`` (version strictement inférieure, refusée),
+    ``up-to-date`` (même version et même revision, rien à faire) ou
+    ``deploy``. La comparaison par revision permet de déployer de nouveaux
+    commits même quand la version du projet n'a pas changé entre deux merges.
+    """
+    if Version(new_version) < Version(old_version):
+        return "downgrade"
+    if Version(new_version) == Version(old_version) and installed_rev == target_sha:
+        return "up-to-date"
+    return "deploy"
+
+
 def update_from_git(
     client: httpx.Client, ref: str | None
 ) -> None:
@@ -801,10 +818,23 @@ def update_from_git(
                     new_version = tomllib.loads(
                         (stage / "pyproject.toml").read_text()
                     )["project"]["version"]
-                    if Version(new_version) <= Version(old_version):
-                        print(f"Version identique ou plus ancienne : {new_version}")
+                    rev_file = old / ".source-rev"
+                    installed_rev = (
+                        rev_file.read_text().strip() if rev_file.is_file() else None
+                    )
+                    decision = deployment_decision(
+                        new_version, old_version, installed_rev, sha
+                    )
+                    if decision == "downgrade":
+                        print(f"Rétrogradation refusée : {new_version} < {old_version}")
                         recover()
                         return
+                    if decision == "up-to-date":
+                        print(f"Déjà à jour : {new_version} ({sha[:12]})")
+                        recover()
+                        return
+                    # Trace la revision déployée pour les prochains updates
+                    (stage / ".source-rev").write_text(sha + "\n")
 
                     # 4. Détecter les composants modifiés et compiler si nécessaire
                     changed = detect_component_changes(old, stage)
