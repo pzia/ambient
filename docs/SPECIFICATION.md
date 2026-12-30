@@ -142,7 +142,7 @@ Reformulation des écrans après la décision « éditeur d'abord, MCP plutôt q
 - Interlocuteurs : profils et vérification.
 - Glossaire : terminologie, corrections et suggestions.
 - Administration : sources, jobs, diagnostics, logs, configuration complète, stockage, modèles, providers, mises à jour.
-- Contrôles permanents capture/état ; intégration dans la zone de notification du bureau Ubuntu, pause/reprise et ouverture de l'UI.
+- Contrôles permanents capture/état ; intégration dans la zone de notification du bureau Ubuntu, pause/reprise et ouverture de l'UI. Voir [GNOME_APPLET.md](GNOME_APPLET.md) pour le besoin et les critères d'acceptation de l'applet GNOME ; les propositions d'ergonomie et la technologie d'intégration restent à valider.
 
 L'organisation précise du menu, de l'accueil et du transcript n'a pas reçu de vote final ; la proposition retenue comme défaut de travail est une barre latérale compacte extensible et des panneaux repliables avec l'éditeur central. Un thème clair et sombre, compact et lisible sur 14 pouces. Configuration entièrement depuis l'UI (décision 57 B), sans obliger à éditer TOML à la main.
 
