@@ -9,6 +9,7 @@ import io
 import json
 import os
 import sqlite3
+import subprocess as sp
 import tarfile
 import time
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from ambient import update
-from ambient.store import init, root
+from ambient.store import db, init, root, settings
 
 
 @pytest.fixture(autouse=True)
@@ -490,3 +491,177 @@ def test_tech_backups_distinct_from_user_backups(tmp_path):
     tech_dir = update.tech_backups_dir()
     assert tech_dir == root() / "backups" / "technical"
     # Les backups utilisateur sont elsewhere (ambient backup → fichier ZIP utilisateur)
+
+
+# ---------------------------------------------------------------------------
+# Tests : état initial des services, capture et applet (ticket #49)
+# ---------------------------------------------------------------------------
+
+
+def test_service_states(monkeypatch):
+    """service_states capture l'état actif de chaque unité."""
+    active = {"ambient-api", "ambient-core"}
+
+    def fake_run(cmd, **kwargs):
+        unit = cmd[-1]
+        return sp.CompletedProcess(cmd, 0 if unit in active else 3)
+
+    monkeypatch.setattr(update.sp, "run", fake_run)
+    states = update.service_states()
+    assert states == {
+        "ambient-api": True,
+        "ambient-core": True,
+        "ambient-applet": False,
+    }
+
+
+def test_service_states_systemctl_unavailable(monkeypatch):
+    """Si systemctl est indisponible, toutes les unités sont considérées arrêtées."""
+
+    def fake_run(cmd, **kwargs):
+        raise OSError("systemctl not found")
+
+    monkeypatch.setattr(update.sp, "run", fake_run)
+    states = update.service_states()
+    assert states == {
+        "ambient-api": False,
+        "ambient-core": False,
+        "ambient-applet": False,
+    }
+
+
+def test_capture_active_and_set_record():
+    """set_record suspend/réactive la capture sans toucher aux autres réglages."""
+    assert update.capture_active() is False
+    update.set_record(True)
+    assert update.capture_active() is True
+    with db() as d:
+        assert settings(d).live is True
+    update.set_record(False)
+    assert update.capture_active() is False
+
+
+def _mock_activate(monkeypatch, events):
+    """Mole les effets de bord de activate() et journalise les appels."""
+    monkeypatch.setattr(update, "system", lambda *a: events.append(("system", *a)))
+    monkeypatch.setattr(update, "switch", lambda *a: events.append(("switch", *a)))
+    monkeypatch.setattr(update.sp, "run", lambda *a, **k: None)
+    monkeypatch.setattr(update, "stop_applet", lambda: events.append(("stop_applet",)))
+    monkeypatch.setattr(update, "start_applet", lambda: events.append(("start_applet",)))
+    monkeypatch.setattr(update, "set_record", lambda r: events.append(("set_record", r)))
+
+
+def _stage():
+    stage = root() / "releases" / "stage-test"
+    stage.mkdir(parents=True, exist_ok=True)
+    return stage
+
+
+def test_activate_core_initially_stopped_not_restarted(monkeypatch):
+    """core initialement arrêté n'est pas redémarré après le déploiement."""
+    events = []
+    _mock_activate(monkeypatch, events)
+    initial_states = {
+        "ambient-api": True,
+        "ambient-core": False,
+        "ambient-applet": False,
+    }
+    update.activate(
+        _stage(), lambda: None, initial_states=initial_states, initial_record=False
+    )
+    assert ("system", "start", "ambient-api") in events
+    assert ("system", "start", "ambient-core") not in events
+    assert ("stop_applet",) not in events
+    assert ("start_applet",) not in events
+
+
+def test_activate_api_initially_stopped_stopped_after_check(monkeypatch):
+    """api initialement arrêtée est démarrée pour la validation puis rajoutée arrêtée."""
+    events = []
+    _mock_activate(monkeypatch, events)
+    initial_states = {
+        "ambient-api": False,
+        "ambient-core": True,
+        "ambient-applet": False,
+    }
+    update.activate(
+        _stage(), lambda: None, initial_states=initial_states, initial_record=False
+    )
+    api_events = [
+        e
+        for e in events
+        if len(e) == 3
+        and e[0] == "system"
+        and e[1] in ("start", "stop")
+        and e[2] == "ambient-api"
+    ]
+    assert api_events[0] == ("system", "start", "ambient-api")
+    assert api_events[-1] == ("system", "stop", "ambient-api")
+    assert ("system", "start", "ambient-core") in events
+
+
+def test_activate_initial_record_suspended_then_restored(monkeypatch):
+    """La capture est suspendue avant l'arrêt et restaurée avant le redémarrage de core."""
+    events = []
+    _mock_activate(monkeypatch, events)
+    initial_states = {
+        "ambient-api": True,
+        "ambient-core": True,
+        "ambient-applet": False,
+    }
+    update.activate(
+        _stage(), lambda: None, initial_states=initial_states, initial_record=True
+    )
+    stop_idx = events.index(("system", "stop", *update.UNITS))
+    assert events.index(("set_record", False)) < stop_idx
+    assert events.index(("set_record", True)) < events.index(
+        ("system", "start", "ambient-core")
+    )
+
+
+def test_activate_applet_restarted_only_if_initially_active(monkeypatch):
+    """L'applet n'est redémarrée que si elle était active avant l'opération."""
+    events = []
+    _mock_activate(monkeypatch, events)
+    initial_states = {
+        "ambient-api": True,
+        "ambient-core": True,
+        "ambient-applet": True,
+    }
+    update.activate(
+        _stage(), lambda: None, initial_states=initial_states, initial_record=False
+    )
+    assert ("stop_applet",) in events
+    assert ("start_applet",) in events
+    assert events.index(("start_applet",)) > events.index(
+        ("system", "start", "ambient-core")
+    )
+
+
+def test_activate_rollback_restores_initial_state(monkeypatch):
+    """En cas d'échec, l'état initial des services, de l'applet et de la capture est restauré."""
+    events = []
+    _mock_activate(monkeypatch, events)
+    initial_states = {
+        "ambient-api": True,
+        "ambient-core": False,
+        "ambient-applet": True,
+    }
+
+    def failing_check():
+        raise RuntimeError("Validation API impossible")
+
+    with pytest.raises(RuntimeError, match="Validation API impossible"):
+        update.activate(
+            _stage(),
+            failing_check,
+            initial_states=initial_states,
+            initial_record=True,
+        )
+    assert ("set_record", True) in events
+    old = (root() / "current").resolve()
+    assert ("switch", old) in events
+    assert ("system", "start", "ambient-api") in events
+    assert ("start_applet",) in events
+    # core initialement arrêté n'est pas redémarré pendant le rollback non plus
+    assert events.count(("system", "start", "ambient-core")) == 0
