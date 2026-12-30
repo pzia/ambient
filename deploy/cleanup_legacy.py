@@ -177,6 +177,8 @@ class Plan:
             raise ValueError("Domicile ambigu")
         self.roots = set()
         self.units = set()
+        self.audio_inputs = set()
+        self.input_configs = {}
         self.keep = {
             home / ".local/share/ambient",
             home / ".config/ambient",
@@ -262,8 +264,8 @@ class Plan:
         for key, path in stt_paths(p).items():
             path = self.work_path(path)
             if key == "STTLOOP_AUDIO_ROOT":
-                self.keep.add(path.resolve())
-                self.warnings.add(f"Entrée audio préservée : {path}")
+                self.audio_inputs.add(path.resolve())
+                self.input_configs.setdefault(path.resolve(), set()).add(p / ".env")
             else:
                 if key == "STTLOOP_WORKSPACE" and path != p / "sttloop-work":
                     self.required.add(path)
@@ -311,6 +313,7 @@ class Plan:
         audio_work,
         private,
         extension,
+        shared_audio,
     ):
         home = self.home
         bases = set()
@@ -557,6 +560,37 @@ class Plan:
                         self.warnings.add(f"Fichier MOSS non identifié conservé : {f}")
             else:
                 self.add(path)
+        # Only an exact, explicitly selected Ambient recording directory
+        # can override STTLoop input protection. Other protections still apply.
+        selected = set(map(absolute, shared_audio))
+        allowed = {base / "retained-audio" for base in audio_work}
+        if not selected <= (allowed & self.roots & self.audio_inputs):
+            raise ValueError(
+                "--shared-audio exige l’entrée STTLoop exacte AudioWork/retained-audio sélectionnée par --audio-work"
+            )
+        for path in selected:
+            if not path.is_dir() or path.is_symlink():
+                raise ValueError(f"Dossier audio non reconnu : {path}")
+            self.warnings.add(f"Suppression à la purge sans sauvegarde audio : {path}")
+        for path in self.audio_inputs - selected:
+            self.warnings.add(f"Entrée audio préservée : {path}")
+            for root in self.roots.copy():
+                if not (root.is_relative_to(path) or path.is_relative_to(root)):
+                    continue
+                if root in selected or not any(
+                    base in root.parents for base in audio_work
+                ):
+                    raise ValueError(
+                        f"Chevauchement avec une entrée audio protégée : {root}"
+                    )
+                self.roots.remove(root)
+                for config in self.input_configs[path]:
+                    if config in self.roots:
+                        self.roots.remove(config)
+                        self.warnings.add(
+                            f"Configuration conservée pour protéger les passages suivants : {config}"
+                        )
+                self.warnings.add(f"Cible exclue car partagée avec STTLoop : {root}")
         for root in self.roots:
             if any(
                 k.is_relative_to(root) or (root.is_relative_to(k) and k not in projects)
@@ -790,6 +824,7 @@ def cleanup(
     audio_work=(),
     private=False,
     extension=False,
+    shared_audio=(),
     work=(),
     hot=(),
     stores=(),
@@ -808,6 +843,7 @@ def cleanup(
         audio_work,
         private,
         extension,
+        shared_audio,
     )
     files = inventory(plan)
     sizes = dict.fromkeys(plan.roots, 0)
@@ -910,6 +946,10 @@ if __name__ == "__main__":
         help="Inclure les échantillons de voix et pièces jointes AudioWork sans sauvegarde",
     )
     for option, help_text in (
+        (
+            "shared-audio",
+            "Inclure explicitement le dossier retained-audio partagé avec STTLoop, sans sauvegarde audio",
+        ),
         ("audio-work", "Dossier AudioWork contenant les pistes et modèles Whisper"),
         (
             "hot",
@@ -945,6 +985,7 @@ if __name__ == "__main__":
             audio_work=args.audio_work,
             private=args.include_private,
             extension=args.extension,
+            shared_audio=args.shared_audio,
             stores=args.store,
             moss=args.moss,
             allow_empty=args.allow_empty,

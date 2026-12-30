@@ -329,3 +329,30 @@ def test_external_layout(home, tmp_path, capsys):
         allow_empty=True,
     )
     assert not voice.exists() and not attachment.exists() and other.exists()
+
+
+@pytest.mark.parametrize("include", [True, False])
+def test_shared_audio(home, tmp_path, include, capsys):
+    work = tmp_path / "Work"
+    project = work / "albert-vosk-loop"
+    make_loop(project)
+    base = tmp_path / "AudioWork"
+    shared = base / "retained-audio"
+    track = put(shared / "recording.wav")
+    put(project / ".env", f"STTLOOP_AUDIO_ROOT={shared}")
+    model = put(base / "models/whisper/model.bin")
+    opts = dict(work=[work], audio_work=[base], private=True, extension=True)
+    tool.cleanup(**opts)
+    assert "Cible exclue" in capsys.readouterr().out and track.exists()
+    with pytest.raises(ValueError, match="shared-audio"):
+        tool.cleanup(shared_audio=[base], **opts)
+    z = home / "archive.zip"
+    tool.cleanup(z, True, shared_audio=[shared] if include else [], **opts)
+    assert track.exists() != include and not model.exists()
+    with zipfile.ZipFile(z) as archive:
+        assert json.loads(archive.read("manifest.json"))["count"] == 5
+
+    if not include:
+        assert (project / ".env").exists()
+        tool.cleanup(home / "again.zip", True, allow_empty=True, **opts)
+        assert track.exists()
