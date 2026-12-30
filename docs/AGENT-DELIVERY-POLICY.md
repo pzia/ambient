@@ -11,9 +11,9 @@ Avant de merger une PR, l'agent doit fournir :
 
 ## Clôture
 
-- Une PR est mergée uniquement après revue et tests verts
+- Une PR est mergée après tests verts, sans revue humaine obligatoire
 - Les issues sont fermées avec un commentaire référençant la PR de merge
-- Pas de merge automatique : validation humaine requise
+- Des réponses techniques ou fonctionnelles peuvent être fournies si besoin, sans bloquer le merge
 - Pas de release stable sans validation sur le poste réel
 
 ## CI/CD
