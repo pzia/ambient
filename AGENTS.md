@@ -2,7 +2,7 @@
 
 ## Lisez avant de modifier
 
-README.md puis docs/SPECIFICATION.md, docs/ARCHITECTURE.md, docs/EDITOR.md, docs/OPERATIONS.md et docs/ROADMAP.md. Le contrat fonctionnel de l'éditeur et les décisions utilisateur priment sur les détails d'implémentation proposés. La première livraison est une préversion fonctionnelle, pas une simulation ni une version stable annoncée sans mesures.
+README.md puis docs/SPECIFICATION.md, docs/ARCHITECTURE.md, docs/EDITOR.md, docs/OPERATIONS.md, docs/ROADMAP.md et docs/LESSONS_LEGACY.md. Le contrat fonctionnel de l'éditeur et les décisions utilisateur priment sur les détails d'implémentation proposés. La première livraison est une préversion fonctionnelle, pas une simulation ni une version stable annoncée sans mesures.
 
 ## Règles non négociables
 
@@ -19,7 +19,7 @@ README.md puis docs/SPECIFICATION.md, docs/ARCHITECTURE.md, docs/EDITOR.md, docs
 
 ## Méthode
 
-- Petites étapes testables, migrations transactionnelles, erreurs explicites, tests unitaires + intégration + navigateur.
+- Petites étapes testables, migrations transactionnelles, erreurs explicites, tests unitaires + intégration + navigateur. Porter les scénarios R01 à R10 de `docs/LESSONS_LEGACY.md` dans la suite de tests P0 ; documenter les tests matériels encore à réaliser. Les backlogs historiques ouverts sont des pistes à valider, pas des décisions utilisateur de V2.
 - Le schéma OpenAPI est généré par le code typé et exporté en CI ; client TypeScript généré ; vérifier les changements incompatibles.
 - Les commandes CLI utilisent les mêmes services métier que REST ; pas de duplication.
 - Les journaux structurés portent des identifiants de corrélation ; secrets et contenus privés exclus par défaut.

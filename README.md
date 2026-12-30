@@ -22,6 +22,7 @@ Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS.
 - [Feuille de route et critères d'acceptation](docs/ROADMAP.md) — première version, tests et critères de publication.
 - [Instructions pour les agents de développement](AGENTS.md).
 - [Prompt de démarrage Codex](docs/CODEX_PROMPT.md).
+- [Enseignements et non-régressions du projet historique](docs/LESSONS_LEGACY.md) — revue des CCR, correctifs, backlogs et scénarios à reconduire.
 
 ## Mémoire du projet historique
 
