@@ -126,3 +126,31 @@ Les clients sont stockés dans la table `runtime` (JSON) pour rester compatibles
 avec le processus de mise à jour. Seuls les hash des tokens sont stockés,
 jamais les tokens en clair. La révocation est effective immédiatement :
 ancien token refusé, autres clients non affectés.
+
+### Pièces jointes
+
+L'import de pièces jointes est disponible via l'API REST :
+
+```bash
+# Upload et extraction
+curl -X POST http://127.0.0.1:8765/api/v1/attachments \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@document.pdf"
+
+# Liste des pièces jointes
+curl http://127.0.0.1:8765/api/v1/attachments \
+  -H "Authorization: Bearer $TOKEN"
+
+# Récupérer le texte extrait
+curl http://127.0.0.1:8765/api/v1/attachments/{id} \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+**Formats supportés** : TXT, Markdown, EML, PDF, DOCX, ODT.
+
+**Sécurité** :
+- Taille maximale : 50 Mo
+- Texte extrait maximal : 10 Mo
+- Extraction XML sûre (pas d'entités externes — defusedxml)
+- PDF parsé sans exécution JavaScript (pypdf)
+- Stockage dans la table `runtime` (compatible updater)

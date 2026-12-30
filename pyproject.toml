@@ -3,7 +3,7 @@ name="ambient"
 license="MIT"
 version="2.0.0a1"
 requires-python=">=3.12"
-dependencies=["fastapi","httpx","uvicorn","mcp>=1.12,<2","packaging","psutil","python-multipart"]
+dependencies=["fastapi","httpx","uvicorn","mcp>=1.12,<2","packaging","psutil","python-multipart","pypdf","defusedxml"]
 [dependency-groups]
 dev=["pytest","ruff","mypy","types-psutil"]
 [tool.pytest.ini_options]
