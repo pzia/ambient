@@ -41,7 +41,6 @@ MAX_INPUT = 150_000_000
 
 FRAME_SAMPLES = 640  # 40 ms à 16 kHz
 MIN_SILENCE_FRAMES = 8  # 0,32 s : coupure des segments aux pauses (contournement tinyasr #107)
-PRE_ROLL_FRAMES = 3  # ne pas couper le début des mots à la première trame voiced
 SPEECH_RMS = 180.0  # vad_min_rms par défaut
 
 
@@ -53,11 +52,10 @@ def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
     """Segmente le PCM importé aux silences ≥ 0,32 s.
 
     Retourne des couples (début en secondes dans le PCM original, PCM du
-    segment avec un court pré-roll). Contournement tinyasr #107 : des segments
-    qui commencent en plein milieu de parole ou après une pause interne
-    produisaient des transcriptions vides ; la segmentation aux pauses avec
-    session fraîche par segment les évite. Les segments sans parole sont
-    ignorés.
+    segment). La coupe au milieu d'une pause garantit que chaque segment
+    commence et se termine dans le silence, jamais en plein milieu d'un mot —
+    ce qui évite les transcriptions vides de tinyasr #107 sans modifier le
+    PCM des segments. Les segments sans parole sont ignorés.
     """
     size = FRAME_SAMPLES * 2
     frames = [pcm[i : i + size] for i in range(0, len(pcm) - size + 1, size)]
@@ -77,11 +75,9 @@ def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
     bounds = [0, *cuts, len(frames)]
     segments = []
     for a, b in zip(bounds, bounds[1:], strict=False):
-        first = next((k for k in range(a, b) if voiced[k]), None)
-        if first is None:
-            continue
-        start = max(a, first - PRE_ROLL_FRAMES)
-        segments.append((start * FRAME_SAMPLES / 16000, b"".join(frames[start:b])))
+        if not any(voiced[a:b]):
+            continue  # segment sans parole
+        segments.append((a * FRAME_SAMPLES / 16000, b"".join(frames[a:b])))
     return segments
 
 

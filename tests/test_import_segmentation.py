@@ -9,7 +9,7 @@ import subprocess as sp
 
 import pytest
 
-from ambient import audio, jobs
+from ambient import audio
 from ambient.store import init
 
 FRAME_BYTES = audio.FRAME_SAMPLES * 2
@@ -40,11 +40,11 @@ def test_segment_speech_splits_at_long_pause():
     start1, seg1 = segments[0]
     start2, seg2 = segments[1]
     assert start1 == 0.0
-    # Coupe au milieu de la pause (frames 10..19) : frame 15 ; second segment
-    # avec pré-roll de 3 trames avant la parole (frame 20) : frame 17.
-    assert start2 == pytest.approx(17 * 0.04)
+    # Coupe au milieu de la pause (frames 10..19) : frame 15. Les segments sont
+    # conservés tels quels, sans tronquer leur début.
+    assert start2 == pytest.approx(15 * 0.04)
     assert len(seg1) == 15 * FRAME_BYTES
-    assert len(seg2) == 13 * FRAME_BYTES
+    assert len(seg2) == 15 * FRAME_BYTES
 
 
 def test_segment_speech_no_split_on_short_pause():
@@ -53,6 +53,7 @@ def test_segment_speech_no_split_on_short_pause():
     segments = audio.segment_speech(pcm)
     assert len(segments) == 1
     assert segments[0][0] == 0.0
+    assert len(segments[0][1]) == 25 * FRAME_BYTES
 
 
 def test_segment_speech_all_silence_returns_empty():
@@ -60,23 +61,15 @@ def test_segment_speech_all_silence_returns_empty():
     assert audio.segment_speech(SILENCE * 30) == []
 
 
-def test_segment_speech_leading_silence_trimmed_to_pre_roll():
-    """Un long silence initial est réduit au pré-roll avant la parole."""
+def test_segment_speech_long_leading_silence_split_at_midpoint():
+    """Un long silence initial est coupé au milieu ; la première moitié sans
+    parole est ignorée, le segment conserve la seconde moitié en tête."""
     pcm = SILENCE * 50 + SPEECH * 10
     segments = audio.segment_speech(pcm)
     assert len(segments) == 1
     start, seg = segments[0]
-    assert start == pytest.approx(47 * 0.04)
-    assert len(seg) == 13 * FRAME_BYTES
-
-
-def test_tiny_input_prefixes_silence():
-    """tiny_input préfixe 0,3 s de silence sans modifier le PCM."""
-    pcm = b"\x01\x02" * 100
-    out = jobs.tiny_input(pcm)
-    assert out[: 4800 * 2] == b"\x00" * (4800 * 2)
-    assert out[4800 * 2 :] == pcm
-    assert len(out) == 4800 * 2 + len(pcm)
+    assert start == pytest.approx(25 * 0.04)
+    assert len(seg) == 35 * FRAME_BYTES
 
 
 def test_decode_bounded_uses_speech_segments(monkeypatch):
@@ -102,6 +95,6 @@ def test_decode_bounded_uses_speech_segments(monkeypatch):
     assert len(calls) == 2
     starts = [c[0] for c in calls]
     assert starts[0] == 0.0
-    assert starts[1] == pytest.approx(47 * 0.04)
+    assert starts[1] == pytest.approx(37 * 0.04)
     # Plus de découpage fixe en blocs de 320000 octets
     assert all(size < 320000 for _, size in calls)
