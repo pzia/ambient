@@ -318,10 +318,34 @@ async function upload(e: Event) {
     }
   }
 }
+const jobLabels: Record<string, string> = {
+  pending: "En attente",
+  running: "En cours",
+  completed: "Terminé",
+  cancelling: "Annulation en cours",
+  cancelled: "Annulé",
+  failed: "Échec",
+};
+async function controlJob(jid: number, action: "cancel" | "retry") {
+  const { error } = await client.POST("/api/v1/jobs/{jid}/{action}", {
+    params: { path: { jid, action } },
+  });
+  if (error)
+    message.value = "État du travail modifié. Vérifiez la nouvelle liste.";
+  await details();
+}
 async function details() {
-  documents.value = await request("/sessions/" + doc.value.id + "/documents");
-  raw.value = await request("/sessions/" + doc.value.id + "/raw");
-  doc.value = await request("/sessions/" + doc.value.id);
+  const id = doc.value.id;
+  const path = "/sessions/" + id;
+  const [docs, versions, current] = await Promise.all([
+    request(path + "/documents"),
+    request(path + "/raw"),
+    request(path),
+  ]);
+  if (id !== doc.value.id) return;
+  documents.value = docs;
+  raw.value = versions;
+  doc.value = current;
 }
 async function preview() {
   if (!view || blocked) return;
@@ -383,6 +407,18 @@ onMounted(async () => {
       refresh().then(() => {
         if (!doc.value && list.value[0]?.active) select(list.value[0].id);
       });
+      if (
+        raw.value.some((j) =>
+          ["pending", "running", "cancelling"].includes(j.state),
+        )
+      ) {
+        const id = doc.value.id;
+        request("/sessions/" + id + "/raw")
+          .then((rows) => {
+            if (doc.value.id === id) raw.value = rows;
+          })
+          .catch(() => {});
+      }
       check().catch(() => (health.value = null));
     }, 4000);
   } catch {
@@ -507,7 +543,22 @@ onMounted(async () => {
         <p v-for="d in documents">
           {{ d.kind }} · v{{ d.rev }} · {{ d.value }}
         </p>
-        <p v-for="j in raw">{{ j.profile }} · {{ j.state }} {{ j.result }}</p>
+        <p v-for="j in raw" :key="j.id">
+          #{{ j.id }} · {{ j.profile }} · {{ jobLabels[j.state] }}
+          {{ j.result }}
+          <button
+            v-if="['running', 'pending'].includes(j.state)"
+            @click="controlJob(j.id, 'cancel')"
+          >
+            Annuler
+          </button>
+          <button
+            v-if="['failed', 'cancelled'].includes(j.state)"
+            @click="controlJob(j.id, 'retry')"
+          >
+            Relancer
+          </button>
+        </p>
       </div>
     </section>
     <aside v-if="panel && devices" class="settings">

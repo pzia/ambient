@@ -118,7 +118,11 @@ def infer(j, threads):
                     with db() as d:
                         c = settings(d)
                         if (
-                            not c.live
+                            d.execute(
+                                "select 1 from jobs where id=? and state='cancelling'",
+                                (j["id"],),
+                            ).fetchone()
+                            or not c.live
                             or profile not in c.profiles
                             or (
                                 not tiny
@@ -172,8 +176,13 @@ def step():
         try:
             result = infer(j, c.threads)
             with db(True) as d:
+                if acknowledge_cancel(d, j["id"]):
+                    return True
                 if result is None:
-                    d.execute("update jobs set state='pending' where id=?", (j["id"],))
+                    d.execute(
+                        "update jobs set state='pending' where id=? and state='running'",
+                        (j["id"],),
+                    )
                 else:
                     finish(d, j, result[0])
                     d.execute(
@@ -182,6 +191,8 @@ def step():
                     )
         except Exception:
             with db(True) as d:
+                if acknowledge_cancel(d, j["id"]):
+                    return True
                 d.execute(
                     "update jobs set tries=tries+1,due=?,state=case when tries>=2 then 'failed' else 'pending' end where id=?",
                     (time.time() + 10, j["id"]),
@@ -190,9 +201,24 @@ def step():
     return False
 
 
-def run():
+def acknowledge_cancel(d, jid: int) -> bool:
+    return (
+        d.execute(
+            "update jobs set state='cancelled' where id=? and state='cancelling'",
+            (jid,),
+        ).rowcount
+        == 1
+    )
+
+
+def recover_jobs():
     with db(True) as d:
+        d.execute("update jobs set state='cancelled' where state='cancelling'")
         d.execute("update jobs set state='pending' where state='running'")
+
+
+def run():
+    recover_jobs()
     while True:
         if not step():
             time.sleep(0.6)

@@ -219,3 +219,23 @@ def confirm(d, sid, alias):
         "insert or ignore into speakers(alias,name) values(?,?)", (alias, names[alias])
     )
     return d.execute("select id from speakers where alias=?", (alias,)).fetchone()[0]
+
+
+def control_job(d, jid: int, action: str) -> str:
+    """Only the worker can acknowledge cancellation of an in-flight inference."""
+    row = d.execute("select state from jobs where id=?", (jid,)).fetchone()
+    if not row:
+        raise KeyError
+    state = row["state"]
+    if action == "cancel":
+        if state in ("cancelling", "cancelled"):
+            return state
+        if state not in ("pending", "running"):
+            raise Conflict
+        state = "cancelling" if state == "running" else "cancelled"
+        d.execute("update jobs set state=? where id=?", (state, jid))
+        return state
+    if action == "retry" and state in ("failed", "cancelled"):
+        d.execute("update jobs set state='pending',tries=0,due=0 where id=?", (jid,))
+        return "pending"
+    raise Conflict

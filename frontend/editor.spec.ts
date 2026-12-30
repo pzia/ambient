@@ -95,5 +95,16 @@ with db(True) as d:
     )
     .toContain("brouillon");
   expect((await get()).body).toContain("@Autre");
+  execFileSync(
+    ".venv/bin/python",
+    ["-c", "from ambient.audio import save;save(bytes(32000),'synthetic',0,2)"],
+    { cwd: ".." },
+  );
+  await page.getByRole("button", { name: "Audio et versions" }).click();
+  await page.getByRole("button", { name: "Annuler", exact: true }).click();
+  await page.getByRole("button", { name: "Relancer", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Annuler", exact: true }),
+  ).toBeVisible();
   await browser.close();
 });

@@ -295,6 +295,59 @@
         "summary": "Ingest"
       }
     },
+    "/api/v1/jobs/{jid}/{action}": {
+      "post": {
+        "operationId": "control_job_api_v1_jobs__jid___action__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "jid",
+            "required": true,
+            "schema": {
+              "title": "Jid",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cancel",
+                "retry"
+              ],
+              "title": "Action",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Control Job Api V1 Jobs  Jid   Action  Post",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Job"
+      }
+    },
     "/api/v1/provider-key": {
       "post": {
         "operationId": "key_api_v1_provider_key_post",

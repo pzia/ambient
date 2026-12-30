@@ -4,6 +4,7 @@ import secrets
 import subprocess
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -139,9 +140,18 @@ def raw(sid: int) -> list[dict]:
     with db() as d:
         return rows(
             d,
-            "select asset,profile,state,result,events from jobs join assets on assets.id=asset where sid=? order by jobs.id",
+            "select jobs.id,asset,profile,state,tries,due,result,events from jobs join assets on assets.id=asset where sid=? order by jobs.id",
             sid,
         )
+
+
+@app.post(P + "/jobs/{jid}/{action}")
+def control_job(jid: int, action: Literal["cancel", "retry"]) -> str:
+    with db(True) as d:
+        try:
+            return core.control_job(d, jid, action)
+        except core.Conflict:
+            raise HTTPException(409, "État incompatible") from None
 
 
 @app.put(P + "/sessions/{sid}/pin")

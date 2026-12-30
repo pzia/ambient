@@ -224,3 +224,50 @@ def test_profile_and_anchor():
             d, sid, core.Edit(oid="add", base=1, pos=0, before="", insert="!note\n")
         )
         assert core.anchors(d, sid)["a"] == [6, 19]
+
+
+@pytest.mark.parametrize("outcome", ["result", "failure", "yield"])
+def test_cancel_worker_wins_race(monkeypatch, outcome):
+    sid = audio.save(b"\x00\x01" * 16000, "mic", 1)
+
+    def worker(j, _threads):
+        with store.db(True) as d:
+            assert core.control_job(d, j["id"], "cancel") == "cancelling"
+            with pytest.raises(core.Conflict):
+                core.control_job(d, j["id"], "retry")
+        if outcome == "failure":
+            raise OSError
+        if outcome == "yield":
+            return None
+        return "late result", [{"text": "late"}]
+
+    monkeypatch.setattr(jobs, "available", lambda *args: True)
+    monkeypatch.setattr(jobs, "infer", worker)
+    assert jobs.step()
+    assert not jobs.step()
+    with store.db() as d:
+        assert core.session(d, sid)["rev"] == 0
+        assert tuple(
+            d.execute("select state,result,events,tries from jobs").fetchone()
+        ) == ("cancelled", None, None, 0)
+        assert d.execute("select done from assets").fetchone()[0] is None
+
+
+def test_jobs_rest_and_recovery():
+    c = client()
+    sid = audio.save(b"\x00\x01" * 16000, "mic", 1)
+    (row,) = c.get(f"/api/v1/sessions/{sid}/raw").json()
+    path = f"/api/v1/jobs/{row['id']}/"
+    assert c.post(path + "cancel").json() == "cancelled"
+    assert c.post(path + "retry").json() == "pending"
+    with store.db(True) as d:
+        d.execute("update jobs set state='running'")
+    assert c.post(path + "cancel").json() == "cancelling"
+    jobs.recover_jobs()
+    jobs.recover_jobs()
+    assert c.get(f"/api/v1/sessions/{sid}/raw").json()[0]["state"] == "cancelled"
+    assert c.post(path + "retry").json() == "pending"
+    with store.db(True) as d:
+        d.execute("update jobs set state='completed'")
+    assert c.post(path + "retry").status_code == 409
+    assert c.post(path + "cancel").status_code == 409
