@@ -1,5 +1,9 @@
 # Feuille de route et critères d'acceptation
 
+> **Backlog actif** : les issues GitHub portent les labels `priority:P0`, `priority:P1`, `priority:P2`.
+> Cette roadmap reste le document de **vision** ; les issues sont le **backlog actif**.
+> Voir [AGENT-DELIVERY-POLICY.md](AGENT-DELIVERY-POLICY.md) pour la politique de livraison.
+
 Pour les critères bloquants de la première alpha, voir [la décision de validation](VALIDATION_ALPHA.md). Les contrôles dans la fenêtre sont P0 et l’applet GNOME permanente est P1.
 
 ## 1. Livraison visée
@@ -41,11 +45,28 @@ Les [enseignements historiques](LESSONS_LEGACY.md) ajoutent une matrice de scén
 
 ## 3. P1 — parité fonctionnelle progressive
 
-Avant une release stable : compléter et auditer les fonctions héritées si P0 ne les couvre pas toutes. Fusion/découpage/continuation et réutilisation des batchs ; retraitement ciblé, comparaison des moteurs et historique/annulation ; profils vocaux enrichis, embedders testés, gestion des conflits de speakers et réassignations robustes, bureau Ubuntu avec appindicator durable ; documents personnalisés et traitement des pièces jointes (PDF/EML/bureautique), titrage automatique ; routage de providers avancé, quotas, administration complète ; benchmark endurance, performance API, sécurité et accessibilité ; correction des deux bugs legacy (batch stoppé pas de ré-enqueue immédiat, split déjà traité réutilise batch). Ces fonctions restent exigences cible, pas suppressions tacites. Sémantique optionnelle seulement si simplicité démontrée. Prioriser la continuité de la correction live et la stabilité avant la parité de toutes les commandes legacy.
+Les éléments P1 sont suivis via les issues GitHub avec le label `priority:P1` :
+
+- [#28](https://github.com/pzia/ambient/issues/28) — Sessions : fusion, découpage, continuation
+- [#29](https://github.com/pzia/ambient/issues/29) — Retraitement ciblé et comparaison des moteurs STT
+- [#30](https://github.com/pzia/ambient/issues/30) — Profils vocaux enrichis et gestion des speakers
+- [#31](https://github.com/pzia/ambient/issues/31) — Documents personnalisés et titrage automatique
+- [#32](https://github.com/pzia/ambient/issues/32) — Benchmark endurance et performance API
+- [#33](https://github.com/pzia/ambient/issues/33) — Corrections des bugs legacy
+- [#19](https://github.com/pzia/ambient/issues/19) — Pièces jointes : extraction sécurisée
+- [#20](https://github.com/pzia/ambient/issues/20) — Providers : routage par usage, quotas
+
+Ces fonctions restent exigences cible, pas suppressions tacites. Prioriser la continuité de la correction live et la stabilité avant la parité de toutes les commandes legacy.
 
 ## 4. P2 — hors première livraison
 
-Entraînement/adaptation STT TinyASR (éventuel Vosk), corpus validé avec consentement et séparation test/train, apprentissage et validation avant promotion, amélioration des modèles selon benchmark. RAG sémantique optionnel. Proposition de modifications par agents MCP avec flux d'autorisation. Pas de LLM local, chat intégré, multi-utilisateur ou accès distant obligatoires.
+Les éléments P2 sont suivis via les issues GitHub avec le label `priority:P2` :
+
+- [#34](https://github.com/pzia/ambient/issues/34) — Entraînement et adaptation STT TinyASR
+- [#35](https://github.com/pzia/ambient/issues/35) — RAG sémantique optionnel
+- [#36](https://github.com/pzia/ambient/issues/36) — Propositions de modifications par agents MCP
+
+Pas de LLM local, chat intégré, multi-utilisateur ou accès distant obligatoires.
 
 ## 5. Gates de validation
 
