@@ -596,7 +596,6 @@ def test_service_states(monkeypatch):
     assert states == {
         "ambient-api": True,
         "ambient-core": True,
-        "ambient-applet": False,
     }
 
 
@@ -611,7 +610,6 @@ def test_service_states_systemctl_unavailable(monkeypatch):
     assert states == {
         "ambient-api": False,
         "ambient-core": False,
-        "ambient-applet": False,
     }
 
 
@@ -631,8 +629,6 @@ def _mock_activate(monkeypatch, events):
     monkeypatch.setattr(update, "system", lambda *a: events.append(("system", *a)))
     monkeypatch.setattr(update, "switch", lambda *a: events.append(("switch", *a)))
     monkeypatch.setattr(update.sp, "run", lambda *a, **k: None)
-    monkeypatch.setattr(update, "stop_applet", lambda: events.append(("stop_applet",)))
-    monkeypatch.setattr(update, "start_applet", lambda: events.append(("start_applet",)))
     monkeypatch.setattr(update, "set_record", lambda r: events.append(("set_record", r)))
 
 
@@ -649,15 +645,12 @@ def test_activate_core_initially_stopped_not_restarted(monkeypatch):
     initial_states = {
         "ambient-api": True,
         "ambient-core": False,
-        "ambient-applet": False,
     }
     update.activate(
         _stage(), lambda: None, initial_states=initial_states, initial_record=False
     )
     assert ("system", "start", "ambient-api") in events
     assert ("system", "start", "ambient-core") not in events
-    assert ("stop_applet",) not in events
-    assert ("start_applet",) not in events
 
 
 def test_activate_api_initially_stopped_stopped_after_check(monkeypatch):
@@ -667,7 +660,6 @@ def test_activate_api_initially_stopped_stopped_after_check(monkeypatch):
     initial_states = {
         "ambient-api": False,
         "ambient-core": True,
-        "ambient-applet": False,
     }
     update.activate(
         _stage(), lambda: None, initial_states=initial_states, initial_record=False
@@ -692,7 +684,6 @@ def test_activate_initial_record_suspended_then_restored(monkeypatch):
     initial_states = {
         "ambient-api": True,
         "ambient-core": True,
-        "ambient-applet": False,
     }
     update.activate(
         _stage(), lambda: None, initial_states=initial_states, initial_record=True
@@ -704,33 +695,13 @@ def test_activate_initial_record_suspended_then_restored(monkeypatch):
     )
 
 
-def test_activate_applet_restarted_only_if_initially_active(monkeypatch):
-    """L'applet n'est redémarrée que si elle était active avant l'opération."""
-    events = []
-    _mock_activate(monkeypatch, events)
-    initial_states = {
-        "ambient-api": True,
-        "ambient-core": True,
-        "ambient-applet": True,
-    }
-    update.activate(
-        _stage(), lambda: None, initial_states=initial_states, initial_record=False
-    )
-    assert ("stop_applet",) in events
-    assert ("start_applet",) in events
-    assert events.index(("start_applet",)) > events.index(
-        ("system", "start", "ambient-core")
-    )
-
-
 def test_activate_rollback_restores_initial_state(monkeypatch):
-    """En cas d'échec, l'état initial des services, de l'applet et de la capture est restauré."""
+    """En cas d'échec, l'état initial des services et de la capture est restauré."""
     events = []
     _mock_activate(monkeypatch, events)
     initial_states = {
         "ambient-api": True,
         "ambient-core": False,
-        "ambient-applet": True,
     }
 
     def failing_check():
@@ -747,6 +718,5 @@ def test_activate_rollback_restores_initial_state(monkeypatch):
     old = (root() / "current").resolve()
     assert ("switch", old) in events
     assert ("system", "start", "ambient-api") in events
-    assert ("start_applet",) in events
     # core initialement arrêté n'est pas redémarré pendant le rollback non plus
     assert events.count(("system", "start", "ambient-core")) == 0

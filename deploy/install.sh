@@ -30,7 +30,6 @@ mkdir -p "$stage"
 mkdir -p "$stage/frontend"
 mkdir -p "$stage/ambient" "$stage/deploy"
 cp ambient/*.py ambient/LICENSE.vad "$stage/ambient/"
-cp -r ambient/applet "$stage/ambient/"
 cp deploy/*.sh deploy/*.py deploy/Tiny.lock deploy/tiny.c "$stage/deploy/"
 cp -r LICENSE contracts pyproject.toml uv.lock "$stage/"
 cp -r frontend/dist "$stage/frontend/"
@@ -78,33 +77,6 @@ else
  unlink "$temp"
 fi
 done
-# Service applet GNOME (non activé par défaut : activation explicite utilisateur)
-cat >"$stage/ambient-applet.service" <<UNIT
-[Unit]
-Description=Ambient applet GNOME
-After=ambient-api.service
-Requires=ambient-api.service
-[Service]
-ExecStart="$bin/ambient" applet
-Environment="XDG_DATA_HOME=$(dirname "$base")"
-Environment="PYTHONPATH=/usr/lib/python3/dist-packages"
-Restart=on-failure
-UMask=0077
-NoNewPrivileges=yes
-PrivateTmp=yes
-TimeoutStopSec=15
-[Install]
-WantedBy=default.target
-UNIT
-unit="$units/ambient-applet.service"
-if [[ -e "$unit" || -L "$unit" ]]; then
- test ! -L "$unit" && cmp "$stage/ambient-applet.service" "$unit" || exit 1
-else
- temp=$(mktemp "$units/.ambient.XXXXXXXX")
- cp "$stage/ambient-applet.service" "$temp"
- ln "$temp" "$unit"
- unlink "$temp"
-fi
 if [[ ${1:-} != --no-services ]]; then
  systemctl --user daemon-reload
  systemctl --user enable --now ambient-api ambient-core

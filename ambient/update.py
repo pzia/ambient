@@ -9,7 +9,8 @@ Canaux :
 Garanties :
 - Verrou exclusif et reprise après interruption via journal ``.update-pending``.
 - Snapshot SQLite cohérent avant toute migration, rollback code/environnement/schéma.
-- Suspension de la capture et restauration de l'état initial des services/applet.
+- Suspension de la capture et restauration de l'état initial des services.
+- Installation/mise à jour de l'extension GNOME Shell si présente dans la release.
 - Rétention des sauvegardes techniques bornée (3 versions max, 24h max).
 """
 
@@ -36,7 +37,6 @@ from .store import db, root, settings
 
 REPO = "pzia/ambient"
 UNITS = ["ambient-api", "ambient-core"]
-APPLET_UNIT = "ambient-applet"
 
 CHANNEL_GIT = "git"
 CHANNEL_RELEASE = "release"
@@ -48,6 +48,10 @@ MAX_TECH_BACKUP_AGE_HOURS = 24
 # Préfixe des sauvegardes techniques (distinct des sauvegardes utilisateur)
 TECH_BACKUP_PREFIX = "update-backup-"
 
+# Extension GNOME Shell
+GNOME_EXT_UUID = "ambient-applet@ambient"
+GNOME_EXT_NAME = "ambient-applet@ambient"
+
 
 def units_dir() -> Path:
     xdg = os.getenv("XDG_CONFIG_HOME")
@@ -55,68 +59,58 @@ def units_dir() -> Path:
     return base / "systemd/user"
 
 
-def has_applet_code(release: Path) -> bool:
-    """Vrai si la release contient le code de l'applet GNOME."""
-    return (release / "ambient/applet/__init__.py").is_file()
+def gnome_extensions_dir() -> Path:
+    return Path.home() / ".local/share/gnome-shell/extensions"
 
 
-def applet_unit_content() -> str:
-    bin_dir = Path.home() / ".local/bin"
-    xdg_data = os.getenv("XDG_DATA_HOME") or str(Path.home() / ".local/share")
-    return f"""[Unit]
-Description=Ambient applet GNOME
-After=ambient-api.service
-Requires=ambient-api.service
-[Service]
-ExecStart={bin_dir}/ambient applet
-Environment="XDG_DATA_HOME={xdg_data}"
-Environment="PYTHONPATH=/usr/lib/python3/dist-packages"
-Restart=on-failure
-UMask=0077
-NoNewPrivileges=yes
-PrivateTmp=yes
-TimeoutStopSec=15
-[Install]
-WantedBy=default.target
-"""
+def has_gnome_extension(release: Path) -> bool:
+    """Vrai si la release contient l'extension GNOME Shell."""
+    return (release / "gnome-extension" / GNOME_EXT_NAME / "extension.js").is_file()
 
 
-def ensure_applet_unit(release: Path) -> bool:
-    """Crée le unit file applet si le code est présent et le unit absent.
+def install_gnome_extension(release: Path) -> bool:
+    """Installe/met à jour l'extension GNOME Shell depuis la release.
 
-    Retourne True si un unit file a été créé (nécessite daemon-reload).
+    Retourne True si l'extension a été installée/mise à jour.
     """
-    if not has_applet_code(release):
+    if not has_gnome_extension(release):
         return False
-    unit_path = units_dir() / f"{APPLET_UNIT}.service"
-    if unit_path.exists() or unit_path.is_symlink():
-        return False
-    units_dir().mkdir(parents=True, exist_ok=True)
-    content = applet_unit_content()
-    tmp = units_dir() / f".ambient-applet.{uuid.uuid4().hex}.tmp"
-    tmp.write_text(content)
-    os.chmod(tmp, 0o600)
-    tmp.replace(unit_path)
-    sync_dir(units_dir())
+    src = release / "gnome-extension" / GNOME_EXT_NAME
+    dst = gnome_extensions_dir() / GNOME_EXT_NAME
+    gnome_extensions_dir().mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    # Active l'extension
+    sp.run(
+        ["gnome-extensions", "enable", GNOME_EXT_NAME],
+        capture_output=True,
+        timeout=15,
+    )
     return True
 
 
-def applet_was_running() -> bool:
-    try:
-        r = sp.run(
-            ["systemctl", "--user", "is-active", APPLET_UNIT],
-            capture_output=True,
-            timeout=10,
-        )
-        return r.returncode == 0
-    except (OSError, sp.SubprocessError):
-        return False
+def remove_legacy_applet():
+    """Nettoie les traces de l'ancien applet AppIndicator Python."""
+    # Supprime le unit file systemd
+    unit_path = units_dir() / "ambient-applet.service"
+    if unit_path.exists() or unit_path.is_symlink():
+        sp.run(["systemctl", "--user", "disable", "--now", "ambient-applet"],
+               capture_output=True, timeout=15)
+        unit_path.unlink(missing_ok=True)
+        reload_systemd()
+    # Supprime le répertoire Python applet de la release courante
+    current = root() / "current"
+    if current.is_symlink():
+        applet_dir = current.resolve() / "ambient" / "applet"
+        if applet_dir.exists():
+            shutil.rmtree(applet_dir, ignore_errors=True)
 
 
 def service_states() -> dict[str, bool]:
-    """État actif initial de chaque unité (api, core, applet)."""
+    """État actif initial de chaque unité (api, core)."""
     states: dict[str, bool] = {}
-    for unit in [*UNITS, APPLET_UNIT]:
+    for unit in UNITS:
         try:
             r = sp.run(
                 ["systemctl", "--user", "is-active", unit],
@@ -143,22 +137,6 @@ def set_record(record: bool) -> None:
         d.execute("update config set value=? where id=1", (s.model_dump_json(),))
 
 
-def stop_applet():
-    sp.run(
-        ["systemctl", "--user", "stop", APPLET_UNIT],
-        capture_output=True,
-        timeout=15,
-    )
-
-
-def start_applet():
-    sp.run(
-        ["systemctl", "--user", "start", APPLET_UNIT],
-        capture_output=True,
-        timeout=15,
-    )
-
-
 def reload_systemd():
     sp.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
 
@@ -181,7 +159,7 @@ def fix_launcher_pypath(launcher: Path) -> None:
     """Préserve le PYTHONPATH hérité dans un launcher copié.
 
     Sans cela, le launcher écrase PYTHONPATH et le Python du venv ne voit pas
-    les bindings système ``gi`` nécessaires à l'applet GNOME.
+    les bindings système nécessaires.
     """
     content = launcher.read_text()
     if _LAUNCHER_PYPATH_OLD not in content:
@@ -263,33 +241,32 @@ def system(*args):
     sp.run(["systemctl", "--user", *args], check=True, timeout=45)
 
 
-def activate(stage, check, applet_running=False, initial_states=None, initial_record=False):
+def activate(stage, check, initial_states=None, initial_record=False):
     """Bascule atomique du lien current avec retour arrière.
 
     Sans ``initial_states``, comportement historique : tous les services sont
     redémarrés. Avec ``initial_states`` (état actif de chaque unité avant
     l'opération, ticket #49), la capture est suspendue avant l'arrêt des
     services, seuls les services initialement actifs sont redémarrés, l'api
-    est remise arrêtée si elle l'était, et l'applet n'est redémarrée que si
-    elle était active. ``initial_record`` restaure la capture avant le
-    redémarrage de core.
+    est remise arrêtée si elle l'était. ``initial_record`` restaure la capture
+    avant le redémarrage de core. L'extension GNOME Shell est installée/mise
+    à jour si présente dans la release.
     """
     if initial_states is None:
         initial_states = {unit: True for unit in UNITS}
         manage_initial_state = False
     else:
         manage_initial_state = True
-        applet_running = initial_states.get(APPLET_UNIT, applet_running)
     old = (root() / "current").resolve(strict=True)
     sp.run(["sync", "-f", stage], check=True)
     journal(old, stage, True)
     if manage_initial_state and initial_record:
         set_record(False)
     system("stop", *UNITS)
-    if applet_running:
-        stop_applet()
     try:
         switch(stage)
+        # Installe/met à jour l'extension GNOME Shell si présente
+        install_gnome_extension(stage)
         system("start", "ambient-api")
         check()
         if manage_initial_state:
@@ -305,12 +282,8 @@ def activate(stage, check, applet_running=False, initial_states=None, initial_re
         else:
             system("start", "ambient-core")
             system("is-active", *UNITS)
-        if applet_running:
-            start_applet()
     except BaseException:
         system("stop", *UNITS)
-        if applet_running:
-            stop_applet()
         if manage_initial_state and initial_record:
             set_record(True)
         switch(old)
@@ -320,8 +293,6 @@ def activate(stage, check, applet_running=False, initial_states=None, initial_re
                     system("start", unit)
         else:
             system("start", *UNITS)
-        if applet_running:
-            start_applet()
         raise
     complete()
 
@@ -667,8 +638,8 @@ def update_from_release(client: httpx.Client, prerelease: bool) -> None:
         )
         stage = prepare()
         unpack(path, asset["digest"], stage)
-        if ensure_applet_unit(stage):
-            reload_systemd()
+        remove_legacy_applet()
+        install_gnome_extension(stage)
         version = tomllib.loads((stage / "pyproject.toml").read_text())["project"][
             "version"
         ]
@@ -734,7 +705,7 @@ def update_from_release(client: httpx.Client, prerelease: bool) -> None:
         )
         for unit in UNITS:
             system("is-active", unit)
-        activate(stage, check, applet_running=applet_was_running())
+        activate(stage, check)
 
 
 # ---------------------------------------------------------------------------
@@ -773,7 +744,7 @@ def update_from_git(
     6. Crée une sauvegarde technique et un snapshot SQLite.
     7. Vérifie la compatibilité du schéma SQLite.
     8. Suspend la capture au démarrage, arrête les services nécessaires,
-       bascule, restaure l'état initial des services et de l'applet.
+       bascule, restaure l'état initial des services.
     9. Applique la rétention des sauvegardes techniques.
     """
     if (
@@ -789,7 +760,7 @@ def update_from_git(
             "version"
         ]
 
-        # État initial des services, de l'applet et de la capture (ticket #49)
+        # État initial des services et de la capture (ticket #49)
         initial_states = service_states()
         initial_record = capture_active()
         try:
@@ -854,8 +825,8 @@ def update_from_git(
                         models_dir = root() / "models"
                         fetch_models(client, models, models_dir)
 
-                    if ensure_applet_unit(stage):
-                        reload_systemd()
+                    remove_legacy_applet()
+                    install_gnome_extension(stage)
 
                     # 6. Sauvegarde technique + snapshot SQLite avant migration
                     create_tech_backup(f"before-{old_version}")

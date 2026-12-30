@@ -1,6 +1,6 @@
 # ADR-001 : Intégration de l'applet GNOME pour Ambient
 
-- **Statut :** Proposition (à valider sur Ubuntu 26.04 réel)
+- **Statut :** Accepté (révisé après tests sur Ubuntu 26.04)
 - **Date :** 2026-12-30
 - **Contexte :** Ticket #13 — applet GNOME P1 avec indicateur Record/Live et ouverture de l'UI.
 
@@ -10,9 +10,9 @@ Comparaison de deux approches pour afficher un indicateur dans la zone de notifi
 d'Ubuntu 26.04 (GNOME, Wayland) : **AppIndicator/StatusNotifier** via un script Python,
 ou **extension GNOME Shell** en JavaScript.
 
-**Choix proposé : AppIndicator/StatusNotifier avec un script Python standalone**, déployé
-comme service systemd utilisateur. L'extension GNOME Shell reste une alternative si
-AppIndicator s'avère indisponible ou non maintenu sur Ubuntu 26.04.
+**Choix final : extension GNOME Shell native.** Les tests sur Ubuntu 26.04 ont révélé
+que le service D-Bus `org.freedesktop.StatusNotifierWatcher` n'est pas fourni par
+GNOME Shell, rendant l'approche AppIndicator/StatusNotifier inopérante.
 
 ## Contexte et exigences
 
