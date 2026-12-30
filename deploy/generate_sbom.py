@@ -122,6 +122,12 @@ def generate_sbom(root: Path) -> dict:
         c["pedigree"] = {"source": "deploy/Tiny.lock"}
     components.extend(native_components)
 
+    contract = root / "contracts/openapi.json"
+    app_version = (
+        json.loads(contract.read_text())["info"]["version"]
+        if contract.is_file()
+        else "unknown"
+    )
     return {
         "bomFormat": "CycloneDX",
         "specVersion": SBOM_VERSION,
@@ -130,7 +136,7 @@ def generate_sbom(root: Path) -> dict:
             "component": {
                 "type": "application",
                 "name": "ambient",
-                "version": "2.0.0-alpha.1",
+                "version": app_version,
             },
             "timestamp": "2026-12-30T00:00:00Z",
         },
@@ -140,7 +146,9 @@ def generate_sbom(root: Path) -> dict:
 
 def main():
     if len(sys.argv) != 3:
-        print("Usage: generate_sbom.py <racine_du_depot> <sortie.json>", file=sys.stderr)
+        print(
+            "Usage: generate_sbom.py <racine_du_depot> <sortie.json>", file=sys.stderr
+        )
         sys.exit(2)
 
     root = Path(sys.argv[1])

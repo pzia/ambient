@@ -154,3 +154,119 @@ curl http://127.0.0.1:8765/api/v1/attachments/{id} \
 - Extraction XML sûre (pas d'entités externes — defusedxml)
 - PDF parsé sans exécution JavaScript (pypdf)
 - Stockage dans la table `runtime` (compatible updater)
+
+## 8. Passer de l’alpha.1 installée à l’alpha.2 depuis les sources
+
+Ce parcours est réservé à un checkout de confiance sur Ubuntu 26.04, Python 3.14 et Node 24. Il ne nécessite ni tag ni téléchargement d’une release. Ne pas utiliser `install.sh` pour remplacer une installation existante. Pour une nouvelle installation, suivre le README.
+
+1. Suspendre **Enregistrer**. Vérifier que les modifications sont enregistrées, que la file est vide et que `pending_clips` vaut zéro. Fermer les onglets Ambient. Laisser les services API et cœur actifs. Si une applet est en cours, l’arrêter avec `systemctl --user stop ambient-applet`. Garder les variables XDG de l’installation initiale.
+2. Depuis le terminal Bash du compte habituel, sans sudo, vérifier le montage et l’état initial. Utiliser un disque de confiance. La sauvegarde contient des textes privés. Cette procédure ne copie ni pistes ni pièces jointes.
+
+```bash
+ambient version
+ambient doctor --deep --json
+df -h "$HOME"
+mountpoint -q "/run/media/$USER/KDATAS" && echo "KDATAS monté"
+```
+
+3. Après la fusion de la PR, relever son SHA de fusion complet sur GitHub. Le bloc suivant demande ce SHA et fonctionne aussi depuis le checkout détaché de l’alpha.1. Il refuse les modifications locales. Avec NVM, lancer `nvm use 24` avant le bloc.
+
+```bash
+(
+  set -eu
+  umask 077
+  disk="/run/media/$USER/KDATAS"
+  mountpoint -q "$disk"
+  cd "$disk/Work/ambient-v2"
+  test -z "$(git status --porcelain)"
+  git fetch origin refs/heads/main:refs/remotes/origin/main
+  read -r -p "SHA GitHub de fusion alpha.2 : " revision
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+  git merge-base --is-ancestor "$revision" origin/main
+  git switch --detach "$revision"
+  (cd frontend && npm ci && npm run build)
+  base="${XDG_DATA_HOME:-$HOME/.local/share}/ambient"
+  test "$(ambient version)" = 2.0.0-alpha.1
+  mountpoint -q "$disk"
+  mkdir -p "$disk/Ambient-2/backups"
+  zip="$disk/Ambient-2/backups/avant-alpha2-$(date +%Y%m%d-%H%M%S).zip"
+  UV_PYTHON=3.14 PYTHONPATH=. "$base/current/.venv/bin/python" -s -P \
+    -m deploy.from_source --backup "$zip"
+)
+```
+
+Le script construit un environnement distinct sur le SSD, vérifie le schéma SQLite et teste la restauration du ZIP dans un espace temporaire. Il conserve les données, réglages, modèles et la version précédente. Il utilise le verrou et le mécanisme de bascule de l’updater. Un échec du contrôle de l’API entraîne un retour automatique. Après interruption, reprendre le bloc avec une nouvelle destination pour le ZIP. L’applet facultative n’est ni installée comme service supplémentaire ni activée par cette commande.
+
+4. Vérifier `2.0.0-alpha.2`, deux services actifs, une base intègre, Tiny disponible, puis rouvrir l’interface et contrôler les anciennes sessions ainsi que le volume d’archives dans les réglages.
+
+```bash
+ambient version
+systemctl --user is-active ambient-api ambient-core
+ambient doctor --deep --json
+ambient open
+```
+
+5. Pour revenir à l’installation initiale alpha.1 après une bascule réussie, suspendre la capture, fermer les onglets et arrêter l’applet si elle tourne. Le bloc refuse une autre version initiale ou une mise à jour inachevée. Il change uniquement le code et son environnement. Conserver le ZIP, ne pas restaurer une ancienne base par-dessus les nouvelles corrections.
+
+```bash
+(
+  set -eu
+  base="${XDG_DATA_HOME:-$HOME/.local/share}/ambient"
+  exec 9>"$base/update.lock"
+  flock -n 9
+  test ! -e "$base/.update-pending"
+  test "$(ambient version)" = 2.0.0-alpha.2
+  test "$("$base/releases/initial/launcher" version)" = 2.0.0-alpha.1
+  ln -s "$base/releases/initial" "$base/.return-$$"
+  trap 'ambient start' EXIT
+  ambient stop
+  mv -Tf "$base/.return-$$" "$base/current"
+  sync -f "$base"
+)
+ambient version
+ambient doctor --deep --json
+```
+
+## 9. Vérifier la continuité et la latence de l’alpha.2
+
+### Référence synthétique, sans microphone
+
+Réutiliser les deux WAV synthétiques français de l’alpha.1 et leurs références UTF-8. Le script utilise une base temporaire indépendante et le modèle Tiny installé. Pour comparer deux versions, conserver exactement les mêmes fichiers et conditions de charge.
+
+```bash
+(
+  set -eu
+  disk="/run/media/$USER/KDATAS"
+  mountpoint -q "$disk"
+  cd "$disk/Work/ambient-v2"
+  bench="$disk/Ambient-2/benchmarks"
+  py="${XDG_DATA_HOME:-$HOME/.local/share}/ambient/current/.venv/bin/python"
+  for name in court.txt court.wav reference.txt test.wav; do
+    test -s "$bench/$name"
+  done
+  REFERENCE="$bench/court.txt" PYTHONPATH=. "$py" tests/smoke.py "$bench/court.wav" tiny
+  REFERENCE="$bench/reference.txt" PYTHONPATH=. "$py" tests/smoke.py "$bench/test.wav" tiny
+)
+```
+
+Comparer `empty_clips` à `clips` et vérifier `recognized_words` avant d’interpréter WER, CER et RTF. Si tous les extraits sont vides, la reconnaissance a échoué même si le calcul est rapide. Un RTF de 0,4 indique environ quatre secondes de calcul pour dix secondes d’audio. Il ne prédit pas quand le premier mot apparaîtra à l’écran. Le benchmark sur fichier ne reproduit pas les coupures de la capture en direct.
+
+### Essai volontaire sur le poste
+
+1. Dans **Réglages**, sélectionner seulement le microphone, Tiny et la transcription en direct. Ouvrir **Paramètres avancés** pour contrôler le volume d’archives et le diagnostic. Désactiver les envois distants, appliquer et relever l’état initial avec `ambient doctor --deep --json | python3 -m json.tool`.
+2. Dans un endroit calme, avec l’accord de toute personne audible, enregistrer 30 secondes de parole fictive continue. Dire « repère un », « repère deux » et « repère trois » vers 8, 16 et 24 secondes sans marquer de pause volontaire. Observer si le texte progresse au-delà de chaque repère. Corriger un mot au clavier pendant l’arrivée des résultats et ajouter une ligne `! contrôle`.
+3. Suspendre la capture, attendre la fin des traitements et relancer exactement le même diagnostic. Vérifier que les compteurs de traitements Tiny avancent et que `pending_clips` revient à zéro. Comparer les valeurs de `tiny_empty` avant et après. Ce compteur cumule les traitements Tiny terminés sans texte final dans toute la base, anciennes sessions comprises. Une hausse mérite une vérification audio locale.
+4. Recharger la page et vérifier que la correction et la note persistent. Placer le curseur près d’un repère, utiliser **Écouter** ou **Ctrl+Espace**, puis tester précédent et suivant dans **Audio et versions**. Un seul lecteur doit permettre de parcourir les extraits disponibles. L’association texte–audio reste approximative. Contrôler que le panneau rapide reste lisible et que les réglages avancés restent accessibles au clavier.
+
+Dans `latency_ms`, `first_partial` mesure le délai du début de la fenêtre au premier texte provisoire non vide. `tiny_final` mesure le délai de la fermeture du segment au résultat Tiny final non vide, attente de traitement comprise. Ces durées excluent l’affichage dans le navigateur. Chaque série conserve au maximum 100 observations en millisecondes. `count` indique l’effectif, `last` la dernière mesure, `p50` la médiane et `p95` le 95e centile. À saturation, le compteur reste à 100. Une valeur nulle au sens JSON indique l’absence de mesure. Les traitements repris après redémarrage peuvent être dépourvus de chronométrage. Un essai court ne qualifie ni le p95 ni l’endurance.
+
+Pour vérifier les durées des WAV déjà archivés, attendre le transfert puis lancer ce comptage. Le niveau unique exclut le répertoire benchmarks. Les sessions précédentes peuvent contribuer au total.
+
+```bash
+disk="/run/media/$USER/KDATAS"
+mountpoint -q "$disk" && find "$disk/Ambient-2" -maxdepth 1 -type f -name '*.wav' \
+  -exec ffprobe -v error -show_entries format=duration -of csv=p=0 {} \; \
+  | sort -n | uniq -c
+```
+
+Un grand nombre de segments de huit secondes indique des coupures à la durée limite. Pour distinguer un problème de capture d’une sortie vide ou d’un affichage tardif, comparer localement l’écoute, les compteurs et les repères. En cas de retour de test, communiquer uniquement des mesures agrégées et les symptômes. Garder privés les pistes, textes, journaux complets, URL d’ouverture et jetons.
