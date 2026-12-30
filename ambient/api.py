@@ -311,6 +311,33 @@ def control_job(jid: int, action: Literal["cancel", "retry"]) -> str:
             raise HTTPException(409, "État incompatible") from None
 
 
+class ReprocessRequest(BaseModel):
+    profile: Literal["tiny", "nano", "2b"]
+
+
+@app.post(P + "/assets/{aid}/reprocess")
+def reprocess(aid: str, req: ReprocessRequest) -> int:
+    from . import jobs
+    try:
+        return jobs.reprocess(aid, req.profile)
+    except KeyError:
+        raise HTTPException(404, "Asset introuvable") from None
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+
+
+@app.get(P + "/assets/{aid}/versions")
+def versions(aid: str, profile: str = "tiny") -> list[dict]:
+    from . import jobs
+    return jobs.job_versions(aid, profile)
+
+
+@app.get(P + "/assets/{aid}/compare")
+def compare(aid: str) -> dict:
+    from . import jobs
+    return jobs.compare_engines(aid)
+
+
 @app.put(P + "/sessions/{sid}/pin")
 def pin(sid: int, value: bool) -> bool:
     with db(True) as d:

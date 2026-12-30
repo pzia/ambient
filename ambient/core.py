@@ -86,6 +86,15 @@ def change(d, sid, e, origin="human"):
 
 
 def finish(d, j, text):
+    # Archive la version précédente avant de mettre à jour
+    prev = d.execute(
+        "select result,events from jobs where id=?", (j["id"],)
+    ).fetchone()
+    if prev and prev["result"] is not None:
+        d.execute(
+            "insert into job_versions(job_id,asset,profile,result,events,created) values(?,?,?,?,?,?)",
+            (j["id"], j["asset"], j["profile"], prev["result"], prev["events"], time.time()),
+        )
     if not d.execute(
         "update jobs set state='completed',result=? where id=? and state='running'",
         (text, j["id"]),
