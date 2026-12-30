@@ -50,7 +50,7 @@ Texte brut libre, intégralement éditable au clavier comme un Notepad, y compri
 - Locuteurs : une ligne débutant par @nom : ; la variante sans espace avant le deux-points est valide.
 - Une ligne commençant par ! est une annotation utilisateur, non prononcée.
 - Hashtags indexables, par exemple #suivi.des-actions ; Markdown standard conservé.
-- Texte produit automatiquement et modifications humaines distingués par provenance invisible.
+- Texte produit automatiquement et modifications humaines distingués par **provenance visuelle** (couleurs CodeMirror, sans marquage textuel — voir EDITOR.md et ticket #15).
 - Saisie et correction ne bloquent jamais le flux automatique en fin de document. Retour au direct explicite ; curseur, sélection et scroll restent stables.
 - Corrections humaines prioritaires ; suggestions des moteurs en cas de conflit. Édition au clavier, undo/redo, recherche/remplacement, sélection audio, sauvegarde automatique du document.
 
