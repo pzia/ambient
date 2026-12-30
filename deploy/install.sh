@@ -44,12 +44,22 @@ export PYTHONPATH="$(dirname "$(readlink -f "$0")")"
 exec "$PYTHONPATH/.venv/bin/python" -s -P -m ambient "$@"
 LAUNCH
 chmod 700 launcher
+# Launcher applet : utilise le Python du venv avec accès aux packages GI système
+cat > "$stage/applet-launcher" <<'LAUNCH'
+#!/bin/bash
+set -eu
+RELEASE_DIR="$(dirname "$(readlink -f "$0")")"
+export PYTHONPATH="$RELEASE_DIR:/usr/lib/python3/dist-packages"
+exec "$RELEASE_DIR/.venv/bin/python" -m ambient.applet "$@"
+LAUNCH
+chmod 700 applet-launcher
 sync -f "$stage"
 ln -s "$stage" "$base/current"
 fi
 test "$(readlink "$base/current")" = "$stage"
 test -x "$stage/launcher"
 ln -sfn "$base/current/launcher" "$bin/ambient"
+ln -sfn "$base/current/applet-launcher" "$bin/ambient-applet"
 for part in api core; do
 cat >"$stage/ambient-$part.service" <<UNIT
 [Unit]
@@ -84,8 +94,11 @@ Description=Ambient applet GNOME
 After=ambient-api.service
 Requires=ambient-api.service
 [Service]
-ExecStart="$bin/ambient" applet
+ExecStart="$bin/ambient-applet"
 Environment="XDG_DATA_HOME=$(dirname "$base")"
+Environment="XDG_RUNTIME_DIR=/run/user/%U"
+Environment="WAYLAND_DISPLAY=wayland-0"
+Environment="DISPLAY=:0"
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=yes

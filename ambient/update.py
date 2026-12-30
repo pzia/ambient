@@ -47,8 +47,11 @@ Description=Ambient applet GNOME
 After=ambient-api.service
 Requires=ambient-api.service
 [Service]
-ExecStart={bin_dir}/ambient applet
+ExecStart={bin_dir}/ambient-applet
 Environment="XDG_DATA_HOME={data_parent}"
+Environment="XDG_RUNTIME_DIR=/run/user/%U"
+Environment="WAYLAND_DISPLAY=wayland-0"
+Environment="DISPLAY=:0"
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=yes
