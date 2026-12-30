@@ -11,7 +11,7 @@ Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS.
 Utiliser un compte Ubuntu 26.04 x86_64 de test avec systemd utilisateur, Python 3.14, [uv](https://docs.astral.sh/uv/), la commande GitHub `gh` avec attestations et, depuis les sources, Node 24. Vérifier la provenance du code avant installation. Les démons ne téléchargent aucun modèle.
 
 ```bash
-sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux
+sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin
 # Depuis la racine du dépôt, omettre la ligne npm avec l'archive déjà compilée
 (cd frontend && npm ci && npm run build)
 ./deploy/install.sh
@@ -34,8 +34,13 @@ ambient doctor --deep --json
 
 Dans **Réglages**, sélectionner une ou plusieurs entrées PipeWire, dont éventuellement un moniteur de sortie, les modèles et le stockage. Appliquer avant l’import ou la capture. Vérifier le consentement avant **Enregistrer**. Surveiller le nombre de flux actifs, sélectionner la conversation puis saisir les corrections directement. **Transcription** suspend ou reprend les traitements indépendamment de la capture. **Audio et versions** affiche les résultats bruts. Suspendre la capture pour écouter un extrait avec Ctrl+Espace. Ctrl+F recherche dans le document. Les lignes `! note`, `@Amélie : texte` et les tags `#suivi.des-actions` sont conservés. Une correction concurrente incompatible permet de sauver le brouillon dans une copie.
 
+Dans **Audio et versions**, annuler un travail en attente ou en cours, ou relancer un échec ou une annulation. Le modèle doit être installé et activé. Un travail annulé conserve son audio et peut donc occuper du disque jusqu’à sa relance. Une version terminée reste immuable.
+
+Par défaut, Nano et 2B attendent 15 secondes d’inactivité GNOME. Si le compteur est inaccessible, le diagnostic indique `IDLE_UNAVAILABLE`. Régler le délai à zéro pour désactiver ce seul contrôle. Les conditions d’alimentation, de CPU et de mémoire restent applicables.
+
 ### Exploitation
 
+- Vérifier `pending_clips` dans `ambient doctor --json` après un redémarrage. Si le nombre persiste entre deux contrôles espacés de 15 secondes, conserver les répertoires concernés pour diagnostic local. Ils contiennent des données confidentielles.
 - Configurer le client MCP de confiance en stdio, commande absolue `~/.local/bin/ambient` (développer le tilde), argument `mcp`. Les 11 outils en lecture seule donnent accès au contenu privé via REST. Le client qui les appelle peut communiquer ce contenu à son fournisseur. Lancer uniquement avec un agent autorisé.
 - `ambient backup /chemin/neuf.zip` sauvegarde la base textuelle et les réglages sans clés ni pistes. `ambient restore /chemin/neuf.zip` exige une destination sans base. Restaurer uniquement une sauvegarde personnelle de confiance, puis lancer `ambient setup` dans cette racine. Les consentements distants et l’enregistrement sont désactivés dans la copie. Le ZIP reste confidentiel.
 - `ambient support-bundle /chemin/diagnostic.zip` crée le rapport local. `ambient update` suit les versions stables attestées, `ambient update --prerelease` inclut les préversions. Aucune release n’est créée par l’installation. Ne pas essayer la mise à jour sur le poste réel avant validation.

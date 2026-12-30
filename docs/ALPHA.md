@@ -19,6 +19,22 @@ Les offsets REST comptent les points de code Unicode après normalisation des re
 
 Les noms confirmés sont des alias locaux avec casse normalisée, sans empreinte vocale. Les tags acceptent les caractères de mot Unicode séparés par des points ou tirets. Une ligne commençant par une barre oblique inverse puis ! reste du texte. Les ancrages après édition sont approximatifs. Aucun exemple n’est validé pour apprentissage.
 
+## Reprise après interruption
+
+La capture et l’import utilisent un journal local par extrait dans `hot/pending-<identifiant>`. Le manifeste contient la source, le début, la durée, l’identifiant éventuel de session importée, les profils choisis à la capture et le SHA-256 du WAV. Les fichiers et répertoires sont synchronisés sur disque. Un lien physique dans le même système de fichiers publie le WAV sans écraser un fichier existant. La transaction enregistre l’extrait et ses jobs avant de retirer les fichiers temporaires. Ce mécanisme nécessite un volume local acceptant les liens physiques et les verrous de répertoire.
+
+Au démarrage du cœur puis lors de la maintenance, la reprise vérifie les fichiers, ignore les écritures verrouillées et traite les enregistrements récupérables dans l’ordre temporel. L’identifiant d’extrait sert aussi à retrouver le partiel déjà corrigé. Les travaux déjà validés ne sont pas recréés. Une empreinte incorrecte ou un fichier incomplet laisse le répertoire en place. Le diagnostic `pending_clips` compte aussi les écritures en vol. Il faut vérifier la persistance du signal. Les WAV orphelins datant d’une installation antérieure sans manifeste ne sont pas attribués automatiquement.
+
+Le test `tests/test_spool.py` interrompt un processus sur une base temporaire avant et après le commit, puis rejoue deux fois la récupération. Il vérifie le contenu du WAV, les profils initiaux, l’unicité de la session, de l’extrait, du job et de l’ajout de texte. Les autres cas couvrent un lien manquant, un WAV tronqué, un import, une reprise tardive et une correction sur partiel. Il reste possible de perdre une fenêtre VAD en mémoire ou un WAV dont l’écriture n’était pas terminée. Une coupure électrique physique n’a pas été testée.
+
+## Travaux et permissions
+
+L’annulation d’une inférence active passe par `cancelling`. Le worker vérifie la demande avant d’écrire un résultat, de compter un échec ou de replacer le travail en attente. Au redémarrage, les annulations sont confirmées et les autres tâches interrompues retournent dans la file. La relance explicite réutilise le job. Une annulation maintient la protection de rétention de l’audio.
+
+Le compteur global GNOME Mutter est lu par gdbus, sans lecture des frappes. Une sonde indisponible bloque les modèles lourds quand le seuil est positif. Les sondes ont un délai maximal de 800 ms et s’exécutent hors transaction. Les tests simulent l’activité et la préemption. Le benchmark lancé explicitement désactive le seuil d’inactivité dans sa base temporaire.
+
+La CLI fournit au serveur MCP un jeton distinct dérivé du secret d’installation. REST limite ce jeton aux lectures de statut, liste, recherche, transcription, versions brutes et documents. Les mutations, les paramètres, les périphériques, les événements et les pistes audio sont refusés. La portée reste commune aux sessions du même utilisateur. Cette séparation ne protège pas contre un programme disposant déjà des droits de lecture du compte Linux.
+
 ## Provenance et essai CPU
 
 | Composant | Origine et verrou |
@@ -80,9 +96,9 @@ La seule base prise en charge est `$XDG_DATA_HOME/ambient-transcriber/hot/transc
 
 ## Écarts et validation restante
 
-- Tester sur Ubuntu 26.04, 16 Go, pendant une journée, avec hotplug, micro, moniteur, veille, batterie, panne du worker, disque plein, débranchement USB et redémarrage. Vérifier le retour au léger en moins de cinq secondes. Mesurer les pertes avant de fiabiliser les seuils. Pas d’indicateur de bureau, de détection d’activité clavier ni de calibration automatique. La capture conserve les fenêtres VAD, pas le silence continu. Un arrêt brutal peut perdre la fenêtre ouverte. L’import limite chaque fichier à moins de 30 min et 150 Mo.
+- Tester sur Ubuntu 26.04, 16 Go, pendant une journée, avec hotplug, micro, moniteur, veille, batterie, panne du worker, disque plein, débranchement USB et redémarrage. Vérifier le retour au léger en moins de cinq secondes. Mesurer les pertes avant de fiabiliser les seuils. Pas d’indicateur de bureau ni de calibration automatique. Le compteur GNOME reste à valider sur Ubuntu. La capture conserve les fenêtres VAD, pas le silence continu. Un arrêt brutal peut perdre la fenêtre ouverte. L’import limite chaque fichier à moins de 30 min et 150 Mo.
 - Un seul flux de prévisualisation Tiny simultané, premier partiel puis reprise de l’extrait durable pour le final. Après correction d’un partiel, consulter la fin proposée dans les versions. Pas de marge horaire, d’alignement mot garanti, de diarisation automatique ni de reconnaissance vocale. Les résultats restent attachés aux extraits. Les données historiques de révision ne sont pas compactées.
 - Le stockage USB exige un volume accessible par UUID. Repli local limité par une réserve de 512 Mio. Les fichiers déjà transférés restent sur leur volume. Sauvegarde textuelle uniquement. Pas de garantie face aux courses de démontage. Les exports Markdown automatiques portent sur le texte canonique. Le fournisseur unique est facultatif. Le résumé automatique inclut les sessions closes existantes et limite l’entrée à 50 000 caractères. Pas de découverte des modèles distants, quotas avancés ni test réseau réel.
-- L’UI règle les paramètres métier disponibles. Installation des poids, maintenance et mises à jour restent en CLI. Le diagnostic ne prouve pas le fonctionnement matériel. La gestion fine des jobs, la couverture typée des réponses REST, la séparation des portées de jeton, la supervision et la journalisation restent à renforcer.
+- L’UI règle les paramètres métier disponibles. Installation des poids, maintenance et mises à jour restent en CLI. Le diagnostic ne prouve pas le fonctionnement matériel. La gestion fine des jobs, la couverture typée des réponses REST, la révocation individuelle des clients, la supervision et la journalisation restent à renforcer.
 - L’updater exige les deux services actifs et une release GitHub avec digest et attestation vérifiable. Il essaie le setup sur une copie SQLite, refuse un changement de schéma, garde l’ancienne release et rétablit le lien en cas d’erreur. Pas de test avec une vraie release, de migration interschéma, de reprise garantie après coupure de courant ni de validation systemd sur Ubuntu. La CI génère uniquement un brouillon sur tag alpha. SBOM et contrôle des ruptures sémantiques du contrat restent à ajouter.
 - Les chantiers P1 et P2 de ROADMAP.md restent ouverts. Aucune équivalence avec Whisper Turbo ni stabilité annoncée.
