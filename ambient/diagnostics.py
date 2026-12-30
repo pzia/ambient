@@ -21,6 +21,7 @@ def doctor(deep=False):
         version="2.0.0-alpha.1",
         sqlite=sqlite3.sqlite_version,
         integrity=integrity,
+        heavy_admission=jobs.admission(c.idle_seconds),
         pending_clips=spool.pending_count(),
         space=audio.room(),
         ffmpeg=bool(shutil.which("ffmpeg")),

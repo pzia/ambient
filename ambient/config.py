@@ -25,6 +25,7 @@ class Settings(BaseModel):
     sources: list[str] = []
     profiles: list[Literal["tiny", "nano", "2b"]] = ["tiny"]
     days: int = Field(default=7, ge=1, le=3650)
+    idle_seconds: int = Field(default=15, ge=0, le=3600)
     threads: int = Field(default=2, ge=1, le=6)
     provider: str = ""
     summary_model: str = ""

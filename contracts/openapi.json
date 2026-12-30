@@ -86,6 +86,13 @@
             "title": "Days",
             "type": "integer"
           },
+          "idle_seconds": {
+            "default": 15,
+            "maximum": 3600.0,
+            "minimum": 0.0,
+            "title": "Idle Seconds",
+            "type": "integer"
+          },
           "live": {
             "default": true,
             "title": "Live",

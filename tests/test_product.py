@@ -296,3 +296,54 @@ def test_mcp_rest_scope():
         assert c.post("/api/v1/" + uri).status_code == 403
     assert c.put("/api/v1/settings", json={"record": True}).status_code == 403
     assert not client().get("/api/v1/settings").json()["record"]
+
+
+def test_activity_preemption_and_resume(monkeypatch):
+    with store.db(True) as d:
+        d.execute("""update config set value='{"profiles":["nano"]}'""")
+    sid = audio.save(bytes(32000), "mic", 1)
+    monkeypatch.setattr(jobs, "available", lambda *args: True)
+    monkeypatch.setattr(jobs, "heavy", lambda: True)
+    samples = iter(
+        [
+            "invalid",
+            "(uint64 14999,)",
+            "(uint64 15000,)",
+            "(uint64 2,)",
+            "(uint64 18000,)",
+        ]
+    )
+    monkeypatch.setattr(jobs.sp, "check_output", lambda *a, **k: next(samples))
+    assert not jobs.step()
+    assert not jobs.step()
+
+    def preempt(j, threads):
+        assert jobs.should_yield(j)
+        return None
+
+    monkeypatch.setattr(jobs, "infer", preempt)
+    assert jobs.step()
+    with store.db() as d:
+        assert tuple(d.execute("select id,state,tries from jobs").fetchone()) == (
+            1,
+            "pending",
+            0,
+        )
+        assert not core.session(d, sid)["body"]
+    monkeypatch.setattr(jobs, "infer", lambda *args: ("repris", []))
+    assert jobs.step()
+    with store.db() as d:
+        assert core.session(d, sid)["body"] == "repris"
+    monkeypatch.setattr(jobs, "heavy", lambda: False)
+    assert jobs.admission(0) == "POWER_OR_LOAD"
+
+
+def test_idle_probe_timeout(monkeypatch):
+    monkeypatch.setattr(jobs, "heavy", lambda: True)
+
+    def timeout(*args, **kwargs):
+        raise jobs.sp.TimeoutExpired("gdbus", 0.8)
+
+    monkeypatch.setattr(jobs.sp, "check_output", timeout)
+    assert jobs.admission(15) == "IDLE_UNAVAILABLE"
+    assert jobs.admission(0) == "OK"

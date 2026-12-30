@@ -578,6 +578,21 @@ onMounted(async () => {
         >Threads
         <input type="number" v-model.number="cfg.threads" min="1" max="6"
       /></label>
+      <label
+        >Inactivité GNOME avant Nano et 2B (secondes)
+        <input
+          type="number"
+          min="0"
+          max="3600"
+          v-model.number="cfg.idle_seconds"
+      /></label>
+      <small
+        >0 désactive le contrôle d’inactivité. La protection sur batterie reste
+        active.</small
+      >
+      <p v-if="health?.heavy_admission === 'IDLE_UNAVAILABLE'">
+        Compteur GNOME indisponible. Traitements lourds en attente.
+      </p>
       <h3>Archives</h3>
       <select v-model="cfg.volume">
         <option value="">Disque local</option>

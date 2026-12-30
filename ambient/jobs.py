@@ -2,6 +2,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import subprocess as sp
 import tempfile
 import time
@@ -52,6 +53,67 @@ def heavy():
     )
 
 
+def idle_ms() -> int | None:
+    """Mutter's aggregate idle counter, never actual keystrokes."""
+    try:
+        result = sp.check_output(
+            [
+                "gdbus",
+                "call",
+                "--session",
+                "--dest",
+                "org.gnome.Mutter.IdleMonitor",
+                "--object-path",
+                "/org/gnome/Mutter/IdleMonitor/Core",
+                "--method",
+                "org.gnome.Mutter.IdleMonitor.GetIdletime",
+            ],
+            stderr=sp.DEVNULL,
+            timeout=0.8,
+            text=True,
+        )
+    except (OSError, sp.SubprocessError):
+        return None
+    match = re.fullmatch(r"[(]uint64 ([0-9]+),[)]", result.strip())
+    return int(match[1]) if match else None
+
+
+def admission(seconds: int) -> str:
+    if not heavy():
+        return "POWER_OR_LOAD"
+    if seconds:
+        elapsed = idle_ms()
+        if elapsed is None:
+            return "IDLE_UNAVAILABLE"
+        if elapsed < seconds * 1000:
+            return "DESKTOP_ACTIVE"
+    return "OK"
+
+
+def should_yield(j):
+    with db() as d:
+        c = settings(d)
+        if (
+            not c.live
+            or j["profile"] not in c.profiles
+            or d.execute(
+                "select 1 from jobs where id=? and state='cancelling'", (j["id"],)
+            ).fetchone()
+        ):
+            return True
+        if j["profile"] == "tiny":
+            return False
+        tiny_waiting = (
+            "tiny" in c.profiles
+            and d.execute(
+                "select 1 from jobs where profile='tiny' and state='pending' and due<=?",
+                (time.time(),),
+            ).fetchone()
+            is not None
+        )
+    return (tiny_waiting and available("tiny")) or admission(c.idle_seconds) != "OK"
+
+
 def infer(j, threads):
     m = root() / "models"
     profile = j["profile"]
@@ -61,6 +123,9 @@ def infer(j, threads):
     if hashlib.sha256(audio.read_bytes()).hexdigest() != j["sha"]:
         raise ValueError
     tiny = profile == "tiny"
+    # Hashing a large file may have taken seconds. Recheck before spawn.
+    if should_yield(j):
+        return None
     with (
         tempfile.TemporaryDirectory() as tmp,
         tempfile.TemporaryFile() as output,
@@ -115,29 +180,8 @@ def infer(j, threads):
                     time.sleep(0.15 if tiny else 0.6)
                     if time.monotonic() > deadline:
                         raise TimeoutError
-                    with db() as d:
-                        c = settings(d)
-                        if (
-                            d.execute(
-                                "select 1 from jobs where id=? and state='cancelling'",
-                                (j["id"],),
-                            ).fetchone()
-                            or not c.live
-                            or profile not in c.profiles
-                            or (
-                                not tiny
-                                and (
-                                    not heavy()
-                                    or d.execute(
-                                        "select 1 from jobs where profile='tiny' and state='pending' and due<=?",
-                                        (time.time(),),
-                                    ).fetchone()
-                                    and "tiny" in c.profiles
-                                    and available("tiny")
-                                )
-                            )
-                        ):
-                            return None
+                    if should_yield(j):
+                        return None
                 if p.returncode:
                     raise ValueError
             finally:
@@ -156,15 +200,20 @@ def infer(j, threads):
 def step():
     with db() as d:
         c = settings(d)
+        ready = {
+            r[0]
+            for r in d.execute(
+                "select distinct profile from jobs where state='pending' and due<=?",
+                (time.time(),),
+            )
+        }
     if not c.live:
         return False
     for profile in ("tiny", "nano", "2b"):
-        if (
-            profile not in c.profiles
-            or not available(profile)
-            or (profile != "tiny" and not heavy())
-        ):
+        if profile not in ready or profile not in c.profiles or not available(profile):
             continue
+        if profile != "tiny" and admission(c.idle_seconds) != "OK":
+            return False
         with db(True) as d:
             j = d.execute(
                 "select jobs.*,sid,sha from jobs join assets on assets.id=asset where state='pending' and due<=? and profile=? order by jobs.id limit 1",

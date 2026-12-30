@@ -326,6 +326,11 @@ export interface components {
              */
             days: number;
             /**
+             * Idle Seconds
+             * @default 15
+             */
+            idle_seconds: number;
+            /**
              * Live
              * @default true
              */

@@ -52,7 +52,10 @@ def main():
         if any(not jobs.available(p, True) for p in local):
             sys.exit("Modèle absent ou invalide")
         with store.db(True) as d:
-            d.execute("update config set value=?", (json.dumps({"profiles": local}),))
+            d.execute(
+                "update config set value=?",
+                (json.dumps({"profiles": local, "idle_seconds": 0}),),
+            )
         with open(sys.argv[1], "rb") as f:
             audio.decode(f)
         for p in profiles:
