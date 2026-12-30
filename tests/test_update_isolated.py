@@ -403,7 +403,7 @@ def test_systemd_units_checked_if_available(tmp_path, monkeypatch):
         pass
 
     monkeypatch.setattr(update.sp, "run", lambda *a, **k: None)
-    update.activate(stage, check, applet_running=False)
+    update.activate(stage, check)
 
     # Vérifie que system a été appelé pour stop/start/is-active
     assert any("stop" in c for c in calls)
@@ -425,7 +425,7 @@ def test_activate_rollback_on_check_failure(tmp_path, monkeypatch):
         raise RuntimeError("Validation API impossible")
 
     with pytest.raises(RuntimeError, match="Validation API impossible"):
-        update.activate(stage, failing_check, applet_running=False)
+        update.activate(stage, failing_check)
 
     # Doit avoir restauré l'ancienne release
     assert (root() / "current").resolve() == old
@@ -454,34 +454,30 @@ def test_activate_rollback_on_system_failure(tmp_path, monkeypatch):
         pass
 
     with pytest.raises(RuntimeError, match="systemd failed"):
-        update.activate(stage, check, applet_running=False)
+        update.activate(stage, check)
 
     # Doit avoir restauré l'ancienne release
     assert (root() / "current").resolve() == old
 
 
-def test_applet_unit_preserved_after_rollback(tmp_path, monkeypatch):
-    """Le unit file applet est préservé après un rollback."""
-    # Crée un unit file applet
-    units_dir = update.units_dir()
-    units_dir.mkdir(parents=True, exist_ok=True)
-    unit_path = units_dir / "ambient-applet.service"
-    unit_path.write_text("[Unit]\nDescription=Ambient applet GNOME\n")
-
-    # Simule un rollback
+def test_gnome_extension_installed_during_activate(tmp_path, monkeypatch):
+    """L'extension GNOME Shell est installée lors de activate()."""
+    # Crée une release avec l'extension GNOME
     stage = root() / "releases" / "v2.0.0"
-    stage.mkdir(parents=True)
+    ext_dir = stage / "gnome-extension" / update.GNOME_EXT_NAME
+    ext_dir.mkdir(parents=True)
+    (ext_dir / "extension.js").write_text("// test")
+    (ext_dir / "metadata.json").write_text(json.dumps({"uuid": update.GNOME_EXT_NAME}))
 
     monkeypatch.setattr(update, "system", lambda *a: None)
     monkeypatch.setattr(update.sp, "run", lambda *a, **k: None)
-    monkeypatch.setattr(update, "stop_applet", lambda: None)
-    monkeypatch.setattr(update, "start_applet", lambda: None)
 
-    def failing_check():
-        raise RuntimeError("fail")
+    def check():
+        pass
 
-    with pytest.raises(RuntimeError):
-        update.activate(stage, failing_check, applet_running=True)
+    update.activate(stage, check)
 
-    # Le unit file doit toujours exister
-    assert unit_path.exists()
+    # L'extension doit avoir été installée
+    installed = update.gnome_extensions_dir() / update.GNOME_EXT_NAME
+    assert installed.exists()
+    assert (installed / "extension.js").exists()

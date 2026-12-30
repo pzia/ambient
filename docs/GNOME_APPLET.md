@@ -2,35 +2,40 @@
 
 ## Statut d'implémentation
 
-> **Implémentée** — ticket #13, mergeée dans `main` via PR #14 et PR #2.
-> Voir [ADR-001](ADR-001-applet-gnome.md) pour le choix technique
-> (AppIndicator/StatusNotifier via script Python).
+> **Implémentée** — ticket #13. L'applet utilise une **extension GNOME Shell**
+> native (`gnome-extension/ambient-applet@ambient/`).
 >
-> **Validation GNOME réelle : NON EXÉCUTÉE.** Les tests automatisés couvrent la
-> machine à états, le client API, les commandes et la resynchronisation avec un
-> backend simulé. Les critères GNOME-01 à GNOME-10 nécessitant un bureau GNOME
-> réel (zone de notification, Wayland, thèmes, clavier) restent à exécuter sur
-> Ubuntu 26.04.
+> **Changement d'approche** : l'ADR-001 initial proposait AppIndicator/StatusNotifier,
+> mais les tests sur Ubuntu 26.04 ont révélé que le service D-Bus
+> `org.freedesktop.StatusNotifierWatcher` n'est pas fourni par GNOME Shell.
+> L'extension GNOME Shell native est donc l'approche retenue.
+>
+> **Validation GNOME réelle : À EFFECTUER.** L'extension doit être testée sur
+> Ubuntu 26.04 pour valider l'affichage dans le panel, les interactions et
+> la communication avec l'API.
 
-### Composants implémentés
+### Composants
 
 | Composant | Chemin | Description |
 |---|---|---|
-| Machine à états | `ambient/applet/state.py` | Distingue requête en cours, succès, échec, timeout, inconnu |
-| Client API | `ambient/applet/client.py` | Appelle la même API REST locale que l'UI et la CLI |
-| Contrôleur | `ambient/applet/controller.py` | Orchestre client + états, commandes Record/Live indépendantes |
-| Indicateur | `ambient/applet/indicator.py` | AppIndicator3 avec menu français (Record, Live, Ouvrir, Diagnostics) |
+| Extension GNOME Shell | `gnome-extension/ambient-applet@ambient/` | Extension JavaScript native GNOME 48+ |
 | Endpoints REST | `ambient/api.py` | `PUT /api/v1/capture/record`, `PUT /api/v1/capture/live` |
-| Tests | `tests/test_applet.py`, `tests/test_capture_api.py` | 28 tests avec backend simulé |
+| Tests API | `tests/test_capture_api.py` | Tests des endpoints Record/Live |
+| Tests updater | `tests/test_gnome_extension_update.py` | Tests d'installation de l'extension |
 | ADR | `docs/ADR-001-applet-gnome.md` | Comparaison AppIndicator vs extension GNOME Shell |
 
-### Activation
+### Installation
 
-L'applet est installée mais **non activée par défaut**. Activation explicite :
+L'extension est installée automatiquement par `ambient update` si présente
+dans la release. Installation manuelle :
 
 ```bash
-systemctl --user enable --now ambient-applet
+mkdir -p ~/.local/share/gnome-shell/extensions/
+cp -r gnome-extension/ambient-applet@ambient ~/.local/share/gnome-shell/extensions/
+gnome-extensions enable ambient-applet@ambient
 ```
+
+Sous Wayland, déconnecte/reconnecte ta session pour recharger GNOME Shell.
 
 Désactivation :
 

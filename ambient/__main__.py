@@ -14,7 +14,6 @@ from . import access
 from .store import init, root
 
 units = ["ambient-api.service", "ambient-core.service"]
-applet_unit = "ambient-applet.service"
 
 
 def supervise(task):
@@ -55,8 +54,7 @@ def main():
         return
     if cmd in ("start", "stop", "restart", "status", "uninstall"):
         action = ["disable", "--now"] if cmd == "uninstall" else [cmd]
-        all_units = units + ([applet_unit] if cmd == "uninstall" else [])
-        sys.exit(sp.call(["systemctl", "--user", *action, *all_units]))
+        sys.exit(sp.call(["systemctl", "--user", *action, *units]))
     if cmd == "logs":
         sys.exit(
             sp.call(
@@ -98,12 +96,6 @@ def main():
         for task in (jobs.run, archive.run, providers.run):
             threading.Thread(target=supervise, args=(task,), daemon=True).start()
         audio.capture()
-        return
-    if cmd == "applet":
-        from .applet.indicator import main as applet_main
-
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit())
-        applet_main()
         return
     if cmd == "backup":
         with (
