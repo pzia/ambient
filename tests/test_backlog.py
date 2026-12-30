@@ -158,3 +158,26 @@ def test_binary_digest(monkeypatch):
     assert jobs.available("tiny", True)
     (m / "tiny").write_bytes(b"changed")
     assert not jobs.available("tiny", True)
+
+
+@pytest.mark.parametrize("phase", ["stage", "stop", "switch", "started"])
+def test_restart_update(phase, monkeypatch):
+    from ambient import update
+
+    old = store.root() / "releases/initial"
+    old.mkdir(parents=True)
+    update.switch(old)
+    calls = []
+    monkeypatch.setattr(update, "system", lambda *a: calls.append(a))
+    stage = update.prepare()
+    (stage / "partial").write_text("test")
+    if phase != "stage":
+        update.journal(old, stage, True)
+        if phase != "stop":
+            update.switch(stage)
+        if phase == "started":
+            update.system("start", "ambient-api")
+    update.recover()
+    update.recover()
+    assert (store.root() / "current").resolve() == old and not stage.exists()
+    assert not calls if phase == "stage" else calls[-1][0] == "is-active"

@@ -1,6 +1,6 @@
 # Rapport de développement 2.0.0-alpha.1
 
-Cette branche vise la revue et les essais sur données fictives. Aucun tag ni déploiement stable. Le mainteneur doit encore déterminer la licence du nouveau produit.
+Cette branche vise la revue et les essais sur données fictives. Aucun tag ni déploiement stable. Le mainteneur a choisi la licence MIT pour le code original.
 
 ## Décisions et audit de reprise
 
@@ -133,7 +133,7 @@ python3 deploy/cleanup_legacy.py --zip "$HOME/ambient-purge.zip" --purge
 
 Le script contrôle les bases SQLite, les segments Ambient bruts, finaux et affinés, documents de conversation, résultats batch, checkpoints, variantes STTLoop locale, enseignant, élève, humaine et arbitre, ainsi que les exports texte reconnus. Il vérifie le ZIP, le manifeste, les comptes, UTF-8 et les empreintes SHA-256. Une base inconnue ou illisible bloque la purge. Réserver `--allow-empty` aux installations dont l’absence de textes est confirmée. Cette option ne répare aucune base.
 
-Les unités peuvent être arrêtées même en cas d’échec ultérieur. La suppression n’est pas atomique. Ne pas relancer les applications ni modifier les montages en cours de traitement. Après interruption, conserver l’archive et refaire un inventaire. Validation sur fixtures uniquement, sans essai destructif sur un poste réel.
+Les unités peuvent être arrêtées même en cas d’échec ultérieur. La suppression n’est pas atomique. Ne pas relancer les applications ni modifier les montages en cours de traitement. Après interruption, conserver le ZIP, son empreinte et le journal privé du domicile `~/.ambient-cleanup-*.json`. Relancer exactement la même commande avec le même nom de ZIP. Une construction incomplète est refaite. Après validation, seuls les objets inventoriés encore présents et inchangés sont supprimés. Une fois terminé, le journal est réduit à un reçu et une nouvelle exécution vérifie les empreintes. Choisir pour le ZIP un système de fichiers Linux acceptant les liens physiques, le verrouillage et fsync. Validation sur fixtures uniquement, sans essai destructif sur un poste réel.
 
 ## Écarts et validation restante
 
@@ -143,3 +143,10 @@ Les unités peuvent être arrêtées même en cas d’échec ultérieur. La supp
 - L’UI règle les paramètres métier disponibles. Installation des poids, maintenance et mises à jour restent en CLI. Le diagnostic ne prouve pas le fonctionnement matériel. La gestion fine des jobs, la couverture typée des réponses REST, la révocation individuelle des clients, la supervision et la journalisation restent à renforcer.
 - L’updater exige les deux services actifs et une release GitHub avec digest et attestation vérifiable. Il essaie le setup sur une copie SQLite, refuse un changement de schéma, garde l’ancienne release et rétablit le lien en cas d’erreur. Pas de test avec une vraie release, de migration interschéma, de reprise garantie après coupure de courant ni de validation systemd sur Ubuntu. La CI génère uniquement un brouillon sur tag alpha. SBOM et contrôle des ruptures sémantiques du contrat restent à ajouter.
 - Les chantiers P1 et P2 de ROADMAP.md restent ouverts. Aucune équivalence avec Whisper Turbo ni stabilité annoncée.
+
+
+## Reprise des opérations de maintenance
+
+Relancer le même installateur après un échec. Le marqueur .installing couvre la création de l’environnement, les liens, les unités et leur activation. En cas de mise à jour interrompue, relancer `ambient update` avec le même canal. Le journal .update-pending est lu sous verrou avant accès réseau. Une bascule inachevée restaure l’ancienne version et redémarre les deux services. Le dossier de préparation non validé est supprimé. La validation repose sur des tests isolés, sans bascule réelle sur le poste cible.
+
+Le moteur TinyASR est construit avec le verrou deploy/Tiny.lock et Cargo --frozen. Cette révision ne dépend d’aucune crate externe. L’empreinte locale tiny.sha256 est contrôlée avant inférence et par doctor --deep. Recompiler les anciens binaires dépourvus de ce fichier. Cette empreinte détecte une altération accidentelle et ne constitue pas une attestation du producteur.

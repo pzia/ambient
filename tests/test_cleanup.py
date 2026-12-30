@@ -356,3 +356,36 @@ def test_shared_audio(home, tmp_path, include, capsys):
         assert (project / ".env").exists()
         tool.cleanup(home / "again.zip", True, allow_empty=True, **opts)
         assert track.exists()
+
+
+@pytest.mark.parametrize("phase", ["export", "link", "erase", "replace"])
+def test_resume_cleanup(home, monkeypatch, phase):
+    db = ambient(home / ".local/share/ambient-transcriber/hot/transcriber.sqlite3")
+    marker = put(home / ".config/phone-bridge/settings")
+    out = home / "before.zip"
+
+    def crash(*args, **kw):
+        if phase == "export":
+            args[0].write_bytes(b"partial")
+        if phase in ("erase", "replace"):
+            db.unlink()
+        raise InterruptedError
+
+    with monkeypatch.context() as m:
+        if phase == "link":
+            m.setattr(tool.os, "link", crash)
+        else:
+            m.setattr(tool, "export" if phase == "export" else "erase", crash)
+        with pytest.raises(InterruptedError):
+            tool.cleanup(out, True)
+    if phase == "replace":
+        marker.write_text("changed")
+        with pytest.raises(ValueError):
+            tool.cleanup(out, True)
+        assert marker.exists()
+        return
+    tool.cleanup(out, True)
+    tool.cleanup(out, True)
+    assert not marker.exists() and not db.exists()
+    with zipfile.ZipFile(out) as z:
+        assert json.loads(z.read("manifest.json"))["count"] == 3

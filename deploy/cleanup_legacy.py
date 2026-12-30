@@ -2,6 +2,7 @@
 """Nettoyage utilisateur Ambient v1, Phone Bridge, STTLoop et MOSS. Python 3.11+."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tomllib
+import uuid
 import zipfile
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -813,12 +815,117 @@ def erase(files):
                 ):
                     raise ValueError(f"Objet modifié : {p}")
                 os.unlink(p.name, dir_fd=fd)
+            os.fsync(fd)
 
 
-def cleanup(
+def persist(path, state):
+    tmp = path.with_suffix(".writing")
+    tmp.unlink(missing_ok=True)
+    with tmp.open("x") as f:
+        os.fchmod(f.fileno(), 0o600)
+        json.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(path)
+    with directory(path.parent) as fd:
+        os.fsync(fd)
+
+
+def resume(journal, state, out):
+    # Publish both files without clobbering an unrelated destination.
+    stage = absolute(Path(state["stage"]))
+    if not state.get("done") and exists(stage):
+        if stage.is_symlink() or fingerprint(stage)[:2] != tuple(state["identity"]):
+            raise ValueError("Staging remplacé")
+    for suffix in ("", ".sha256"):
+        target = out.with_name(out.name + suffix)
+        source = stage / target.name
+        if not exists(target):
+            if state.get("done"):
+                raise ValueError("Archive terminée introuvable")
+            os.link(source, target)
+        if target.is_symlink() or not target.is_file():
+            raise ValueError("Archive redirigée")
+    with directory(out.parent) as fd:
+        os.fsync(fd)
+    with out.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != state["digest"]:
+            raise ValueError("Archive modifiée")
+    if target.read_text() != state["digest"] + "  " + out.name + "\n":
+        raise ValueError("Empreinte modifiée")
+    if not state.get("done") and stage.exists():
+        for suffix in ("", ".sha256"):
+            (stage / (out.name + suffix)).unlink(missing_ok=True)
+        stage.rmdir()
+    if state.get("done"):
+        print("Opération déjà terminée. Archive vérifiée.")
+        return
+    if state["purge"]:
+        saved = {Path(k): tuple(v) for k, v in state["files"].items()}
+        plan = Plan()
+        for parent, stamp in state["parents"].items():
+            if fingerprint(absolute(Path(parent)))[:3] != tuple(stamp):
+                raise ValueError("Montage ou répertoire changé")
+        plan.roots = {Path(p) for p in state["roots"] if exists(Path(p))}
+        current = inventory(plan)
+        for p, stamp in current.items():
+            n = 3 if stat.S_ISDIR(stamp[2]) else 5
+            if p not in saved or stamp[:n] != saved[p][:n]:
+                raise ValueError(f"Changement depuis la sauvegarde : {p}")
+        check_running(current)
+        erase(current)
+        if state["reload"]:
+            subprocess.run(
+                ["systemctl", "--user", "daemon-reload"], check=True, timeout=30
+            )
+        print("Nettoyage terminé. ZIP et empreinte conservés.")
+    persist(
+        journal,
+        dict(done=True, digest=state["digest"], stage=str(stage), args=state["args"]),
+    )
+
+
+def cleanup(out=None, purge=False, **options):
+    if not out:
+        return perform(out, purge, **options)
+    out = absolute(out.absolute())
+    key = hashlib.sha256(os.fsencode(out)).hexdigest()
+    journal = absolute(Path.home() / (".ambient-cleanup-" + key + ".json"))
+    args = json.dumps([str(out), purge, options], default=str, sort_keys=True)
+    with directory(journal.parent) as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if exists(journal):
+            st = journal.lstat()
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_uid != os.getuid()
+                or st.st_mode & 0o077
+            ):
+                raise ValueError("Journal non privé")
+            state = json.loads(journal.read_text())
+            if state["args"] != args:
+                raise ValueError("Reprendre avec les mêmes options et le même ZIP")
+            if not state.get("building"):
+                return resume(journal, state, out)
+            stage = absolute(Path(state["stage"]))
+            if stage.exists():
+                if stage.is_symlink() or fingerprint(stage)[:2] != tuple(
+                    state["identity"]
+                ):
+                    raise ValueError("Staging remplacé")
+                (stage / out.name).unlink(missing_ok=True)
+                (stage / (out.name + ".sha256")).unlink(missing_ok=True)
+                stage.rmdir()
+            journal.unlink()
+        return perform(out, purge, journal=journal, args=args, **options)
+
+
+def perform(
     out=None,
     purge=False,
     *,
+    journal=None,
+    args=None,
     projects=(),
     workspaces=(),
     audio_work=(),
@@ -903,20 +1010,32 @@ def cleanup(
             and snapshot.get(path) != stamp
         ):
             raise ValueError(f"Modification pendant la lecture : {path}")
-    digest = export(out, entries)
-    if purge:
-        check_running(snapshot)
-        if inventory(plan) != snapshot:
-            raise ValueError("Données modifiées, purge refusée")
-        with out.open("rb") as f:
-            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
-                raise ValueError("Archive modifiée")
-        erase(snapshot)
-        if plan.units:
-            subprocess.run(
-                ["systemctl", "--user", "daemon-reload"], check=True, timeout=30
-            )
-        print("Nettoyage terminé. ZIP et empreinte conservés.")
+    stage = out.parent / (".ambient-export-" + uuid.uuid4().hex)
+    stage.mkdir(mode=0o700)
+    persist(
+        journal,
+        dict(
+            args=args, building=True, stage=str(stage), identity=fingerprint(stage)[:2]
+        ),
+    )
+    digest = export(stage / out.name, entries)
+    if purge and inventory(plan) != snapshot:
+        raise ValueError("Données modifiées, purge refusée")
+    state = dict(
+        args=args,
+        stage=str(stage),
+        digest=digest,
+        identity=fingerprint(stage)[:2],
+        purge=purge,
+        reload=bool(plan.units),
+        files={str(p): v for p, v in snapshot.items()},
+        roots=list(map(str, plan.roots)),
+        parents={str(p.parent): fingerprint(p.parent)[:3] for p in plan.roots},
+    )
+    with directory(out.parent) as fd:
+        os.fsync(fd)
+    persist(journal, state)
+    resume(journal, state, out)
 
 
 if __name__ == "__main__":

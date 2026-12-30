@@ -2,6 +2,7 @@
 
 import fcntl
 import hashlib
+import json
 import os
 import platform
 import shutil
@@ -11,6 +12,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
+import uuid
 from pathlib import Path
 
 import httpx
@@ -22,11 +24,67 @@ REPO = "pzia/ambient"
 UNITS = ["ambient-api", "ambient-core"]
 
 
+def sync_dir(path):
+    fd = os.open(path, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def journal(old, stage, activating):
+    tmp = root() / ".update-writing"
+    with tmp.open("w") as f:
+        json.dump([str(old), str(stage), activating], f)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(root() / ".update-pending")
+    sync_dir(root())
+
+
+def complete():
+    (root() / ".update-pending").unlink(missing_ok=True)
+    sync_dir(root())
+
+
+def recover():
+    pending = root() / ".update-pending"
+    if not pending.exists():
+        return
+    old_name, stage_name, activating = json.loads(pending.read_text())
+    old, stage = Path(old_name), Path(stage_name)
+    if (
+        stage.parent != root() / "releases"
+        or not stage.name.startswith("update-")
+        or stage.is_symlink()
+        or not old.is_dir()
+        or old == stage
+    ):
+        raise RuntimeError("Journal de mise à jour invalide")
+    if activating:
+        system("stop", *UNITS)
+        switch(old)
+        system("start", *UNITS)
+        system("is-active", *UNITS)
+    if stage.exists():
+        shutil.rmtree(stage)
+        sync_dir(stage.parent)
+    complete()
+
+
+def prepare():
+    stage = root() / "releases" / ("update-" + uuid.uuid4().hex)
+    journal((root() / "current").resolve(strict=True), stage, False)
+    stage.mkdir(mode=0o700)
+    return stage
+
+
 def switch(target):
     tmp = root() / ".next"
     tmp.unlink(missing_ok=True)
     tmp.symlink_to(target)
     tmp.replace(root() / "current")
+    sync_dir(root())
 
 
 def unpack(path, digest, stage):
@@ -50,6 +108,8 @@ def system(*args):
 
 def activate(stage, check):
     old = (root() / "current").resolve(strict=True)
+    sp.run(["sync", "-f", stage], check=True)
+    journal(old, stage, True)
     system("stop", *UNITS)
     try:
         switch(stage)
@@ -62,6 +122,7 @@ def activate(stage, check):
         switch(old)
         system("start", *UNITS)
         raise
+    complete()
 
 
 def update(pre):
@@ -76,6 +137,7 @@ def update(pre):
         httpx.Client(timeout=60, trust_env=False) as client,
     ):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        recover()
         releases = (
             client.get(f"https://api.github.com/repos/{REPO}/releases")
             .raise_for_status()
@@ -119,7 +181,7 @@ def update(pre):
             ],
             check=True,
         )
-        stage = Path(tempfile.mkdtemp(dir=root() / "releases"))
+        stage = prepare()
         unpack(path, asset["digest"], stage)
         version = tomllib.loads((stage / "pyproject.toml").read_text())["project"][
             "version"
