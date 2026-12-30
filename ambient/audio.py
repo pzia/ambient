@@ -59,10 +59,10 @@ def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
     ce qui évite les transcriptions vides de tinyasr #107. Le début de chaque
     segment est réduit à un court pré-roll avant la première trame voiced :
     un long silence ou bruit initial fait que Tiny n'écrit rien pour la
-    phrase suivante. Si le segment commence par un silence court (< ~0,3 s),
-    il est complété à ~0,3 s de silence en tête ; un segment qui commence
-    directement par la parole n'est pas modifié. Les segments sans parole
-    sont ignorés.
+    phrase suivante. ~0,3 s de silence sont ajoutés en tête de chaque
+    segment, y compris ceux qui commencent directement par la parole :
+    sans lead-in, le VAD de Tiny ne s'ouvre pas (#107, bug 1). Les segments
+    sans parole sont ignorés.
     """
     size = FRAME_SAMPLES * 2
     frames = [pcm[i : i + size] for i in range(0, len(pcm) - size + 1, size)]
@@ -87,13 +87,11 @@ def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
             continue
         start = max(a, first - PRE_ROLL_FRAMES)
         seg = b"".join(frames[start:b])
-        lead = first - start  # trames de silence en tête du segment
-        if 0 < lead < HEAD_SILENCE_FRAMES:
-            # Silence en tête court : on le complète à ~0,3 s (contournement
-            # tinyasr #107). Un segment qui commence par la parole (lead = 0)
-            # n'est pas modifié.
-            pad = (HEAD_SILENCE_FRAMES - lead) * size
-            seg = b"\x00" * pad + seg
+        # Lead-in systématique (~0,3 s) : sans silence en tête, le VAD de
+        # Tiny ne s'ouvre pas et la transcription est vide ou partielle
+        # (tinyasr #107, bug 1). S'applique aussi aux segments qui
+        # commencent directement par la parole.
+        seg = b"\x00" * (HEAD_SILENCE_FRAMES * size) + seg
         segments.append((start * FRAME_SAMPLES / 16000, seg))
     return segments
 

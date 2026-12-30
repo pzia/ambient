@@ -1,8 +1,8 @@
 """Tests du contournement tinyasr #107 (ticket #48).
 
-Segmentation des imports aux silences >= 0,32 s et silence en tête pour Tiny,
-pour éviter les transcriptions vides quand un segment commence en plein milieu
-de parole ou après une pause interne.
+Segmentation des imports aux silences >= 0,32 s et silence en tête systématique
+pour Tiny, pour éviter les transcriptions vides quand un segment commence en
+plein milieu de parole ou après une pause interne.
 """
 
 import subprocess as sp
@@ -13,6 +13,7 @@ from ambient import audio
 from ambient.store import init
 
 FRAME_BYTES = audio.FRAME_SAMPLES * 2
+HEAD_FRAMES = audio.HEAD_SILENCE_FRAMES  # 7 trames = ~0,28 s
 
 
 def pcm_frame(value: int) -> bytes:
@@ -22,6 +23,7 @@ def pcm_frame(value: int) -> bytes:
 
 SPEECH = pcm_frame(1000)  # RMS 1000 >= 180 : voiced
 SILENCE = pcm_frame(0)  # RMS 0 : non voiced
+ZEROS = b"\x00" * FRAME_BYTES
 
 
 @pytest.fixture(autouse=True)
@@ -33,20 +35,20 @@ def isolated(tmp_path, monkeypatch):
 
 
 def test_segment_speech_splits_at_long_pause():
-    """Une pause >= 0,32 s produit deux segments avec des débuts cohérents."""
+    """Une pause >= 0,32 s produit deux segments avec lead-in systématique."""
     pcm = SPEECH * 10 + SILENCE * 10 + SPEECH * 10
     segments = audio.segment_speech(pcm)
     assert len(segments) == 2
     start1, seg1 = segments[0]
     start2, seg2 = segments[1]
     assert start1 == 0.0
-    # Premier segment : commence par la parole, pas de préfixe ajouté.
-    assert len(seg1) == 15 * FRAME_BYTES
-    # Second segment : pré-roll de 3 trames (frame 17), silence en tête court
-    # (3 trames) complété à HEAD_SILENCE_FRAMES (7) : +4 trames de zéros.
+    # Premier segment : 15 trames + 7 trames de silence ajoutées en tête.
+    assert len(seg1) == (15 + HEAD_FRAMES) * FRAME_BYTES
+    assert seg1[: HEAD_FRAMES * FRAME_BYTES] == ZEROS * HEAD_FRAMES
+    # Second segment : pré-roll de 3 trames (frame 17) + 7 trames ajoutées.
     assert start2 == pytest.approx(17 * 0.04)
-    assert len(seg2) == 17 * FRAME_BYTES
-    assert seg2[: 4 * FRAME_BYTES] == b"\x00" * (4 * FRAME_BYTES)
+    assert len(seg2) == (13 + HEAD_FRAMES) * FRAME_BYTES
+    assert seg2[: HEAD_FRAMES * FRAME_BYTES] == ZEROS * HEAD_FRAMES
 
 
 def test_segment_speech_no_split_on_short_pause():
@@ -55,7 +57,7 @@ def test_segment_speech_no_split_on_short_pause():
     segments = audio.segment_speech(pcm)
     assert len(segments) == 1
     assert segments[0][0] == 0.0
-    assert len(segments[0][1]) == 25 * FRAME_BYTES
+    assert len(segments[0][1]) == (25 + HEAD_FRAMES) * FRAME_BYTES
 
 
 def test_segment_speech_all_silence_returns_empty():
@@ -65,27 +67,29 @@ def test_segment_speech_all_silence_returns_empty():
 
 def test_segment_speech_long_leading_silence_reduced_to_pre_roll():
     """Un long silence initial est réduit à un court pré-roll avant la parole,
-    pour que Tiny n'attende pas un silence trop long pour écrire."""
+    puis le lead-in systématique de ~0,3 s est ajouté."""
     pcm = SILENCE * 50 + SPEECH * 10
     segments = audio.segment_speech(pcm)
     assert len(segments) == 1
     start, seg = segments[0]
     # Coupe au milieu du silence initial (frame 25), puis pré-roll de 3 trames
-    # avant la parole (frame 50) : frame 47. Silence en tête court (3 trames)
-    # complété à 7 trames : +4 trames de zéros.
+    # avant la parole (frame 50) : frame 47. + 7 trames de zéros en tête.
     assert start == pytest.approx(47 * 0.04)
-    assert len(seg) == 17 * FRAME_BYTES
-    assert seg[: 4 * FRAME_BYTES] == b"\x00" * (4 * FRAME_BYTES)
+    assert len(seg) == (13 + HEAD_FRAMES) * FRAME_BYTES
+    assert seg[: HEAD_FRAMES * FRAME_BYTES] == ZEROS * HEAD_FRAMES
 
 
-def test_segment_speech_no_prefix_when_starts_with_speech():
-    """Un segment qui commence directement par la parole n'est pas préfixé."""
+def test_segment_speech_prefix_when_starts_with_speech():
+    """Un segment qui commence par la parole reçoit aussi le lead-in :
+    sans silence en tête, le VAD de Tiny ne s'ouvre pas (#107, bug 1)."""
     pcm = SPEECH * 20
     segments = audio.segment_speech(pcm)
     assert len(segments) == 1
     start, seg = segments[0]
     assert start == 0.0
-    assert seg == pcm  # inchangé, pas de silence ajouté
+    assert len(seg) == (20 + HEAD_FRAMES) * FRAME_BYTES
+    assert seg[: HEAD_FRAMES * FRAME_BYTES] == ZEROS * HEAD_FRAMES
+    assert seg[HEAD_FRAMES * FRAME_BYTES :] == pcm
 
 
 def test_decode_bounded_uses_speech_segments(monkeypatch):
@@ -112,7 +116,8 @@ def test_decode_bounded_uses_speech_segments(monkeypatch):
     starts = [c[0] for c in calls]
     assert starts[0] == 0.0
     assert starts[1] == pytest.approx(47 * 0.04)
-    # Second segment : préfixe conditionnel de 4 trames (silence court complété)
-    assert calls[1][1] == 32 * FRAME_BYTES
+    # Segments : 37 trames + 7 de lead-in, puis 28 trames + 7 de lead-in.
+    assert calls[0][1] == (37 + HEAD_FRAMES) * FRAME_BYTES
+    assert calls[1][1] == (28 + HEAD_FRAMES) * FRAME_BYTES
     # Plus de découpage fixe en blocs de 320000 octets
     assert all(size < 320000 for _, size in calls)
