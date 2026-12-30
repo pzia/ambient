@@ -70,4 +70,19 @@ ambient update :
 
 ## 7. CI
 
-GitHub Actions : Python lock/lint/types/pytest (un seul collecteur, y compris tests fonctionnels), migrations, REST/OpenAPI généré et diff de contrat, MCP tool tests, frontend npm ci/lint/types/tests/build, intégration navigateur, test release/install/update/rollback/cleanup dans isolat tmp/XDG, SBOM/provenance et analyse dépendances, permissions minimales. Aucune clé utilisateur ni action destructrice dans CI. Artifacts de release reproductibles. Tests CPU lourds et capture réelle : lane opt-in sur machine cible Ubuntu 26.04 (si runner standard indisponible, documenter lane réelle), benchmark sur données autorisées, pas de prétention de validation matérielle à partir de mocks. Voir ROADMAP.md.
+GitHub Actions : Python lock/lint/types/pytest (un seul collecteur, y compris tests fonctionnels), migrations, REST/OpenAPI généré et diff de contrat, **contrôle de compatibilité sémantique du contrat OpenAPI**, MCP tool tests, frontend npm ci/lint/types/tests/build, intégration navigateur, test release/install/update/rollback/cleanup dans isolat tmp/XDG, SBOM/provenance et analyse dépendances, permissions minimales. Aucune clé utilisateur ni action destructrice dans CI. Artifacts de release reproductibles. Tests CPU lourds et capture réelle : lane opt-in sur machine cible Ubuntu 26.04 (si runner standard indisponible, documenter lane réelle), benchmark sur données autorisées, pas de prétention de validation matérielle à partir de mocks. Voir ROADMAP.md.
+
+### Contrôle de compatibilité du contrat OpenAPI
+
+Le script `deploy/compare_contract.py` compare le contrat généré avec la baseline (branche par défaut) et détecte les ruptures sémantiques :
+
+- **Ruptures (échec CI)** : chemins/opérations supprimés, paramètres requis ajoutés, codes de réponse supprimés, propriétés de réponse supprimées ou devenues requises.
+- **Évolutions additives (acceptées)** : nouveaux chemins, nouveaux paramètres optionnels, nouvelles propriétés de réponse optionnelles.
+
+```bash
+# Comparison locale
+python deploy/compare_contract.py ancien.json nouveau.json
+# Code de sortie : 0 = compatible, 1 = rupture, 2 = erreur
+```
+
+Pour approuver intentionnellement une rupture, documenter la décision dans une ADR et mettre à jour la baseline.

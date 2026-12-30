@@ -25,6 +25,12 @@ jobs:
       - run: |
           PATH="$PWD/.venv/bin:$PATH" deploy/contract.sh
           git diff --exit-code contracts frontend/schema.ts
+          # Vérifie la compatibilité sémantique avec la baseline (branche par défaut)
+          git fetch origin main:refs/remotes/origin/main 2>/dev/null || true
+          if git cat-file -e origin/main:contracts/openapi.json 2>/dev/null; then
+            git show origin/main:contracts/openapi.json > /tmp/baseline-openapi.json
+            .venv/bin/python deploy/compare_contract.py /tmp/baseline-openapi.json contracts/openapi.json
+          fi
           bash tests/browser.sh
           bash tests/install.sh
           deploy/package.sh
