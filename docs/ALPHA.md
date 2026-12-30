@@ -87,6 +87,8 @@ Les tests isolent les racines XDG. Le test Chromium à 1280 × 800 injecte un aj
 
 **Le périmètre de `--purge` a changé. Il efface toutes les cibles inventoriées, y compris les enregistrements conservés, les profils, les secrets locaux, les corpus et les modèles dédiés. Le ZIP ne sauvegarde que les textes reconnus.** Copier séparément les autres fichiers à conserver. Utiliser Python 3.11 ou supérieur, sans sudo, sans installation d’Ambient ni paquet pip. Sous Linux, systemctl est nécessaire si des unités utilisateur sont détectées.
 
+Si `~/Work` ou `~/work` est un lien symbolique, l’inventaire initial ignore son contenu et indique la destination. Vérifier celle-ci avec `realpath -e "$HOME/Work"`, puis répéter l’inventaire avec `--work "/chemin/réel"`. Garder cette option pour chaque export et purge. Un lien non validé rend l’inventaire potentiellement incomplet et bloque la purge. Le lien lui-même est conservé.
+
 Fermer les applications historiques et arrêter le pont actif avec `phone-bridge stop`. Monter les disques concernés. Depuis le dépôt, examiner la liste complète avant chaque opération. Pour le fichier autonome, adapter le nom du script.
 
 ```bash

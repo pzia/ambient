@@ -222,6 +222,13 @@ class Plan:
             return
         self.add(p)
 
+    def work_path(self, p):
+        if ".." not in p.parts:
+            for alias, target in self.aliases.items():
+                if p.is_relative_to(alias):
+                    return target / p.relative_to(alias)
+        return p
+
     def configured(self, p):
         # A configuration string alone never authorizes deleting a shared parent.
         if not p:
@@ -230,7 +237,10 @@ class Plan:
         if not p.is_absolute() or ".." in p.parts:
             self.warnings.add("Chemin configuré non absolu ou ambigu, conservé")
             return
+        p = self.work_path(p)
         if any(p.is_relative_to(root) for root in self.roots):
+            return
+        if any(p.is_relative_to(alias) for alias in self.skipped):
             return
         for parent in (p, *p.parents):
             if parent.name in STORES and parent.is_relative_to(self.home):
@@ -290,6 +300,33 @@ class Plan:
     def discover(self, projects, work, stores, moss, hot, workspaces):
         home = self.home
         bases = set()
+        self.aliases = {}
+        self.skipped = set()
+        parents = {home}
+        explicit = set(map(absolute, work))
+        for parent in explicit:
+            if parent.is_symlink() or not parent.is_dir() or parent == Path("/"):
+                raise ValueError(
+                    f"--work exige un répertoire réel disponible : {parent}"
+                )
+        parents.update(explicit)
+        for parent in (home / "Work", home / "work"):
+            if not parent.is_symlink():
+                parents.add(parent)
+                continue
+            try:
+                target = parent.resolve(strict=True)
+            except (OSError, RuntimeError):
+                self.warnings.add(f"Lien inaccessible, vérifier le montage : {parent}")
+                self.skipped.add(parent)
+                continue
+            if target in explicit:
+                self.aliases[parent] = target
+            else:
+                self.skipped.add(parent)
+                self.warnings.add(
+                    f"Lien ignoré : {parent} → {target}. Après vérification, ajouter --work {shlex.quote(str(target))}"
+                )
         for key, default in (
             ("DATA", ".local/share"),
             ("CONFIG", ".config"),
@@ -341,7 +378,7 @@ class Plan:
         for key in ("PHONE_BRIDGE_INSTALL_ROOT", "PHONE_BRIDGE_STATE_DIR"):
             if os.getenv(key):
                 self.configured(os.environ[key])
-        for parent in {home, home / "Work", home / "work", *map(absolute, work)}:
+        for parent in parents:
             for name in (
                 "sttloop-work",
                 "sttloop-models",
@@ -435,6 +472,7 @@ class Plan:
                 for k in self.keep
             ):
                 raise ValueError(f"Chevauchement avec un emplacement protégé : {root}")
+        self.required = {self.work_path(p) for p in self.required}
         self.required = {
             p
             for p in self.required
@@ -692,6 +730,10 @@ def cleanup(
     if exists(out) or exists(out.with_name(out.name + ".sha256")):
         raise ValueError("Destination déjà utilisée")
     if purge:
+        if plan.skipped:
+            raise ValueError(
+                "Lien Work non vérifié, purge refusée. Vérifier le montage et utiliser --work avec le chemin réel."
+            )
         if plan.required:
             raise ValueError("Stockage configuré hors inventaire, purge refusée")
         stop_units(plan)

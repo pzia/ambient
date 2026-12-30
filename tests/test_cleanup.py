@@ -252,3 +252,34 @@ def test_command_directory(home):
     with pytest.raises(ValueError, match="Fichier attendu"):
         tool.cleanup(home / "test.zip", True, allow_empty=True)
     assert file.exists()
+
+
+def test_work_alias(home, tmp_path, capsys):
+    disk = tmp_path / "external disk"
+    model = put(disk / "sttloop-models/model")
+    alias = home / "Work"
+    alias.symlink_to(disk)
+    project = home / "sttloop"
+    make_loop(project)
+    put(project / ".env", f'STTLOOP_TRAIN_MODELS_ROOT="{alias}/sttloop-models"')
+    tool.cleanup()
+    report = capsys.readouterr().out
+    assert "--work" in report and "Cible " + str(disk) not in report
+    out = home / "export.zip"
+    with pytest.raises(ValueError, match="Lien Work"):
+        tool.cleanup(out, True)
+    assert model.exists() and not out.exists()
+    with pytest.raises(ValueError, match="répertoire réel"):
+        tool.cleanup(work=[alias])
+    tool.cleanup(out, True, work=[disk])
+    assert alias.is_symlink() and disk.exists() and not model.exists()
+
+
+def test_broken_work_alias(home, capsys):
+    (home / "Work").symlink_to(home / "missing")
+    cmd = put(home / ".local/bin/sttloop")
+    tool.cleanup()
+    assert "Lien inaccessible" in capsys.readouterr().out
+    with pytest.raises(ValueError, match="Lien Work"):
+        tool.cleanup(home / "empty.zip", True, allow_empty=True)
+    assert cmd.exists()
