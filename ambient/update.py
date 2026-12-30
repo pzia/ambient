@@ -32,7 +32,7 @@ from pathlib import Path
 import httpx
 from packaging.version import Version
 
-from .store import db, root
+from .store import db, root, settings
 
 REPO = "pzia/ambient"
 UNITS = ["ambient-api", "ambient-core"]
@@ -113,6 +113,36 @@ def applet_was_running() -> bool:
         return r.returncode == 0
     except (OSError, sp.SubprocessError):
         return False
+
+
+def service_states() -> dict[str, bool]:
+    """État actif initial de chaque unité (api, core, applet)."""
+    states: dict[str, bool] = {}
+    for unit in [*UNITS, APPLET_UNIT]:
+        try:
+            r = sp.run(
+                ["systemctl", "--user", "is-active", unit],
+                capture_output=True,
+                timeout=10,
+            )
+            states[unit] = r.returncode == 0
+        except (OSError, sp.SubprocessError):
+            states[unit] = False
+    return states
+
+
+def capture_active() -> bool:
+    """Vrai si l'enregistrement (capture) est actif dans la configuration."""
+    with db() as d:
+        return settings(d).record
+
+
+def set_record(record: bool) -> None:
+    """Active ou suspend l'enregistrement dans la configuration."""
+    with db(write=True) as d:
+        s = settings(d)
+        s.record = record
+        d.execute("update config set value=? where id=1", (s.model_dump_json(),))
 
 
 def stop_applet():
@@ -217,10 +247,28 @@ def system(*args):
     sp.run(["systemctl", "--user", *args], check=True, timeout=45)
 
 
-def activate(stage, check, applet_running=False):
+def activate(stage, check, applet_running=False, initial_states=None, initial_record=False):
+    """Bascule atomique du lien current avec retour arrière.
+
+    Sans ``initial_states``, comportement historique : tous les services sont
+    redémarrés. Avec ``initial_states`` (état actif de chaque unité avant
+    l'opération, ticket #49), la capture est suspendue avant l'arrêt des
+    services, seuls les services initialement actifs sont redémarrés, l'api
+    est remise arrêtée si elle l'était, et l'applet n'est redémarrée que si
+    elle était active. ``initial_record`` restaure la capture avant le
+    redémarrage de core.
+    """
+    if initial_states is None:
+        initial_states = {unit: True for unit in UNITS}
+        manage_initial_state = False
+    else:
+        manage_initial_state = True
+        applet_running = initial_states.get(APPLET_UNIT, applet_running)
     old = (root() / "current").resolve(strict=True)
     sp.run(["sync", "-f", stage], check=True)
     journal(old, stage, True)
+    if manage_initial_state and initial_record:
+        set_record(False)
     system("stop", *UNITS)
     if applet_running:
         stop_applet()
@@ -228,16 +276,34 @@ def activate(stage, check, applet_running=False):
         switch(stage)
         system("start", "ambient-api")
         check()
-        system("start", "ambient-core")
-        system("is-active", *UNITS)
+        if manage_initial_state:
+            if initial_record:
+                set_record(True)
+            if initial_states.get("ambient-core", False):
+                system("start", "ambient-core")
+            if not initial_states.get("ambient-api", False):
+                system("stop", "ambient-api")
+            active_units = [u for u in UNITS if initial_states.get(u, False)]
+            if active_units:
+                system("is-active", *active_units)
+        else:
+            system("start", "ambient-core")
+            system("is-active", *UNITS)
         if applet_running:
             start_applet()
     except BaseException:
         system("stop", *UNITS)
         if applet_running:
             stop_applet()
+        if manage_initial_state and initial_record:
+            set_record(True)
         switch(old)
-        system("start", *UNITS)
+        if manage_initial_state:
+            for unit in UNITS:
+                if initial_states.get(unit, False):
+                    system("start", unit)
+        else:
+            system("start", *UNITS)
         if applet_running:
             start_applet()
         raise
@@ -676,7 +742,8 @@ def update_from_git(
     5. Récupère les modèles déclarés par la source (versions, checksums, licences).
     6. Crée une sauvegarde technique et un snapshot SQLite.
     7. Vérifie la compatibilité du schéma SQLite.
-    8. Suspend la capture, arrête les services, déploie, restaure l'état initial.
+    8. Suspend la capture au démarrage, arrête les services nécessaires,
+       bascule, restaure l'état initial des services et de l'applet.
     9. Applique la rétention des sauvegardes techniques.
     """
     if (
@@ -687,122 +754,127 @@ def update_from_git(
     with (root() / "update.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         recover()
-        applet_running = applet_was_running()
         old = (root() / "current").resolve(strict=True)
         old_version = tomllib.loads((old / "pyproject.toml").read_text())["project"][
             "version"
         ]
 
-        # 1. Résoudre la revision
-        sha = resolve_git_ref(client, ref)
+        # État initial des services, de l'applet et de la capture (ticket #49)
+        initial_states = service_states()
+        initial_record = capture_active()
+        try:
+            # Suspendre la capture avant toute modification pour figer les données
+            if initial_record:
+                set_record(False)
 
-        with tempfile.TemporaryDirectory() as folder:
-            folder_path = Path(folder)
+            # 1. Résoudre la revision
+            sha = resolve_git_ref(client, ref)
 
-            # 2. Télécharger l'archive sources
-            archive = fetch_source_archive(client, sha, folder_path)
+            with tempfile.TemporaryDirectory() as folder:
+                folder_path = Path(folder)
 
-            # 3. Préparer le stage isolé
-            stage = prepare()
-            safe_extract(archive, stage)
+                # 2. Télécharger l'archive sources
+                archive = fetch_source_archive(client, sha, folder_path)
 
-            try:
-                new_version = tomllib.loads(
-                    (stage / "pyproject.toml").read_text()
-                )["project"]["version"]
-                if Version(new_version) <= Version(old_version):
-                    print(f"Version identique ou plus ancienne : {new_version}")
+                # 3. Préparer le stage isolé
+                stage = prepare()
+                safe_extract(archive, stage)
+
+                try:
+                    new_version = tomllib.loads(
+                        (stage / "pyproject.toml").read_text()
+                    )["project"]["version"]
+                    if Version(new_version) <= Version(old_version):
+                        print(f"Version identique ou plus ancienne : {new_version}")
+                        recover()
+                        return
+
+                    # 4. Détecter les composants modifiés et compiler si nécessaire
+                    changed = detect_component_changes(old, stage)
+                    if "frontend" in changed or not (
+                        stage / "frontend/dist/index.html"
+                    ).is_file():
+                        build_frontend(stage, stage)
+                    # Backend : uv sync dans le stage
+                    sp.run(
+                        ["uv", "sync", "--frozen", "--no-dev", "--no-install-project"],
+                        cwd=stage,
+                        check=True,
+                    )
+                    # Conserver le launcher de l'installation existante
+                    shutil.copy2(root() / "current/launcher", stage)
+
+                    # 5. Récupérer les modèles déclarés par la source
+                    models = load_model_manifest(stage)
+                    if models:
+                        models_dir = root() / "models"
+                        fetch_models(client, models, models_dir)
+
+                    if ensure_applet_unit(stage):
+                        reload_systemd()
+
+                    # 6. Sauvegarde technique + snapshot SQLite avant migration
+                    create_tech_backup(f"before-{old_version}")
+                    snapshot_path = folder_path / "schema-snapshot.db"
+
+                    # 7. Vérifier la compatibilité du schéma SQLite
+                    # Crée une base de référence depuis la source pour comparaison
+                    env = dict(os.environ, XDG_DATA_HOME=folder)
+                    sp.run([stage / "launcher", "setup"], env=env, check=True)
+                    source_db = folder_path / "ambient/hot/db"
+                    run_schema_migrations(root() / "hot/db", source_db, snapshot_path)
+
+                    if not (stage / "frontend/dist/index.html").is_file():
+                        raise ValueError("Frontend non compilé")
+
+                    # Vérifications pre-deploiement
+                    sp.run(
+                        [stage / "launcher", "doctor", "--deep"],
+                        env=env,
+                        check=True,
+                        stdout=sp.DEVNULL,
+                    )
+
+                    def check():
+                        for _ in range(25):
+                            try:
+                                r = client.get(
+                                    "http://127.0.0.1:8765/api/v1/status",
+                                    headers={
+                                        "Authorization": "Bearer "
+                                        + (root() / "hot/token").read_text()
+                                    },
+                                    timeout=2,
+                                )
+                                if Version(
+                                    r.raise_for_status().json()["version"]
+                                ) == Version(new_version):
+                                    return
+                            except httpx.HTTPError:
+                                pass
+                            time.sleep(0.5)
+                        raise RuntimeError("Validation API impossible")
+
+                    # 8. Arrêter les services, basculer, restaurer l'état initial
+                    activate(
+                        stage,
+                        check,
+                        initial_states=initial_states,
+                        initial_record=initial_record,
+                    )
+
+                    # 9. Rétention des sauvegardes techniques (après succès)
+                    enforce_tech_backup_retention(keep_snapshot=snapshot_path)
+                    print(
+                        f"Mise à jour appliquée : {old_version} → {new_version} (ref: {sha[:12]})"
+                    )
+                except BaseException:
                     recover()
-                    return
-
-                # 4. Détecter les composants modifiés et compiler si nécessaire
-                changed = detect_component_changes(old, stage)
-                if "frontend" in changed or not (
-                    stage / "frontend/dist/index.html"
-                ).is_file():
-                    build_frontend(stage, stage)
-                # Backend : uv sync dans le stage
-                sp.run(
-                    ["uv", "sync", "--frozen", "--no-dev", "--no-install-project"],
-                    cwd=stage,
-                    check=True,
-                )
-                # Conserver le launcher de l'installation existante
-                shutil.copy2(root() / "current/launcher", stage)
-
-                # 5. Récupérer les modèles déclarés par la source
-                models = load_model_manifest(stage)
-                if models:
-                    models_dir = root() / "models"
-                    fetch_models(client, models, models_dir)
-
-                if ensure_applet_unit(stage):
-                    reload_systemd()
-
-                # 6. Sauvegarde technique + snapshot SQLite avant migration
-                create_tech_backup(f"before-{old_version}")
-                snapshot_path = folder_path / "schema-snapshot.db"
-
-                # 7. Vérifier la compatibilité du schéma SQLite
-                # Crée une base de référence depuis la source pour comparaison
-                env = dict(os.environ, XDG_DATA_HOME=folder)
-                sp.run([stage / "launcher", "setup"], env=env, check=True)
-                source_db = folder_path / "ambient/hot/db"
-                run_schema_migrations(root() / "hot/db", source_db, snapshot_path)
-
-                if not (stage / "frontend/dist/index.html").is_file():
-                    raise ValueError("Frontend non compilé")
-
-                # Vérifications pre-deploiement
-                sp.run(
-                    [stage / "launcher", "doctor", "--deep"],
-                    env=env,
-                    check=True,
-                    stdout=sp.DEVNULL,
-                )
-
-                # 8. Suspendre la capture et vérifier l'état des services
-                with db() as d:
-                    from .store import settings
-
-                    s = settings(d)
-                    if s.record:
-                        raise RuntimeError(
-                            "Suspendre la capture (Enregistrer) avant la mise à jour"
-                        )
-                for unit in UNITS:
-                    system("is-active", unit)
-
-                def check():
-                    for _ in range(25):
-                        try:
-                            r = client.get(
-                                "http://127.0.0.1:8765/api/v1/status",
-                                headers={
-                                    "Authorization": "Bearer "
-                                    + (root() / "hot/token").read_text()
-                                },
-                                timeout=2,
-                            )
-                            if Version(
-                                r.raise_for_status().json()["version"]
-                            ) == Version(new_version):
-                                return
-                        except httpx.HTTPError:
-                            pass
-                        time.sleep(0.5)
-                    raise RuntimeError("Validation API impossible")
-
-                activate(stage, check, applet_running=applet_running)
-
-                # 9. Rétention des sauvegardes techniques (après succès)
-                enforce_tech_backup_retention(keep_snapshot=snapshot_path)
-                print(
-                    f"Mise à jour appliquée : {old_version} → {new_version} (ref: {sha[:12]})"
-                )
-            except BaseException:
-                recover()
-                raise
+                    raise
+        finally:
+            # Restaurer l'état initial de la capture (idempotent)
+            if initial_record:
+                set_record(True)
 
 
 # ---------------------------------------------------------------------------
