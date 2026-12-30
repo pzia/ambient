@@ -51,7 +51,7 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     args = sys.argv[2:]
     if cmd == "version":
-        print("2.0.0-alpha.1")
+        print("2.0.0-alpha.3")
         return
     if cmd in ("start", "stop", "restart", "status", "uninstall"):
         action = ["disable", "--now"] if cmd == "uninstall" else [cmd]
@@ -64,9 +64,31 @@ def main():
             )
         )
     if cmd == "update":
-        from .update import update
+        from .update import CHANNEL_GIT, CHANNEL_RELEASE, update
 
-        return update("--prerelease" in args)
+        ref = None
+        channel = CHANNEL_GIT
+        prerelease = False
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--ref" and i + 1 < len(args):
+                ref = args[i + 1]
+                i += 2
+            elif arg == "--channel" and i + 1 < len(args):
+                channel = args[i + 1]
+                if channel not in (CHANNEL_GIT, CHANNEL_RELEASE):
+                    sys.exit(f"Canal inconnu : {channel}")
+                i += 2
+            elif arg == "--prerelease":
+                prerelease = True
+                i += 1
+            elif arg == "--release":
+                channel = CHANNEL_RELEASE
+                i += 1
+            else:
+                sys.exit(f"Argument inconnu pour update : {arg}")
+        return update(ref=ref, channel=channel, prerelease=prerelease)
     if cmd == "core":
         from . import archive, audio, jobs, providers, spool
 

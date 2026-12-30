@@ -94,6 +94,37 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "MergeRequest": {
+        "properties": {
+          "source_sid": {
+            "title": "Source Sid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_sid"
+        ],
+        "title": "MergeRequest",
+        "type": "object"
+      },
+      "ReprocessRequest": {
+        "properties": {
+          "profile": {
+            "enum": [
+              "tiny",
+              "nano",
+              "2b"
+            ],
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "title": "ReprocessRequest",
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
@@ -186,6 +217,19 @@
         "title": "Settings",
         "type": "object"
       },
+      "SplitRequest": {
+        "properties": {
+          "pos": {
+            "title": "Pos",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pos"
+        ],
+        "title": "SplitRequest",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -230,10 +274,155 @@
   },
   "info": {
     "title": "Ambient",
-    "version": "2.0.0-alpha.1"
+    "version": "2.0.0-alpha.3"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/assets/{aid}/compare": {
+      "get": {
+        "operationId": "compare_api_v1_assets__aid__compare_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "aid",
+            "required": true,
+            "schema": {
+              "title": "Aid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Compare Api V1 Assets  Aid  Compare Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare"
+      }
+    },
+    "/api/v1/assets/{aid}/reprocess": {
+      "post": {
+        "operationId": "reprocess_api_v1_assets__aid__reprocess_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "aid",
+            "required": true,
+            "schema": {
+              "title": "Aid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReprocessRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Reprocess Api V1 Assets  Aid  Reprocess Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reprocess"
+      }
+    },
+    "/api/v1/assets/{aid}/versions": {
+      "get": {
+        "operationId": "versions_api_v1_assets__aid__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "aid",
+            "required": true,
+            "schema": {
+              "title": "Aid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "default": "tiny",
+              "title": "Profile",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Versions Api V1 Assets  Aid  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Versions"
+      }
+    },
     "/api/v1/attachments": {
       "get": {
         "operationId": "list_attachments_api_v1_attachments_get",
@@ -733,6 +922,46 @@
         "summary": "Get"
       }
     },
+    "/api/v1/sessions/{sid}/continue": {
+      "post": {
+        "operationId": "continue_session_api_v1_sessions__sid__continue_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Continue Session Api V1 Sessions  Sid  Continue Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Session"
+      }
+    },
     "/api/v1/sessions/{sid}/documents": {
       "get": {
         "operationId": "documents_api_v1_sessions__sid__documents_get",
@@ -822,6 +1051,56 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/api/v1/sessions/{sid}/merge": {
+      "post": {
+        "operationId": "merge_api_v1_sessions__sid__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Merge Api V1 Sessions  Sid  Merge Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge"
       }
     },
     "/api/v1/sessions/{sid}/operations": {
@@ -1014,6 +1293,56 @@
           }
         },
         "summary": "Speaker"
+      }
+    },
+    "/api/v1/sessions/{sid}/split": {
+      "post": {
+        "operationId": "split_api_v1_sessions__sid__split_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Split Api V1 Sessions  Sid  Split Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split"
       }
     },
     "/api/v1/sessions/{sid}/stt/{aid}": {

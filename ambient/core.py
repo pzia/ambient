@@ -86,6 +86,15 @@ def change(d, sid, e, origin="human"):
 
 
 def finish(d, j, text):
+    # Archive la version précédente avant de mettre à jour
+    prev = d.execute(
+        "select result,events from jobs where id=?", (j["id"],)
+    ).fetchone()
+    if prev and prev["result"] is not None:
+        d.execute(
+            "insert into job_versions(job_id,asset,profile,result,events,created) values(?,?,?,?,?,?)",
+            (j["id"], j["asset"], j["profile"], prev["result"], prev["events"], time.time()),
+        )
     if not d.execute(
         "update jobs set state='completed',result=? where id=? and state='running'",
         (text, j["id"]),
@@ -102,10 +111,17 @@ def reconcile(d, sid, asset, profile, text):
     oid = "audio:" + asset
     if not text.strip():
         return
+    if (
+        profile == "partial"
+        and d.execute(
+            "select 1 from jobs where asset=? and state='completed'", (asset,)
+        ).fetchone()
+    ):
+        return
     prior = d.execute("select rev,payload from ops where oid=?", (oid,)).fetchone()
     if prior:
         # Narrow substitution: only a complete untouched asset, same source and interval.
-        if profile == "partial" or (
+        if (
             profile == "tiny"
             and d.execute(
                 "select 1 from jobs where asset=? and profile!='tiny' and state='completed'",
@@ -156,7 +172,9 @@ def reconcile(d, sid, asset, profile, text):
                 d,
                 sid,
                 Edit(
-                    oid=f"{oid}:{profile}",
+                    oid=f"{oid}:{profile}:{s['rev']}"
+                    if profile == "partial"
+                    else f"{oid}:{profile}",
                     base=s["rev"],
                     pos=start,
                     before=expected,
@@ -306,12 +324,31 @@ def decorations(d, sid) -> list[dict]:
     decs: list[dict] = []
 
     # 1. Provenance depuis les opérations
+    finalized = {
+        row[0]
+        for row in d.execute(
+            "select distinct asset from jobs join assets on assets.id=asset where sid=? and state='completed' and trim(result)!=''",
+            (sid,),
+        )
+    }
     for span in provenance_spans(d, sid):
         kind = span["origin"]
-        if kind == "human":
+        oid = span["oid"]
+        provisional = (
+            (kind == "append" or (kind == "upgrade" and ":partial:" in oid))
+            and oid.startswith("audio:")
+            and oid.split(":")[1] not in finalized
+        )
+        if provisional:
+            kind = "machine_append"
+        elif kind == "human":
             kind = "human_correction"
         elif kind == "append":
-            kind = "machine_append"
+            kind = (
+                "machine_chronological"
+                if oid.startswith("audio:")
+                else "machine_append"
+            )
         elif kind == "chronological":
             kind = "machine_chronological"
         elif kind == "upgrade":
@@ -322,7 +359,7 @@ def decorations(d, sid) -> list[dict]:
                 "end": span["end"],
                 "kind": kind,
                 "origin": span["origin"],
-                "state": "applied",
+                "state": "provisional" if provisional else "applied",
                 "approximate": False,
             }
         )
@@ -439,3 +476,132 @@ def control_job(d, jid: int, action: str) -> str:
         d.execute("update jobs set state='pending',tries=0,due=0 where id=?", (jid,))
         return "pending"
     raise Conflict
+
+
+# --- Sessions : fusion, découpage, continuation (#28) ---
+
+
+def merge(d, target_sid, source_sid):
+    """Fusionne source_sid dans target_sid.
+
+    Concatène le texte de source à target, réassigne les assets et copie les ops
+    avec de nouveaux oid (préfixés par le sid source) pour préserver les ancrages.
+    Marque source comme fusionnée dans runtime pour l'audit.
+    Retourne le rev de target après fusion.
+    """
+    target = session(d, target_sid)
+    source = session(d, source_sid)
+    if target_sid == source_sid:
+        raise Conflict("Impossible de fusionner une session avec elle-même")
+    # Vérifie que source n'a pas déjà été fusionnée
+    existing = d.execute(
+        "select value from runtime where key=?", (f"merged:{source_sid}",)
+    ).fetchone()
+    if existing:
+        raise Conflict(f"Session {source_sid} déjà fusionnée")
+    # Concatène les textes (source après target, sur une nouvelle ligne)
+    sep = "\n" if target["body"] and source["body"] else ""
+    new_body = target["body"] + sep + source["body"]
+    # Réassigne les assets de source vers target
+    d.execute("update assets set sid=? where sid=?", (target_sid, source_sid))
+    # Copie les ops de source vers target avec de nouveaux oid uniques
+    offset = len(target["body"]) + len(sep)
+    source_ops = rows(d, "select origin,payload,oid from ops where sid=? order by rev", source_sid)
+    rev = target["rev"]
+    for op in source_ops:
+        rev += 1
+        payload = json.loads(op["payload"])
+        payload["pos"] += offset
+        payload["base"] += target["rev"]
+        new_oid = f"merged:{source_sid}:{op['oid']}"
+        d.execute(
+            "insert into ops(sid,rev,origin,payload,oid) values(?,?,?,?,?)",
+            (target_sid, rev, op["origin"], json.dumps(payload), new_oid),
+        )
+    # Met à jour target avec le texte concaténé
+    d.execute(
+        "update sessions set body=?,rev=? where id=?",
+        (new_body, rev, target_sid),
+    )
+    d.execute("delete from search where rowid=?", (target_sid,))
+    d.execute("insert into search(rowid,body) values(?,?)", (target_sid, new_body))
+    # Marque source comme fusionnée (audit) — les ops originales restent dans source
+    d.execute(
+        "insert into runtime values(?,?)",
+        (f"merged:{source_sid}", str(target_sid)),
+    )
+    # Met à jour le titre de source pour l'audit
+    d.execute(
+        "update sessions set title=? where id=?",
+        (f"[fusionnée dans {target_sid}] {source['title']}", source_sid),
+    )
+    return rev
+
+
+def split(d, sid, pos):
+    """Divise une session en deux à la position de caractère pos.
+
+    Crée une nouvelle session avec le texte après pos.
+    Réassigne les assets dont l'ancre est après pos vers la nouvelle session.
+    Retourne le nouvel id de session.
+    """
+    s = session(d, sid)
+    if pos <= 0 or pos >= len(s["body"]):
+        raise Conflict(f"Position de split invalide : {pos}")
+    # Vérifie que la session n'a pas déjà été split
+    existing = d.execute(
+        "select value from runtime where key like ?", (f"split:{sid}:%",)
+    ).fetchone()
+    if existing:
+        raise Conflict(f"Session {sid} déjà divisée")
+    body_before = s["body"][:pos]
+    body_after = s["body"][pos:]
+    # Crée la nouvelle session avec le texte après pos
+    new_sid = create(d, title=f"{s['title']} (suite)", active=None)
+    d.execute(
+        "update sessions set body=?,rev=? where id=?",
+        (body_after, 1, new_sid),
+    )
+    d.execute("insert into search(rowid,body) values(?,?)", (new_sid, body_after))
+    # Met à jour la session originale
+    d.execute(
+        "update sessions set body=?,rev=? where id=?",
+        (body_before, s["rev"] + 1, sid),
+    )
+    d.execute("delete from search where rowid=?", (sid,))
+    d.execute("insert into search(rowid,body) values(?,?)", (sid, body_before))
+    # Réassigne les assets dont l'ancre est après pos
+    spans = anchors(d, sid)
+    for asset_id, span in spans.items():
+        if span and span[0] >= pos:
+            d.execute("update assets set sid=? where id=?", (new_sid, asset_id))
+    # Réassigne les jobs
+    d.execute(
+        "update jobs set asset=(select id from assets where sid=?) where asset in (select id from assets where sid=?)",
+        (new_sid, sid),
+    )
+    # Marque le split dans runtime (audit)
+    d.execute(
+        "insert into runtime values(?,?)",
+        (f"split:{sid}:{new_sid}", str(pos)),
+    )
+    return new_sid
+
+
+def continue_session(d, sid):
+    """Rouvre une session close pour continuation.
+
+    Met active à maintenant si la session était close.
+    Ne crée pas de fausse continuité : la session garde son historique.
+    Retourne le rev inchangé.
+    """
+    s = session(d, sid)
+    now = time.time()
+    # Si la session est active depuis plus de 5 min, on la considère close
+    if s["active"] and now - s["active"] > 300:
+        d.execute("update sessions set active=? where id=?", (now, sid))
+        return s["rev"]
+    if not s["active"]:
+        d.execute("update sessions set active=? where id=?", (now, sid))
+        return s["rev"]
+    raise Conflict("Session déjà active")

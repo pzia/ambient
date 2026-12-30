@@ -10,8 +10,9 @@ import wave
 
 import psutil
 
+from . import latency
 from .core import finish
-from .store import db, root, settings
+from .store import db, root, rows, settings
 
 HASH = {
     "fr-de.tzf": "18d414e8063fc51930fde88790432d1072043f8a23962c494371471d3cdbb4dc",
@@ -19,6 +20,18 @@ HASH = {
     "nano.gguf": "8371a9b6f043166d2775094de78bf070f949959abb5739be247c5300b8deb3b6",
     "2b.gguf": "1d20179c4e6a1025b88be8b688e0fd3889064d81e78ba035c5dc9d1e1a722960",
 }
+
+HEAD_SILENCE_SAMPLES = 4800  # 0,3 s de silence en tête (contournement tinyasr #107)
+
+
+def tiny_input(pcm: bytes) -> bytes:
+    """PCM Tiny préfixé de 0,3 s de silence.
+
+    Contournement tinyasr #107 : une entrée qui commence en plein milieu de
+    parole (ou après une pause interne) produit une transcription vide en mode
+    session ; un court silence en tête la rétablit.
+    """
+    return b"\x00" * (HEAD_SILENCE_SAMPLES * 2) + pcm
 
 
 @functools.lru_cache(maxsize=12)
@@ -143,7 +156,7 @@ def infer(j, threads):
             with wave.open(f, "rb") as wav:
                 pcm = wav.readframes(wav.getnframes())
             inp = tempfile.TemporaryFile()
-            inp.write(pcm)
+            inp.write(tiny_input(pcm))
             inp.seek(0)
             cmd = [m / "tiny", m / "fr-de.tzf", m / "silero_vad.onnx", str(threads)]
         else:
@@ -242,6 +255,8 @@ def step():
                     )
                 else:
                     finish(d, j, result[0])
+                    if profile == "tiny":
+                        latency.final(d, j["asset"], result[0])
                     d.execute(
                         "update jobs set events=? where id=?",
                         (json.dumps(result[1]), j["id"]),
@@ -266,6 +281,70 @@ def acknowledge_cancel(d, jid: int) -> bool:
         ).rowcount
         == 1
     )
+
+
+def reprocess(asset: str, profile: str) -> int:
+    """Retraitement ciblé d'un asset avec un profil STT.
+
+    Crée ou réinitialise un job pour (asset, profile). Le résultat précédent
+    sera archivé dans job_versions au prochain finish().
+    Retourne l'id du job.
+    """
+    with db(True) as d:
+        asset_row = d.execute("select id,sid from assets where id=?", (asset,)).fetchone()
+        if not asset_row:
+            raise KeyError(f"Asset {asset} introuvable")
+        existing = d.execute(
+            "select id,state from jobs where asset=? and profile=?", (asset, profile)
+        ).fetchone()
+        if existing:
+            if existing["state"] in ("running", "cancelling"):
+                raise ValueError(f"Job déjà en cours pour {asset}/{profile}")
+            # Réinitialise le job existant
+            d.execute(
+                "update jobs set state='pending',tries=0,due=0,result=null,events=null where id=?",
+                (existing["id"],),
+            )
+            return existing["id"]
+        # Crée un nouveau job
+        cur = d.execute(
+            "insert into jobs(asset,profile,state) values(?,?,?)",
+            (asset, profile, "pending"),
+        )
+        return cur.lastrowid
+
+
+def job_versions(asset: str, profile: str) -> list[dict]:
+    """Historique des versions d'un job (asset, profile)."""
+    with db() as d:
+        job = d.execute(
+            "select id from jobs where asset=? and profile=?", (asset, profile)
+        ).fetchone()
+        if not job:
+            return []
+        return rows(
+            d,
+            "select id,result,events,created from job_versions where job_id=? order by created desc",
+            job["id"],
+        )
+
+
+def compare_engines(asset: str) -> dict:
+    """Compare les sorties de tous les moteurs sur un même asset.
+
+    Retourne un dict profile -> résultat (ou None si pas de job).
+    """
+    with db() as d:
+        results = {}
+        for profile in ("tiny", "nano", "2b"):
+            job = d.execute(
+                "select result,state from jobs where asset=? and profile=?",
+                (asset, profile),
+            ).fetchone()
+            results[profile] = (
+                {"result": job["result"], "state": job["state"]} if job else None
+            )
+        return results
 
 
 def recover_jobs():

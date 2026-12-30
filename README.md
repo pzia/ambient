@@ -4,14 +4,16 @@
 
 Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS. Elle capture les conversations depuis PipeWire, transcrit en français avec des modèles CPU légers, permet la correction en direct ou différée dans un véritable éditeur de texte et expose ses données par REST et MCP. Elle ne contient pas de chat généraliste : les agents externes utilisent le MCP.
 
-**Préversion de développement installable, validation matérielle en attente.** La première livraison fonctionnelle visée est `v2.0.0-alpha.1`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo.
+**Préversion de développement installable, validation matérielle en attente.** La préversion actuelle est `v2.0.0-alpha.3`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo.
+
+**Déjà en alpha.1 ?** Suivre les sections 8 et 9 du [guide de mise à niveau et de vérification](docs/OPERATIONS.md). Le parcours conserve la base et les modèles existants. Suspendre la capture avant la bascule.
 
 ## Essayer la préversion
 
 Utiliser un compte Ubuntu 26.04 x86_64 de test avec systemd utilisateur, Python 3.14, [uv](https://docs.astral.sh/uv/), la commande GitHub `gh` avec attestations et, depuis les sources, Node 24. Vérifier la provenance du code avant installation. Les démons ne téléchargent aucun modèle.
 
 ```bash
-sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin
+sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin python3-gi gir1.2-appindicator3-0.1
 # Depuis la racine du dépôt, omettre la ligne npm avec l'archive déjà compilée
 (cd frontend && npm ci && npm run build)
 ./deploy/install.sh

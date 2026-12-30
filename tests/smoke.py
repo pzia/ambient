@@ -115,6 +115,9 @@ def main():
                 json.dumps(
                     dict(
                         profile=p,
+                        clips=len(texts),
+                        empty_clips=sum(not t.strip() for t in texts),
+                        recognized_words=len(hyp.split()),
                         wer=errors(ref.split(), hyp.split()) if ref else None,
                         cer=errors(ref, hyp) if ref else None,
                         seconds=elapsed,

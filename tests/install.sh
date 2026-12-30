@@ -40,3 +40,36 @@ done
 FAIL=none deploy/install.sh
 test ! -e "$XDG_DATA_HOME/ambient/.installing"
 ambient version
+
+# Same schema as alpha.1 with the old launcher, fake systemd and status endpoint.
+export FAIL=none
+PYTHONPATH=. "$XDG_DATA_HOME/ambient/current/.venv/bin/python" -s -P - <<'PY'
+from pathlib import Path
+from unittest.mock import patch
+from ambient.store import root
+from deploy import from_source
+old = (root()/"current").resolve()
+(old/"pyproject.toml").write_text('[project]\nversion="2.0.0a1"\n')
+marker = root()/"models/keep"
+marker.write_text("model")
+token = (root()/"hot/token").read_bytes()
+available=patch.object(from_source.shutil, "disk_usage").start()
+available.return_value.free=2_000_000_000
+with patch.object(from_source.update, "applet_was_running", return_value=False), patch.object(from_source.update, "system") as system:
+    with patch.object(from_source, "check_api", side_effect=RuntimeError("test rollback")):
+        try:
+            from_source.deploy(Path.home()/"failed.zip")
+        except RuntimeError as err:
+            assert str(err) == "test rollback"
+        else:
+            raise AssertionError("Rollback attendu")
+    assert (root()/"current").resolve() == old
+    assert (Path.home()/"failed.zip").is_file()
+    assert not (root()/".update-pending").exists()
+    with patch.object(from_source, "check_api"):
+        from_source.deploy(Path.home()/"success.zip")
+    assert (root()/"current").resolve() != old
+    assert (root()/"current/ambient/applet/__init__.py").is_file()
+    assert system.called and old.exists()
+    assert marker.read_text() == "model" and token == (root()/"hot/token").read_bytes()
+PY

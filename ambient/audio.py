@@ -7,12 +7,12 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from . import spool
+from . import latency, spool
 from .config import AudioConfig
 from .core import create
 from .live import Preview
 from .store import db, root, settings
-from .vad import EnergyVADSegmenter
+from .vad import EnergyVADSegmenter, frame_rms
 
 
 def sources():
@@ -39,9 +39,50 @@ def save(pcm, source, start, sid=None, aid=None):
 
 MAX_INPUT = 150_000_000
 
+FRAME_SAMPLES = 640  # 40 ms à 16 kHz
+MIN_SILENCE_FRAMES = 8  # 0,32 s : coupure des segments aux pauses (contournement tinyasr #107)
+PRE_ROLL_FRAMES = 3  # ne pas couper le début des mots à la première trame voiced
+SPEECH_RMS = 180.0  # vad_min_rms par défaut
+
 
 class Oversized(ValueError):
     pass
+
+
+def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
+    """Segmente le PCM importé aux silences ≥ 0,32 s.
+
+    Retourne des couples (début en secondes dans le PCM original, PCM du
+    segment avec un court pré-roll). Contournement tinyasr #107 : des segments
+    qui commencent en plein milieu de parole ou après une pause interne
+    produisaient des transcriptions vides ; la segmentation aux pauses avec
+    session fraîche par segment les évite. Les segments sans parole sont
+    ignorés.
+    """
+    size = FRAME_SAMPLES * 2
+    frames = [pcm[i : i + size] for i in range(0, len(pcm) - size + 1, size)]
+    voiced = [frame_rms(f) >= SPEECH_RMS for f in frames]
+    cuts = []
+    i = 0
+    while i < len(frames):
+        if voiced[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(frames) and not voiced[j]:
+            j += 1
+        if j - i >= MIN_SILENCE_FRAMES:
+            cuts.append(i + (j - i) // 2)  # coupe au milieu de la pause
+        i = j
+    bounds = [0, *cuts, len(frames)]
+    segments = []
+    for a, b in zip(bounds, bounds[1:], strict=False):
+        first = next((k for k in range(a, b) if voiced[k]), None)
+        if first is None:
+            continue
+        start = max(a, first - PRE_ROLL_FRAMES)
+        segments.append((start * FRAME_SAMPLES / 16000, b"".join(frames[start:b])))
+    return segments
 
 
 def decode(file):
@@ -84,8 +125,8 @@ def decode_bounded(file):
     sid = None
     with db(True) as d:
         sid = create(d, "Import")
-    for i in range(0, len(p.stdout), 320000):
-        save(p.stdout[i : i + 320000], "import", i / 32000, sid)
+    for start, seg in segment_speech(p.stdout):
+        save(seg, "import", start, sid)
     return sid
 
 
@@ -141,11 +182,14 @@ class Track:
             nonlocal preview, sent
             aid = None
             if preview:
-                preview.closed.set()
+                preview.close()
                 aid = preview.id
                 preview = None
             sent = 0
             if seg:
+                if aid is None:
+                    aid = uuid.uuid4().hex
+                latency.close_clip(aid)
                 save(seg.pcm, self.name, seg.started_at.timestamp(), aid=aid)
 
         try:
@@ -163,7 +207,8 @@ class Track:
                     emit(None)
                 if len(vad.active) >= sent + 10 and vad.fresh_speech_frames >= 10:
                     if not preview:
-                        preview = Preview(vad.active[0][1].timestamp())
+                        start = vad.active[0][1].timestamp()
+                        preview = Preview(start, start - self.clock.offset)
                     while len(vad.active) >= sent + 10:
                         preview.feed(
                             b"".join(x[0] for x in vad.active[sent : sent + 10])

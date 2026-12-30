@@ -59,14 +59,23 @@ Les archives historiques mentionnaient ~/.config/ambient-transcriber, ~/.local/s
 
 Une version produit SemVer. Pour initialisation documentaire aucune release n'est publiée. Release taggée CI avec artefact backend+UI+contrat et dépendances/model registry verrouillés, checksum et provenance vérifiable (attestation/signature selon mécanisme retenu), changelog, sources/licences. Le client ne tire pas la branche main non vérifiée.
 
-ambient update :
-1. Lire dernière release stable (canal prerelease explicite), comparer versions, verrouiller l'update.
-2. Télécharger artefact et vérifier checksum/provenance, arch/x86_64 et compat Ubuntu/Python, espace libre, extraction sûre sans traversal/symlinks dangereux.
-3. Stage release + environnement de dépendances isolé ; vérifier installation et import avant bascule. Ne pas modifier venv en cours.
-4. Enregistrer états Record/Live, services, config, jobs. Arrêter proprement, établir snapshot technique cohérent DB/config strictement nécessaire au rollback (distinct des sauvegardes utilisateur), effectuer migrations.
-5. Bascule atomique du lien current, restart et vérification (doctor/health, contrat, migration, services). Configuration et données courantes conservées.
-6. Si échec, rollback code + environnement + DB/config compatible, état service restauré ; éviter toute perte de données nouvellement saisies, bloquer mutation pendant la fenêtre de validation. Rapport précis. Si rollback impossible, conserver snapshot et arrêter en état sûr.
-7. Nettoyer staging et snapshot temporaire selon succès ; conserver la release précédente pour retour sûr. Aucun nettoyage legacy ; locks et reprise après interruption.
+ambient update (canal `git`, défaut) :
+1. Résout la revision GitHub : `main` par défaut, ou `--ref <sha|branche|tag>`.
+2. Télécharge l'archive sources dans un répertoire temporaire, extraction sûre sans traversal.
+3. Prépare un stage isolé ; détecte les composants modifiés et compile uniquement ceux nécessaires (frontend, backend).
+4. Récupère les modèles déclarés par la source (`models/manifest.json`) avec versions, checksums SHA256 et licences.
+5. Crée une sauvegarde technique (distincte des sauvegardes utilisateur) et un snapshot SQLite cohérent.
+6. Vérifie la compatibilité du schéma SQLite (`user_version`, `sqlite_master`) ; refuse les migrations interschémas non supportées.
+7. Suspend la capture si active, arrête les services nécessaires, gère l'applet GNOME si la réinstallation l'exige.
+8. Bascule atomique du lien current, redémarre les services dans leur état initial (actifs s'ils l'étaient, arrêtés sinon), restaure l'applet si elle était active.
+9. En cas d'échec, rollback code + environnement + schéma via le snapshot ; état sûr explicite si rollback impossible.
+10. Applique la rétention des sauvegardes techniques : 3 versions antérieures maximum et 24 heures maximum, sans supprimer le snapshot du rollback en cours ni les sauvegardes utilisateur.
+
+Ancien canal releases GitHub (conservé) :
+
+```bash
+ambient update --channel release [--prerelease]
+```
 
 ## 7. CI
 
@@ -154,3 +163,88 @@ curl http://127.0.0.1:8765/api/v1/attachments/{id} \
 - Extraction XML sûre (pas d'entités externes — defusedxml)
 - PDF parsé sans exécution JavaScript (pypdf)
 - Stockage dans la table `runtime` (compatible updater)
+
+## 8. Passer de l’alpha.1 installée à l’alpha.2
+
+Le déploiement desde les sources se fait avec la commande unique `ambient update`.
+
+1. Suspendre **Enregistrer**. Vérifier que les modifications sont enregistrées, que la file est vide et que `pending_clips` vaut zéro. Fermer les onglets Ambient. Garder les variables XDG de l’installation initiale.
+
+```bash
+ambient version
+ambient doctor --deep --json
+```
+
+2. Lancer la mise à jour vers la revision souhaitée (SHA de fusion, branche ou tag) :
+
+```bash
+ambient update --ref <sha-de-fusion-alpha2>
+```
+
+Sans `--ref`, `ambient update` déploie `main`. La commande :
+- télécharge les sources dans un stage isolé,
+- compile uniquement les composants modifiés,
+- récupère les modèles déclarés avec checksums et licences,
+- crée une sauvegarde technique et un snapshot SQLite,
+- vérifie la compatibilité du schéma,
+- suspend la capture, bascule atomiquement, redémarre les services dans leur état initial,
+- retourne automatiquement en arrière en cas d’échec.
+
+3. Vérifier `2.0.0-alpha.2`, deux services actifs, une base intègre, Tiny disponible, puis rouvrir l’interface et contrôler les anciennes sessions ainsi que le volume d’archives dans les réglages.
+
+```bash
+ambient version
+systemctl --user is-active ambient-api ambient-core
+ambient doctor --deep --json
+ambient open
+```
+
+5. Pour revenir à l’installation initiale après une bascule réussie, suspendre la capture et fermer les onglets. La version précédente est conservée dans `releases/`. Le retour arrière restaure le code, l’environnement, les services et le schéma via le snapshot technique. Ne pas restaurer une ancienne base par-dessus les nouvelles corrections.
+
+```bash
+ambient update --ref <sha-de-la-version-initiale>
+```
+
+## 9. Vérifier la continuité et la latence de l’alpha.2
+
+### Référence synthétique, sans microphone
+
+Réutiliser les deux WAV synthétiques français de l’alpha.1 et leurs références UTF-8. Le script utilise une base temporaire indépendante et le modèle Tiny installé. Pour comparer deux versions, conserver exactement les mêmes fichiers et conditions de charge.
+
+```bash
+(
+  set -eu
+  disk="/run/media/$USER/KDATAS"
+  mountpoint -q "$disk"
+  cd "$disk/Work/ambient-v2"
+  bench="$disk/Ambient-2/benchmarks"
+  py="${XDG_DATA_HOME:-$HOME/.local/share}/ambient/current/.venv/bin/python"
+  for name in court.txt court.wav reference.txt test.wav; do
+    test -s "$bench/$name"
+  done
+  REFERENCE="$bench/court.txt" PYTHONPATH=. "$py" tests/smoke.py "$bench/court.wav" tiny
+  REFERENCE="$bench/reference.txt" PYTHONPATH=. "$py" tests/smoke.py "$bench/test.wav" tiny
+)
+```
+
+Comparer `empty_clips` à `clips` et vérifier `recognized_words` avant d’interpréter WER, CER et RTF. Si tous les extraits sont vides, la reconnaissance a échoué même si le calcul est rapide. Un RTF de 0,4 indique environ quatre secondes de calcul pour dix secondes d’audio. Il ne prédit pas quand le premier mot apparaîtra à l’écran. Le benchmark sur fichier ne reproduit pas les coupures de la capture en direct.
+
+### Essai volontaire sur le poste
+
+1. Dans **Réglages**, sélectionner seulement le microphone, Tiny et la transcription en direct. Ouvrir **Paramètres avancés** pour contrôler le volume d’archives et le diagnostic. Désactiver les envois distants, appliquer et relever l’état initial avec `ambient doctor --deep --json | python3 -m json.tool`.
+2. Dans un endroit calme, avec l’accord de toute personne audible, enregistrer 30 secondes de parole fictive continue. Dire « repère un », « repère deux » et « repère trois » vers 8, 16 et 24 secondes sans marquer de pause volontaire. Observer si le texte progresse au-delà de chaque repère. Corriger un mot au clavier pendant l’arrivée des résultats et ajouter une ligne `! contrôle`.
+3. Suspendre la capture, attendre la fin des traitements et relancer exactement le même diagnostic. Vérifier que les compteurs de traitements Tiny avancent et que `pending_clips` revient à zéro. Comparer les valeurs de `tiny_empty` avant et après. Ce compteur cumule les traitements Tiny terminés sans texte final dans toute la base, anciennes sessions comprises. Une hausse mérite une vérification audio locale.
+4. Recharger la page et vérifier que la correction et la note persistent. Placer le curseur près d’un repère, utiliser **Écouter** ou **Ctrl+Espace**, puis tester précédent et suivant dans **Audio et versions**. Un seul lecteur doit permettre de parcourir les extraits disponibles. L’association texte–audio reste approximative. Contrôler que le panneau rapide reste lisible et que les réglages avancés restent accessibles au clavier.
+
+Dans `latency_ms`, `first_partial` mesure le délai du début de la fenêtre au premier texte provisoire non vide. `tiny_final` mesure le délai de la fermeture du segment au résultat Tiny final non vide, attente de traitement comprise. Ces durées excluent l’affichage dans le navigateur. Chaque série conserve au maximum 100 observations en millisecondes. `count` indique l’effectif, `last` la dernière mesure, `p50` la médiane et `p95` le 95e centile. À saturation, le compteur reste à 100. Une valeur nulle au sens JSON indique l’absence de mesure. Les traitements repris après redémarrage peuvent être dépourvus de chronométrage. Un essai court ne qualifie ni le p95 ni l’endurance.
+
+Pour vérifier les durées des WAV déjà archivés, attendre le transfert puis lancer ce comptage. Le niveau unique exclut le répertoire benchmarks. Les sessions précédentes peuvent contribuer au total.
+
+```bash
+disk="/run/media/$USER/KDATAS"
+mountpoint -q "$disk" && find "$disk/Ambient-2" -maxdepth 1 -type f -name '*.wav' \
+  -exec ffprobe -v error -show_entries format=duration -of csv=p=0 {} \; \
+  | sort -n | uniq -c
+```
+
+Un grand nombre de segments de huit secondes indique des coupures à la durée limite. Pour distinguer un problème de capture d’une sortie vide ou d’un affichage tardif, comparer localement l’écoute, les compteurs et les repères. En cas de retour de test, communiquer uniquement des mesures agrégées et les symptômes. Garder privés les pistes, textes, journaux complets, URL d’ouverture et jetons.
