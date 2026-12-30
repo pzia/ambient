@@ -11,8 +11,11 @@ Les 451 fichiers de référence du backend et de l’UI (3 589 741 octets) ont �
 | ambient-transcriber-v1.38.0.zip | 346 | `2a38d504d2d75965dda74263184c7c92e257eb34ccd0d9f234422d322cc7fb43` |
 | ambient-transcriber-ui-v0.38.0-project.zip | 105 | `942d5fc34249c3a6d2612c8dc3d300bf50fa708ba6f12f96532913fa9bf4e7c4` |
 | albert-vosk-loop-0.4.4.zip | 43 | `d9fbb820b2592866df5047c625ba007b8ea713d0bb0eb3ab2a5d58eed4937521` |
+| phone-bridge-v0.3.6.zip | 38 | `a740593cd84a50f5e922155cb835ce3bbd916b64c6dd852c62b867605e1a89d1` |
 
 STTLoop 0.4.4 ([sources](sttloop-v0.4.4/README.md), [MIT](sttloop-v0.4.4/LICENSE)) porte le total à 494 fichiers de référence. Sur les 44 fichiers de son archive, 43 sont retenus : 41 inchangés, deux (`README.md`, `.env.example`) avec chemins personnels remplacés par `/srv/sttloop`. Le snippet de configuration propre au poste est exclu. Les modes exécutables ne sont pas reproduits.
+
+Phone Bridge 0.3.6 porte le total à 532 fichiers de référence historiques (hors nouveaux documents). Les 38 fichiers de son archive sont conservés : 24 identiques, 10 avec 61 commentaires techniques `AMBIENT LEGACY` sans modification de logique, 4 avec adresses Bluetooth rendues fictives (profil exemple et tests). Deux documents supplémentaires détaillent la [reprise future](phone-bridge-v0.3.6/docs/AMBIENT_HANDOFF.md) et les [empreintes de provenance](phone-bridge-v0.3.6/docs/SOURCE_MANIFEST.md). Aucune licence autonome n'est incluse dans l'archive : vérifier les droits avant réutilisation ou redistribution dans une release.
 
 Le contrat API v1.29.0 est inclus dans `backend-v1.38.0/contracts/` ; on ne duplique pas les autres copies historiques du contrat. Les fichiers sont stockés en texte, lisibles et recherchables, plutôt que sous forme de ZIP. Les modes exécutables ne sont pas reproduits.
 
@@ -42,6 +45,20 @@ Le contrat API v1.29.0 est inclus dans `backend-v1.38.0/contracts/` ; on ne dupl
 | Cas de régression | [tests](sttloop-v0.4.4/tests/) |
 
 Ce prototype illustre la sélection de clips, les désaccords entre moteurs, le GOLD confirmé humainement et le SILVER issu du professeur, ainsi que l'adaptation du modèle de langue Vosk (pas le réentraînement acoustique). Il ne prouve pas un gain de WER indépendant. Toute adaptation future exige un corpus de test distinct, une politique explicite de consentement et de rétention, et une comparaison avant promotion. Ni les appels distants ni l'archivage systématique des clips ni le scheduler historique ne constituent une décision pour Ambient 2.0. La V2 initiale exclut l'entraînement STT ; voir [ROADMAP](../docs/ROADMAP.md) et [EDITOR](../docs/EDITOR.md).
+
+## Phone Bridge — pont HFP / PipeWire (sujet reporté)
+
+Prototype autonome de routage d'appel téléphonique via Linux, sans enregistrement ni dépendance au transcripteur. Le mainteneur a demandé d'en archiver le code et de revenir sur son intégration ultérieurement. Ce dépôt n'active ni ne distribue Phone Bridge.
+
+| Sujet | Références historiques |
+| --- | --- |
+| Guide de lecture, provenance, limites et préparation de la reprise | [AMBIENT_HANDOFF](phone-bridge-v0.3.6/docs/AMBIENT_HANDOFF.md), [SOURCE_MANIFEST](phone-bridge-v0.3.6/docs/SOURCE_MANIFEST.md), [README](phone-bridge-v0.3.6/README.md) |
+| Découverte BlueZ, profils HFP et routage des deux directions | [bluetooth.py](phone-bridge-v0.3.6/src/phone_bridge/bluetooth.py), [audio.py](phone-bridge-v0.3.6/src/phone_bridge/audio.py), [pipewire_native.py](phone-bridge-v0.3.6/src/phone_bridge/pipewire_native.py) |
+| Transaction start/stop, propriété des liens, rollback et état | [bridge.py](phone-bridge-v0.3.6/src/phone_bridge/bridge.py), [config.py](phone-bridge-v0.3.6/src/phone_bridge/config.py) |
+| Diagnostic double SCO, HCI, négociation codec et CVSD-only | [diagnostics.py](phone-bridge-v0.3.6/src/phone_bridge/diagnostics.py), [architecture](phone-bridge-v0.3.6/docs/ARCHITECTURE.md) |
+| Tests, reste à faire et déploiement historique | [tests](phone-bridge-v0.3.6/tests/), [recette](phone-bridge-v0.3.6/docs/TESTING.md), [backlog](phone-bridge-v0.3.6/docs/BACKLOG.md), [scripts](phone-bridge-v0.3.6/scripts/) |
+
+Résultat d'audit local de l'import : 50/51 tests réussis, le dernier bloqué par l'absence de /tmp utilisable dans le sandbox (même résultat sur l'archive originale). Pas de mesure matérielle ni d'essai de routage réel. Les traces HCI, logs et paramètres réels restent hors Git. Les enseignements sur les streams natifs HFP (à distinguer des sources/sinks Pulse), le respect de la propriété des liens et la preuve du double SCO sont utiles pour une future étude, pas des exigences V2 actuelles.
 
 ## Règles d'utilisation
 
