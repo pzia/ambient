@@ -105,3 +105,24 @@ python -c "import json; d=json.load(open('sbom.cdx.json')); print(f'{len(d[\"com
 ```
 
 Le SBOM est inclus dans l'archive de release aux côtés des checksums SHA256 et de l'attestation de provenance GitHub.
+
+### Gestion des clients MCP
+
+Les clients MCP peuvent être enregistrés, listés et révoqués individuellement :
+
+```bash
+# Enregistrer un nouveau client (le token est affiché une seule fois)
+ambient mcp-clients add mon-client
+# → {"id": "...", "token": "..."}
+
+# Lister les clients (sans les tokens)
+ambient mcp-clients list
+
+# Révoquer un client (effet immédiat)
+ambient mcp-clients revoke <client_id>
+```
+
+Les clients sont stockés dans la table `runtime` (JSON) pour rester compatibles
+avec le processus de mise à jour. Seuls les hash des tokens sont stockés,
+jamais les tokens en clair. La révocation est effective immédiatement :
+ancien token refusé, autres clients non affectés.
