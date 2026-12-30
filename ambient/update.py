@@ -22,6 +22,93 @@ from .store import db, root
 
 REPO = "pzia/ambient"
 UNITS = ["ambient-api", "ambient-core"]
+APPLET_UNIT = "ambient-applet"
+
+
+def units_dir() -> Path:
+    xdg = os.getenv("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "systemd/user"
+
+
+def has_applet_code(release: Path) -> bool:
+    """Vrai si la release contient le code de l'applet GNOME."""
+    return (release / "ambient/applet/__init__.py").is_file()
+
+
+def applet_unit_content() -> str:
+    bin_dir = Path.home() / ".local/bin"
+    xdg_data = os.getenv("XDG_DATA_HOME")
+    data_parent = (
+        Path(xdg_data).parent if xdg_data else Path.home() / ".local/share"
+    )
+    return f"""[Unit]
+Description=Ambient applet GNOME
+After=ambient-api.service
+Requires=ambient-api.service
+[Service]
+ExecStart={bin_dir}/ambient applet
+Environment="XDG_DATA_HOME={data_parent}"
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStopSec=15
+[Install]
+WantedBy=default.target
+"""
+
+
+def ensure_applet_unit(release: Path) -> bool:
+    """Crée le unit file applet si le code est présent et le unit absent.
+
+    Retourne True si un unit file a été créé (nécessite daemon-reload).
+    """
+    if not has_applet_code(release):
+        return False
+    unit_path = units_dir() / f"{APPLET_UNIT}.service"
+    if unit_path.exists() or unit_path.is_symlink():
+        return False
+    units_dir().mkdir(parents=True, exist_ok=True)
+    content = applet_unit_content()
+    tmp = units_dir() / f".ambient-applet.{uuid.uuid4().hex}.tmp"
+    tmp.write_text(content)
+    os.chmod(tmp, 0o600)
+    tmp.replace(unit_path)
+    sync_dir(units_dir())
+    return True
+
+
+def applet_was_running() -> bool:
+    try:
+        r = sp.run(
+            ["systemctl", "--user", "is-active", APPLET_UNIT],
+            capture_output=True,
+            timeout=10,
+        )
+        return r.returncode == 0
+    except (OSError, sp.SubprocessError):
+        return False
+
+
+def stop_applet():
+    sp.run(
+        ["systemctl", "--user", "stop", APPLET_UNIT],
+        capture_output=True,
+        timeout=15,
+    )
+
+
+def start_applet():
+    sp.run(
+        ["systemctl", "--user", "start", APPLET_UNIT],
+        capture_output=True,
+        timeout=15,
+    )
+
+
+def reload_systemd():
+    sp.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
 
 
 def sync_dir(path):
@@ -71,7 +158,6 @@ def recover():
         sync_dir(stage.parent)
     complete()
 
-
 def prepare():
     stage = root() / "releases" / ("update-" + uuid.uuid4().hex)
     journal((root() / "current").resolve(strict=True), stage, False)
@@ -106,21 +192,29 @@ def system(*args):
     sp.run(["systemctl", "--user", *args], check=True, timeout=45)
 
 
-def activate(stage, check):
+def activate(stage, check, applet_running=False):
     old = (root() / "current").resolve(strict=True)
     sp.run(["sync", "-f", stage], check=True)
     journal(old, stage, True)
     system("stop", *UNITS)
+    if applet_running:
+        stop_applet()
     try:
         switch(stage)
         system("start", "ambient-api")
         check()
         system("start", "ambient-core")
         system("is-active", *UNITS)
+        if applet_running:
+            start_applet()
     except BaseException:
         system("stop", *UNITS)
+        if applet_running:
+            stop_applet()
         switch(old)
         system("start", *UNITS)
+        if applet_running:
+            start_applet()
         raise
     complete()
 
@@ -138,6 +232,7 @@ def update(pre):
     ):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         recover()
+        applet_running = applet_was_running()
         releases = (
             client.get(f"https://api.github.com/repos/{REPO}/releases")
             .raise_for_status()
@@ -183,6 +278,8 @@ def update(pre):
         )
         stage = prepare()
         unpack(path, asset["digest"], stage)
+        if ensure_applet_unit(stage):
+            reload_systemd()
         version = tomllib.loads((stage / "pyproject.toml").read_text())["project"][
             "version"
         ]
@@ -247,4 +344,4 @@ def update(pre):
         )
         for unit in UNITS:
             system("is-active", unit)
-        activate(stage, check)
+        activate(stage, check, applet_running=applet_running)
