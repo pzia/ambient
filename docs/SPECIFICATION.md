@@ -1,5 +1,7 @@
 # Spécification produit — Ambient 2.0
 
+Pour les critères bloquants de la première alpha, voir [la décision de validation](VALIDATION_ALPHA.md). Les contrôles dans la fenêtre sont P0 et l’applet GNOME permanente est P1.
+
 Statut : décisions consolidées au 30 décembre 2026 ; les propositions techniques et éléments non arbitrés sont signalés. Cette spécification remplace les anciennes propositions de chat intégré et d'éditeur par blocs.
 
 ## 1. Vision et cible
@@ -54,6 +56,49 @@ Texte brut libre, intégralement éditable au clavier comme un Notepad, y compri
 
 Voir [EDITOR.md](EDITOR.md) pour les invariants précis.
 
+### 5.1. Besoin utilisateur et scénario de référence
+
+L'utilisateur veut disposer de la conversation sous forme d'un **document de travail**, et non d'une succession de segments techniques. L'édition doit être aussi directe qu'un bloc-notes : toute information visible dans le corps du document, y compris le nom du locuteur, est du texte que l'on peut sélectionner, supprimer, remplacer, couper/coller ou déplacer avec le clavier. La correction n'est pas un mode distinct de la consultation.
+
+Exemple exprimé par l'utilisateur (transcription initiale) :
+
+    @Amelie : Et il faut décider maintenant Super projet. Oui mais quelles actions ?
+
+Le même document, après correction par l'utilisateur :
+
+    @nathalie : Et il faut décider maintenant SUPERPRO.
+    @amelie: Oui mais quelles actions ?
+
+Cette édition unique combine trois corrections :
+
+1. attribuer le premier tour de parole à Nathalie ;
+2. corriger un terme métier (« Super projet » devient « SUPERPRO ») ;
+3. scinder le tour initial et attribuer le second à Amélie, simplement en insérant un retour à la ligne et un préfixe de locuteur.
+
+L'utilisateur n'a ni à sélectionner un segment préexistant, ni à ouvrir une fiche locuteur, ni à déclencher une commande de segmentation pour obtenir ce résultat. Des aides facultatives sont possibles, mais aucune ne doit être nécessaire à l'édition.
+
+L'utilisateur doit également pouvoir enrichir ses conversations sans quitter le document :
+
+    @nathalie : Et il faut décider maintenant SUPERPRO.
+    @amelie: Oui mais quelles actions ?
+    ! À reprendre lors de la prochaine réunion.
+    #suivi.des actions
+
+La ligne commençant par `!` est une annotation personnelle, distincte du texte prononcé. Elle complète les syntaxes Markdown standard, qu'elle ne remplace pas. Le hashtag est saisi librement dans le document ; la définition exacte de ses caractères et de sa portée reste à préciser dans le contrat de syntaxe (voir EDITOR.md). L'exemple d'origine `#suivi.des actions` est conservé tel quel : il ne présuppose pas qu'un espace fasse partie du tag.
+
+### 5.2. Résultats attendus et critères d'acceptation fonctionnels
+
+| Réf. | Résultat observable |
+|---|---|
+| EDIT-01 | L'exemple Amelie/Nathalie/SUPERPRO est réalisé dans le même éditeur, au clavier uniquement et sans dialogue obligatoire ; après réouverture, les deux lignes et leur attribution sont conservées. |
+| EDIT-02 | L'utilisateur peut réaliser les mêmes opérations pendant la transcription en cours ou après la réunion ; l'arrivée de texte automatique ne déplace pas sa sélection et ne fait pas perdre sa frappe. |
+| EDIT-03 | Une annotation `!`, un hashtag ou du Markdown ajoutés librement restent lisibles et modifiables ; ils survivent à la consolidation et à la réouverture du document. |
+| EDIT-04 | Une consolidation automatique concurrente ne remplace pas une correction utilisateur ; en cas d'incertitude, elle reste une proposition. |
+| EDIT-05 | Le document corrigé est disponible dans les exports et aux agents habilités ; les annotations ne sont pas assimilées à des paroles du locuteur. |
+| EDIT-06 | Une correction éventuellement exploitable pour améliorer la reconnaissance future conserve sa provenance ; une reformulation volontaire n'est pas automatiquement classée comme erreur acoustique. |
+
+Ces critères précisent le besoin, indépendamment de la bibliothèque d'édition ou du format interne retenu. Ils complètent les tests techniques d'EDITOR.md et ROADMAP.md ; ils ne changent ni la cible matériel, ni les priorités P0/P1/P2. La granularité de l'alignement audio et les modalités d'apprentissage restent soumises aux validations documentées.
+
 ## 6. LLM et agents
 
 - Providers distants compatibles OpenAI pour les usages texte ; aucun serveur LLM conversationnel local à installer. Les fournisseurs STT externes compatibles sont possibles.
@@ -63,6 +108,21 @@ Voir [EDITOR.md](EDITOR.md) pour les invariants précis.
 - Pièces jointes locales PDF, TXT, Markdown, EML, bureautique ; extraction sûre et bornée, pas de macro/exécution, contexte explicitement défini.
 - Une file de travaux persistante commune avec priorité, délai/retry, quota, cancel, récupération et observabilité.
 - **Pas de chat dans l'interface Ambient** (annule le choix initial du bloc LLM). Exposer le contenu structuré aux agents via MCP local, lecture seule par défaut ; propositions de corrections autorisables, pas d'écriture destructive silencieuse.
+
+### 6.1. Frontière fonctionnelle : Ambient et les agents externes
+
+Le besoin exprimé est de **prévoir un MCP pour qu'un agent puisse utiliser Ambient**, plutôt que d'investir dans une interface conversationnelle destinée à « interroger les conversations » depuis Ambient. La valeur de l'interface propre à Ambient réside donc en priorité dans la capture, la gestion des sessions et surtout la production/correction du document.
+
+Parcours cible : un utilisateur corrige et annote une réunion dans Ambient ; plus tard, il sollicite un agent externe de son choix pour retrouver un passage, relever des actions ou produire une synthèse. L'agent obtient les données nécessaires via le MCP, notamment le texte corrigé, les interlocuteurs et le contexte des annotations et tags, sans que l'utilisateur soit obligé de recopier manuellement la conversation dans une interface de chat.
+
+Critères d'acceptation de ce parcours :
+
+- AGENT-01 : un client MCP autorisé peut retrouver une session puis lire le document corrigé, pas simplement la sortie brute du moteur.
+- AGENT-02 : l'agent peut distinguer les tours de parole et les annotations de l'utilisateur, et exploiter les tags dans la recherche ; il peut retrouver leur contexte dans le document.
+- AGENT-03 : capture, consultation, correction et export restent utilisables sans client MCP, LLM distant ou interface de chat.
+- AGENT-04 : le parcours initial ne nécessite aucune permission de modification des données par l'agent ; les propositions d'écriture éventuelles relèvent des extensions ultérieures.
+
+Les questions posées aux agents, leurs stratégies de recherche et la forme de leurs productions restent du ressort des clients externes. Cela n'exclut ni la recherche locale de passages dans Ambient, ni les documents automatiques déjà prévus dans la spécification.
 
 ## 7. Stockage
 
@@ -84,7 +144,7 @@ Reformulation des écrans après la décision « éditeur d'abord, MCP plutôt q
 - Interlocuteurs : profils et vérification.
 - Glossaire : terminologie, corrections et suggestions.
 - Administration : sources, jobs, diagnostics, logs, configuration complète, stockage, modèles, providers, mises à jour.
-- Contrôles permanents capture/état ; intégration dans la zone de notification du bureau Ubuntu, pause/reprise et ouverture de l'UI.
+- Contrôles permanents capture/état ; intégration dans la zone de notification du bureau Ubuntu, pause/reprise et ouverture de l'UI. Voir [GNOME_APPLET.md](GNOME_APPLET.md) pour le besoin et les critères d'acceptation de l'applet GNOME ; les propositions d'ergonomie et la technologie d'intégration restent à valider.
 
 L'organisation précise du menu, de l'accueil et du transcript n'a pas reçu de vote final ; la proposition retenue comme défaut de travail est une barre latérale compacte extensible et des panneaux repliables avec l'éditeur central. Un thème clair et sombre, compact et lisible sur 14 pouces. Configuration entièrement depuis l'UI (décision 57 B), sans obliger à éditer TOML à la main.
 

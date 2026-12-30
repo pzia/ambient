@@ -1,10 +1,14 @@
 # Feuille de route et critères d'acceptation
 
+Pour les critères bloquants de la première alpha, voir [la décision de validation](VALIDATION_ALPHA.md). Les contrôles dans la fenêtre sont P0 et l’applet GNOME permanente est P1.
+
 ## 1. Livraison visée
 
 v2.0.0-alpha.1 : première tranche verticale réellement utilisable, installable et testable sur Ubuntu 26.04, CPU 16 Go, en français. Préversion non stable. L'objectif est de valider la continuité capture -> transcription -> édition -> persistance -> REST/MCP, puis les traitements opportunistes. Il ne faut pas livrer une coquille UI ou un benchmark fictif.
 
 Le développement doit procéder par étapes testables, pas par rédaction de plans supplémentaires. Le répertoire `legacy/` est un réservoir de code et de tests historiques à étudier puis adapter après audit, en suivant son index. Il reste exclu des builds et des tests de la nouvelle version. Aucun fichier privé ni archive brute ne doit être committé. La présence de ces sources ne prouve pas la parité ou la qualité de la nouvelle version : tester les éléments conservés et documenter les écarts.
+
+Les [enseignements historiques](LESSONS_LEGACY.md) ajoutent une matrice de scénarios de non-régression R01–R10 à couvrir en P0. Ils renforcent les exigences de persistance d'intention, reprise idempotente, préécoute sans réingestion, stockage déportable, indépendance du LLM, non-écrasement des corrections humaines et performance sous charge. Ne pas traiter les backlogs historiques ouverts comme des décisions V2 déjà validées.
 
 ## 2. P0 — première version fonctionnelle
 

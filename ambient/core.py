@@ -136,7 +136,13 @@ def reconcile(d, sid, asset, profile, text):
                 continue
             if r["origin"] == "upgrade" and op.pos == start and op.before == expected:
                 expected = op.insert
-            elif end < start or (end == start and r["origin"] == "chronological"):
+            elif end < start or (
+                end == start
+                and (
+                    r["origin"] == "chronological"
+                    or (op.before and expected.startswith("\n"))
+                )
+            ):
                 start += len(op.insert) - len(op.before)
             elif op.pos <= start + len(expected):
                 return

@@ -181,3 +181,45 @@ def test_restart_update(phase, monkeypatch):
     update.recover()
     assert (store.root() / "current").resolve() == old and not stage.exists()
     assert not calls if phase == "stage" else calls[-1][0] == "is-active"
+
+
+def test_r07_two_tracks_correction_during_append():
+    from ambient import core
+
+    with store.db(True) as d:
+        sid = core.create(d)
+        for t, source in enumerate(("micro", "monitor")):
+            d.execute(
+                "insert into assets(id,sid,start,source) values(?,?,?,?)",
+                (source, sid, t, source),
+            )
+            core.reconcile(d, sid, source, "partial", "@Amelie: voix")
+        core.change(
+            d,
+            sid,
+            core.Edit(
+                oid="split",
+                base=1,
+                pos=0,
+                before="@Amelie: voix",
+                insert="@Nathalie: **SUPERPRO**\n! note #suivi",
+            ),
+        )
+        core.reconcile(d, sid, "micro", "tiny", "@Amelie: faux")
+        core.reconcile(d, sid, "monitor", "tiny", "@Amelie: autre voix")
+    store.init()
+    archive.maintain()
+    with store.db() as d:
+        doc = core.transcript(d, sid)
+        assert [s[2] for s in doc["speakers"]] == ["nathalie", "amelie"]
+        assert doc["annotations"] == [[2, "! note #suivi"]]
+        assert "faux" not in doc["body"] and "autre voix" in doc["body"]
+        assert (store.root() / "archive" / f"session-{sid}.md").read_text() == doc[
+            "body"
+        ]
+        left, right = doc["passages"]
+        assert left["range"][1] == right["range"][0]
+        assert (
+            d.execute("select origin from ops where oid='split'").fetchone()[0]
+            == "human"
+        )
