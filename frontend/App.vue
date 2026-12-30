@@ -440,11 +440,17 @@ onMounted(async () => {
 </script>
 <template>
   <header>
-    <button @click="nav = !nav" aria-label="Sessions">☰</button
+    <button @click="nav = !nav" aria-label="Basculer la liste des sessions">
+      ☰</button
     ><strong>∿ Ambient</strong>
     <template v-if="cfg"
       ><button
         :class="{ red: cfg.record }"
+        :aria-label="
+          cfg.record
+            ? 'Suspendre l’enregistrement'
+            : 'Démarrer l’enregistrement'
+        "
         @click="
           cfg.record = !cfg.record;
           toggle();
@@ -459,7 +465,9 @@ onMounted(async () => {
           @change="toggle"
         />Transcription</label
       >
-      <span>{{ health ? health.streams + " flux actifs" : "Déconnecté" }}</span>
+      <span aria-live="polite">{{
+        health ? health.streams + " flux actifs" : "Déconnecté"
+      }}</span>
       <label
         ><input
           type="checkbox"
@@ -467,10 +475,12 @@ onMounted(async () => {
           @change="toggleDecorations"
         />Couleurs</label
       >
-      <button @click="panel = !panel">Réglages</button></template
+      <button @click="panel = !panel" aria-label="Basculer les réglages">
+        Réglages
+      </button></template
     >
   </header>
-  <div role="status">{{ message }}</div>
+  <div role="status" aria-live="polite" aria-atomic="true">{{ message }}</div>
   <main>
     <aside v-show="nav">
       <button class="primary" @click="add">＋ Nouvelle session</button>
@@ -484,6 +494,7 @@ onMounted(async () => {
       <input
         type="search"
         placeholder="Rechercher…"
+        aria-label="Rechercher dans les sessions"
         v-model="query"
         @input="refresh"
       />
@@ -500,6 +511,9 @@ onMounted(async () => {
     <section>
       <div v-if="doc" class="bar">
         <button
+          :aria-label="
+            doc.pin ? 'Désépingler la session' : 'Épingler la session'
+          "
           @click="
             request(
               '/sessions/' + doc.id + '/pin?value=' + !doc.pin,
@@ -509,15 +523,25 @@ onMounted(async () => {
         >
           {{ doc.pin ? "★ Épinglée" : "☆ Épingler" }}
         </button>
-        <span>{{ state }}</span><button
+        <span aria-live="polite">{{ state }}</span><button
           v-if="state.includes('Conflit')"
           @click="forkDraft"
         >
           Sauver dans une copie</button
-        ><button @click="details">Audio et versions</button
-        ><button title="Extrait approximatif · Ctrl+Espace" @click="preview">
+        ><button @click="details" aria-label="Afficher l’audio et les versions">
+          Audio et versions</button
+        ><button
+          title="Extrait approximatif · Ctrl+Espace"
+          aria-label="Écouter un extrait audio"
+          @click="preview"
+        >
           Écouter</button
-        ><button @click="end">Fin ↓</button>
+        ><button
+          @click="end"
+          aria-label="Marquer la fin de la transcription en direct"
+        >
+          Fin ↓
+        </button>
       </div>
       <p v-else>
         Créez une session ou sélectionnez une source dans les réglages.
@@ -535,6 +559,11 @@ onMounted(async () => {
         <button
           v-for="(value, alias) in doc.profiles"
           :disabled="!!value"
+          :aria-label="
+            value
+              ? `Locuteur ${alias} confirmé`
+              : `Confirmer le locuteur ${alias}`
+          "
           @click="
             request(
               '/sessions/' +
@@ -547,13 +576,28 @@ onMounted(async () => {
         >
           {{ value ? "✓" : "Confirmer" }} @{{ alias }}
         </button>
-        <audio v-if="audio" controls autoplay :src="audio"></audio>
-        <button v-for="a in doc.passages" @click="play(a.id)">
+        <audio
+          v-if="audio"
+          controls
+          autoplay
+          :src="audio"
+          aria-label="Lecteur audio de l’extrait"
+        ></audio>
+        <button
+          v-for="a in doc.passages"
+          :aria-label="
+            a.purged
+              ? `Passage ${a.source} purgé`
+              : `Écouter le passage ${a.source}`
+          "
+          @click="play(a.id)"
+        >
           {{ a.purged ? "Purgé" : "▶" }} {{ a.source }} · {{ a.ms / 1000 }} s
         </button>
         <template v-if="cfg.allow_stt"
           ><button
             v-for="a in doc.passages"
+            :aria-label="`Envoyer le passage ${a.source} au provider ${cfg.provider}`"
             @click="request('/sessions/' + doc.id + '/stt/' + a.id, 'POST')"
           >
             Envoyer à {{ cfg.provider }} · {{ a.source }} {{ a.start }}
@@ -567,12 +611,14 @@ onMounted(async () => {
           {{ j.result }}
           <button
             v-if="['running', 'pending'].includes(j.state)"
+            :aria-label="`Annuler le job ${j.id}`"
             @click="controlJob(j.id, 'cancel')"
           >
             Annuler
           </button>
           <button
             v-if="['failed', 'cancelled'].includes(j.state)"
+            :aria-label="`Relancer le job ${j.id}`"
             @click="controlJob(j.id, 'retry')"
           >
             Relancer
@@ -613,35 +659,60 @@ onMounted(async () => {
         Compteur GNOME indisponible. Traitements lourds en attente.
       </p>
       <h3>Archives</h3>
-      <select v-model="cfg.volume">
-        <option value="">Disque local</option>
-        <option v-for="v in devices.volumes">{{ v }}</option>
-      </select>
+      <label
+        >Volume de stockage
+        <select v-model="cfg.volume" aria-label="Volume de stockage">
+          <option value="">Disque local</option>
+          <option v-for="v in devices.volumes">{{ v }}</option>
+        </select>
+      </label>
       <label
         >Jours <input type="number" v-model.number="cfg.days" min="1"
       /></label>
       <h3>Fournisseur facultatif</h3>
-      <input
-        placeholder="URL HTTPS"
-        v-model="cfg.provider"
-        @input="cfg.allow_summary = cfg.allow_stt = false"
-      />
-      <input placeholder="Modèle de résumé" v-model="cfg.summary_model" />
+      <label
+        >URL du provider
+        <input
+          placeholder="URL HTTPS"
+          aria-label="URL du provider"
+          v-model="cfg.provider"
+          @input="cfg.allow_summary = cfg.allow_stt = false"
+        />
+      </label>
+      <label
+        >Modèle de résumé
+        <input
+          placeholder="Modèle de résumé"
+          aria-label="Modèle de résumé"
+          v-model="cfg.summary_model"
+        />
+      </label>
       <label
         ><input type="checkbox" v-model="cfg.allow_summary" />Envoyer
         automatiquement les textes des sessions closes, historique compris, pour
         résumé</label
       >
-      <input placeholder="Modèle audio" v-model="cfg.stt_model" />
+      <label
+        >Modèle audio
+        <input
+          placeholder="Modèle audio"
+          aria-label="Modèle audio STT"
+          v-model="cfg.stt_model"
+        />
+      </label>
       <label
         ><input type="checkbox" v-model="cfg.allow_stt" />Autoriser l’envoi
         manuel de pistes audio</label
       >
-      <input
-        type="password"
-        placeholder="Clé du fournisseur"
-        v-model="secret"
-      />
+      <label
+        >Clé du provider
+        <input
+          type="password"
+          placeholder="Clé du fournisseur"
+          aria-label="Clé du provider"
+          v-model="secret"
+        />
+      </label>
       <button class="primary" @click="configure">Appliquer</button>
       <h3>Diagnostic</h3>
       <pre>{{ JSON.stringify(health, null, 2) }}</pre>
@@ -703,6 +774,13 @@ select,
 button:hover,
 .active {
   border-color: #168372;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.file:focus-within {
+  outline: 2px solid #168372;
+  outline-offset: 2px;
 }
 .active {
   box-shadow: inset 4px 0 #168372;
