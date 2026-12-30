@@ -1,0 +1,102 @@
+import hashlib
+import json
+import os
+import signal
+import sqlite3
+import subprocess as sp
+import sys
+import threading
+import webbrowser
+import zipfile
+
+from .store import init, root
+
+units = ["ambient-api.service", "ambient-core.service"]
+
+
+def main():
+    os.umask(0o077)
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    args = sys.argv[2:]
+    if cmd == "version":
+        print("2.0.0-alpha.1")
+        return
+    if cmd in ("start", "stop", "restart", "status", "uninstall"):
+        action = ["disable", "--now"] if cmd == "uninstall" else [cmd]
+        sys.exit(sp.call(["systemctl", "--user", *action, *units]))
+    if cmd == "logs":
+        sys.exit(
+            sp.call(
+                ["journalctl", "--user", "-u", units[0], "-u", units[1], "-n", "100"]
+            )
+        )
+    if cmd == "update":
+        from .update import update
+
+        return update("--prerelease" in args)
+    if cmd == "core":
+        from . import archive, audio, jobs, providers
+
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+        for task in (jobs.run, archive.run, providers.run):
+            threading.Thread(target=task, daemon=True).start()
+        audio.capture()
+        return
+    if cmd == "backup":
+        with (
+            sqlite3.connect(root() / "hot/db") as d,
+            zipfile.ZipFile(args[0], "x", zipfile.ZIP_DEFLATED) as z,
+        ):
+            with sqlite3.connect(":memory:") as target:
+                d.backup(target)
+                target.execute(
+                    """update config set value=json_set(value,'$.record',json('false'),'$.allow_summary',json('false'),'$.allow_stt',json('false'))"""
+                )
+                target.commit()
+                data = target.serialize()
+                z.writestr("database", data)
+                z.writestr("sha256", hashlib.sha256(data).hexdigest())
+        return
+    if cmd == "restore":
+        with zipfile.ZipFile(args[0]) as z:
+            data = z.read("database")
+            if hashlib.sha256(data).hexdigest() != z.read("sha256").decode():
+                raise ValueError
+            (root() / "hot").mkdir(parents=True, exist_ok=True)
+            with (root() / "hot/db").open("xb") as f:
+                f.write(data)
+        return
+    if cmd in ("doctor", "support-bundle"):
+        from .diagnostics import doctor
+
+        report = json.dumps(doctor("--deep" in args), indent=2)
+        if cmd == "doctor":
+            print(report)
+        else:
+            with zipfile.ZipFile(args[0], "x") as z:
+                z.writestr("doctor.json", report)
+        return
+    if cmd == "mcp":
+        from .agent import server
+
+        server((root() / "hot/token").read_text()).run()
+        return
+    from . import api
+
+    if cmd == "setup":
+        init()
+        api.issue()
+    elif cmd == "api":
+        import uvicorn
+
+        uvicorn.run(
+            api.app, host="127.0.0.1", port=8765, access_log=False, proxy_headers=False
+        )
+    elif cmd == "open":
+        webbrowser.open(api.URL + "/#" + api.token())
+    else:
+        sys.exit("Commande inconnue")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,99 @@
+import { test, expect, chromium } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+test("correction, concurrence, Unicode, undo et reprise", async () => {
+  test.setTimeout(60000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  page.on("response", (r) => {
+    if (r.status() >= 400) console.error(r.status(), new URL(r.url()).pathname);
+  });
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const get = async () =>
+    await (
+      await page.request.get(url + "/api/v1/sessions/1", { headers: auth })
+    ).json();
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await expect(page.getByText("Modèles CPU")).toBeVisible();
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await page.getByText("Nouvelle session").click();
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText(
+    "@Amelie : Et il faut décider maintenant Super projet. Oui mais quelles actions ?",
+  );
+  await expect.poll(async () => (await get()).rev).toBe(1);
+  await page.keyboard.press("Control+a");
+  const correction =
+    "@nathalie : Et il faut décider maintenant SUPERPRO.\n@amelie: Oui mais quelles actions ?\n! À revoir 🟠 #suivi.des-actions";
+  await page.keyboard.insertText(correction);
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  execFileSync(
+    ".venv/bin/python",
+    [
+      "-c",
+      `from ambient.store import db
+from ambient.core import *
+with db(True) as d:
+ s=session(d,1)
+ change(d,1,Edit(base=s['rev'],oid="audio:test",pos=len(s["body"]),before="",insert="\\nSuite"),"append")`,
+    ],
+    { cwd: "..", env: { ...process.env, PYTHONPATH: "." }, argv0: "python" },
+  );
+  await expect(editor).toContainText("Suite");
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe("@");
+  await expect
+    .poll(async () => (await get()).body)
+    .toBe(correction + "\nSuite");
+  await page.keyboard.press("Control+z");
+  await expect(editor).toContainText("Suite");
+  await page.keyboard.press("Control+y");
+  await expect(editor).toContainText("SUPERPRO");
+  await page.reload();
+  await expect(editor).toContainText("SUPERPRO");
+  await editor.click();
+  await page.context().setOffline(true);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(" hors ligne");
+  await expect(page.getByText(/Hors ligne · nouvelle tentative/)).toBeVisible();
+  await page.context().setOffline(false);
+  await expect.poll(async () => (await get()).body).toContain("hors ligne");
+  await page.context().setOffline(true);
+  await page.keyboard.insertText(" brouillon");
+  const remote = await get();
+  const res = await page.request.post(url + "/api/v1/sessions/1/operations", {
+    headers: auth,
+    data: {
+      oid: "other",
+      base: remote.rev,
+      pos: 0,
+      before: "@",
+      insert: "@Autre ",
+    },
+  });
+  expect(res.ok()).toBeTruthy();
+  await page.context().setOffline(false);
+  await expect(page.getByText("Sauver dans une copie")).toBeVisible();
+  await page.getByText("Sauver dans une copie").click();
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await page.request.get(url + "/api/v1/sessions/2", {
+              headers: auth,
+            })
+          ).json()
+        ).body,
+    )
+    .toContain("brouillon");
+  expect((await get()).body).toContain("@Autre");
+  await browser.close();
+});

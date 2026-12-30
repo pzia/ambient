@@ -1,0 +1,88 @@
+# Rapport de développement 2.0.0-alpha.1
+
+Cette branche vise la revue et les essais sur données fictives. Aucun tag ni déploiement stable. Le mainteneur doit encore déterminer la licence du nouveau produit.
+
+## Décisions et audit de reprise
+
+| Domaine | Choix | Justification |
+|---|---|---|
+| Capture | Adapter la commande de audio.py | FFmpeg continu via la compatibilité Pulse de PipeWire, une piste par source choisie, redémarrage si les trames cessent. |
+| VAD | Conserver vad.py et six tests | Backend MIT, attribution dans ambient/LICENSE.vad. Trames mono 16 kHz de 20 ms, coupure à 8 s, contexte désactivé pour éviter la duplication. |
+| Stockage | Réécrire schema.py et retention.py | SQLite WAL local, identifiants immuables, FTS5, ancrages indépendants du chemin. Conservation des fichiers en attente. |
+| Jobs | Adapter le principe des checkpoints de batch_progress.py | Une unité par extrait et modèle, claim sous BEGIN IMMEDIATE. Un seul cœur sous systemd. Reprise des jobs running au démarrage, trois tentatives, aucun verrou pendant l’inférence. |
+| Édition | Réécrire | Aucun code UI historique réutilisé. REST versionné, opérations, CodeMirror et SSE par session. |
+| Nettoyage | Réécrire après lecture du schéma v25 | Outil Python autonome. Inventaire par défaut. Refus des racines ambiguës. |
+
+La configuration et les jobs SQLite constituent l’IPC entre services. L’API ne charge aucun poids. Les enregistrements débutent uniquement après choix des sources et activation. Une veille supérieure à cinq minutes produit une nouvelle session. Les pistes identiques à moins d’une seconde sont dédupliquées par empreinte exacte pour le STT. Aucune corrélation acoustique approximative.
+
+Les offsets REST comptent les points de code Unicode après normalisation des retours de ligne en LF dans CodeMirror. Chaque opération porte sa révision, un identifiant unique, une position, le texte attendu et l’insertion. Le moteur ne remplace qu’un extrait intact, toujours associé au même audio. Un chevauchement humain bloque le remplacement et le brut reste consultable. La reprise SSE suit le numéro de révision. Le brouillon survit au rechargement du même onglet via sessionStorage. En cas de conflit, sauvegarder dans une nouvelle session avant de fermer l’onglet. Une panne du navigateur peut faire perdre les frappes non acquittées.
+
+Les noms confirmés sont des alias locaux avec casse normalisée, sans empreinte vocale. Les tags acceptent les caractères de mot Unicode séparés par des points ou tirets. Une ligne commençant par une barre oblique inverse puis ! reste du texte. Les ancrages après édition sont approximatifs. Aucun exemple n’est validé pour apprentissage.
+
+## Provenance et essai CPU
+
+| Composant | Origine et verrou |
+|---|---|
+| TinyASR FR-DE INT4 | [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Apache-2.0, API Rust/C 10, VAD Silero MIT. Script tiny.sh, empreintes décompressées dans jobs.py. |
+| Nano et 2B | GGUF Q4_K de [cstr](https://huggingface.co/cstr), modèles Cohere Transcribe 2 sous Apache-2.0 selon les fiches. Révisions et SHA-256 dans cohere.sh. |
+| Exécution | [CrispASR v0.8.61](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.61), binaire Linux x86_64 CPU, MIT et notices tierces de l’archive. |
+| Référence | Whisper Large-v3-Turbo Q5_0, MIT, [conversion whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp), verrou dans turbo.sh. |
+| Application | uv.lock et frontend/package-lock.json. Les utilitaires Ubuntu suivent les correctifs de la distribution. Aucun modèle dans Git. |
+
+Test de fonctionnement sur une seule phrase synthétisée localement par eSpeak NG (espeakng-loader 0.2.4), mono 16 kHz, 3,28 s. Référence « Bonjour, nous allons vérifier la transcription en français aujourd'hui. » Normalisation en minuscules sans ponctuation, espaces compris pour CER. Deux threads demandés, démarrage du processus inclus. Machine cloud Debian limitée à deux CPU et 8 Gio. Une autre inférence Whisper et des compilations se sont chevauchées avec l’essai. L’état batterie étant inaccessible, la fonction d’admission a été forcée dans le processus de test uniquement.
+
+| Moteur | WER | CER | RTF observé |
+|---|---:|---:|---:|
+| TinyASR | 40 % | 29 % | 0,92 |
+| Nano | 0 % | 0 % | 8,70 |
+| 2B | 0 % | 0 % | 16,19 |
+| Whisper Turbo quantifié | 0 % | 0 % | 25,51 |
+
+Les trois derniers dépassent largement la durée audio sur cet essai à froid. Ces résultats vérifient l’intégration. Ils ne mesurent ni la qualité sur conversations ni le débit durable. Le maximum RSS cumulé des enfants a atteint 2 485 972 Kio, sans attribution fiable par moteur. Tiny a aussi produit un partiel réel en recevant les trames synthétiques au fil du temps. Pas de microphone ouvert.
+
+Pour reproduire sur secteur depuis les sources, avec les modèles installés et un WAV autorisé et sa référence UTF-8 hors dépôt, lancer les commandes suivantes. Le script utilise une base temporaire, affiche les métriques et ne publie rien.
+
+```bash
+./deploy/turbo.sh
+uv sync --frozen
+REFERENCE=/chemin/reference.txt PYTHONPATH=. .venv/bin/python tests/smoke.py /chemin/extrait.wav tiny nano 2b turbo
+```
+
+Répéter séparément par profil pour isoler la mémoire. Constituer un corpus français indépendant avec bruit, noms et chevauchements. Comparer les erreurs agrégées avec Turbo pleine précision, les RTF/p95, CPU, RSS, pertes de trames, bascules secteur et DER sur annotations humaines. Le script effectue une distance de Levenshtein quadratique, utiliser des extraits courts.
+
+## Vérification logicielle
+
+```bash
+uv sync --frozen --python 3.14
+.venv/bin/ruff check ambient deploy tests
+.venv/bin/mypy --check-untyped-defs ambient
+.venv/bin/pytest
+(cd frontend && npm ci && npm run lint && npm run build && npx playwright install chromium)
+PATH="$PWD/.venv/bin:$PATH" deploy/contract.sh
+git diff --exit-code contracts frontend/schema.ts
+bash tests/browser.sh
+bash tests/install.sh
+deploy/package.sh
+```
+
+Les tests isolent les racines XDG. Le test Chromium à 1280 × 800 injecte un ajout par le cœur, puis utilise l’API pour provoquer un conflit. Il couvre saisie Unicode, correction de deux tours, sélection, undo/redo, coupure, reconnexion, copie de conflit et rechargement. Le client SDK MCP en stdio relit le document via le serveur HTTP réel. Installation testée sans démarrer systemd, sauvegarde et restauration sur racine vierge. Tests de rollback avec appels systemd substitués. Faux montage USB et provider simulé, aucune conversation envoyée. TestClient émet un avertissement de dépréciation HTTPX.
+
+## Nettoyage historique
+
+```bash
+python3 deploy/cleanup_legacy.py
+python3 deploy/cleanup_legacy.py --zip "$HOME/ambient-historique.zip"
+# Uniquement sur instance jetable validée, destination neuve obligatoire
+python3 deploy/cleanup_legacy.py --zip "$HOME/ambient-purge.zip" --purge
+```
+
+La seule base prise en charge est `$XDG_DATA_HOME/ambient-transcriber/hot/transcriber.sqlite3`, sous le domicile. La purge arrête et désactive les deux unités historiques standard si présentes. L’outil exporte les segments bruts, finaux, affinés, documents de conversation, résultats batch et checkpoints reconnus. Il vérifie SQLite, UTF-8, le manifeste, les comptes, les empreintes des textes et le ZIP avant suppression de cette base et de ses fichiers auxiliaires. Aucun texte ou incohérence entraîne un refus. Le ZIP et le fichier .sha256 restent privés. Les anciennes pistes, chemins personnalisés, bases supplémentaires, installateurs, unités, liens, caches et configurations ne sont pas supprimés. Les autres données internes de la base, dont les profils, ne sont pas sauvegardées. Une écriture ou un changement de montage concurrent reste un risque. Ne pas utiliser sur le poste réel sans audit préalable.
+
+## Écarts et validation restante
+
+- Tester sur Ubuntu 26.04, 16 Go, pendant une journée, avec hotplug, micro, moniteur, veille, batterie, panne du worker, disque plein, débranchement USB et redémarrage. Vérifier le retour au léger en moins de cinq secondes. Mesurer les pertes avant de fiabiliser les seuils. Pas d’indicateur de bureau, de détection d’activité clavier ni de calibration automatique. La capture conserve les fenêtres VAD, pas le silence continu. Un arrêt brutal peut perdre la fenêtre ouverte. L’import limite chaque fichier à moins de 30 min et 150 Mo.
+- Un seul flux de prévisualisation Tiny simultané, premier partiel puis reprise de l’extrait durable pour le final. Après correction d’un partiel, consulter la fin proposée dans les versions. Pas de marge horaire, d’alignement mot garanti, de diarisation automatique ni de reconnaissance vocale. Les résultats restent attachés aux extraits. Les données historiques de révision ne sont pas compactées.
+- Le stockage USB exige un volume accessible par UUID. Repli local limité par une réserve de 512 Mio. Les fichiers déjà transférés restent sur leur volume. Sauvegarde textuelle uniquement. Pas de garantie face aux courses de démontage. Les exports Markdown automatiques portent sur le texte canonique. Le fournisseur unique est facultatif. Le résumé automatique inclut les sessions closes existantes et limite l’entrée à 50 000 caractères. Pas de découverte des modèles distants, quotas avancés ni test réseau réel.
+- L’UI règle les paramètres métier disponibles. Installation des poids, maintenance et mises à jour restent en CLI. Le diagnostic ne prouve pas le fonctionnement matériel. La gestion fine des jobs, la couverture typée des réponses REST, la séparation des portées de jeton, la supervision et la journalisation restent à renforcer.
+- L’updater exige les deux services actifs et une release GitHub avec digest et attestation vérifiable. Il essaie le setup sur une copie SQLite, refuse un changement de schéma, garde l’ancienne release et rétablit le lien en cas d’erreur. Pas de test avec une vraie release, de migration interschéma, de reprise garantie après coupure de courant ni de validation systemd sur Ubuntu. La CI génère uniquement un brouillon sur tag alpha. SBOM et contrôle des ruptures sémantiques du contrat restent à ajouter.
+- Les chantiers P1 et P2 de ROADMAP.md restent ouverts. Aucune équivalence avec Whisper Turbo ni stabilité annoncée.

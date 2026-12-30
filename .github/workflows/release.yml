@@ -1,0 +1,26 @@
+name: Préversion
+on:
+  push:
+    tags: ['v*-alpha.*']
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ambient
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ambient-linux-x86_64.tar.gz
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --generate-notes ambient-linux-x86_64.tar.gz*
+        env:
+          GH_TOKEN: ${{ github.token }}

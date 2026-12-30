@@ -1,0 +1,34 @@
+name: Tests
+on: [push, pull_request, workflow_call]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: uv sync --frozen --python 3.14
+      - run: |
+          .venv/bin/ruff check ambient deploy tests
+          .venv/bin/mypy --check-untyped-defs ambient
+          .venv/bin/pytest
+      - run: |
+          cd frontend
+          npm ci
+          npm run lint
+          npm run build
+          npx playwright install --with-deps chromium
+      - run: |
+          PATH="$PWD/.venv/bin:$PATH" deploy/contract.sh
+          git diff --exit-code contracts frontend/schema.ts
+          bash tests/browser.sh
+          bash tests/install.sh
+          deploy/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ambient
+          path: ambient-linux-x86_64.tar.gz*

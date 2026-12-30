@@ -1,0 +1,14 @@
+[project]
+name="ambient"
+version="2.0.0a1"
+requires-python=">=3.12"
+dependencies=["fastapi","httpx","uvicorn","mcp>=1.12,<2","packaging","psutil","python-multipart"]
+[dependency-groups]
+dev=["pytest","ruff","mypy","types-psutil"]
+[tool.pytest.ini_options]
+testpaths=["tests"]
+pythonpath=["."]
+[tool.ruff]
+extend-exclude=["legacy"]
+[tool.ruff.lint]
+select=["E4","E7","E9","F","I","B","UP"]

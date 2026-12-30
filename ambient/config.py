@@ -1,0 +1,56 @@
+from dataclasses import dataclass
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
+
+
+@dataclass
+class AudioConfig:
+    frame_ms: int = 20
+    vad_min_rms: float = 180
+    vad_min_speech_ms: int = 180
+    vad_end_silence_ms: int = 520
+    vad_pre_roll_ms: int = 200
+    vad_max_segment_seconds: float = 8
+    vad_noise_multiplier: float = 3
+    stt_chunk_overlap_ms: int = 0
+    speaker_context_overlap_ms: int = 0
+    speaker_context_max_gap_ms: int = 0
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    record: bool = False
+    live: bool = True
+    sources: list[str] = []
+    profiles: list[Literal["tiny", "nano", "2b"]] = ["tiny"]
+    days: int = Field(default=7, ge=1, le=3650)
+    threads: int = Field(default=2, ge=1, le=6)
+    provider: str = ""
+    summary_model: str = ""
+    stt_model: str = ""
+    allow_summary: bool = False
+    allow_stt: bool = False
+
+    @model_validator(mode="after")
+    def validate_provider(self):
+        if self.provider:
+            url = HttpUrl(self.provider)
+            if (
+                url.username
+                or url.password
+                or url.query
+                or url.fragment
+                or (
+                    url.scheme != "https" and url.host not in ("127.0.0.1", "localhost")
+                )
+            ):
+                raise ValueError("URL invalide")
+            self.provider = str(url).rstrip("/").removesuffix("/v1") + "/v1"
+        if self.allow_summary and not (self.provider and self.summary_model):
+            raise ValueError("Résumé non configuré")
+        if self.allow_stt and not (self.provider and self.stt_model):
+            raise ValueError("STT non configuré")
+        return self
+
+    volume: str = Field(default="", pattern=r"^[a-zA-Z0-9-]*$")
