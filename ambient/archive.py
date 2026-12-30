@@ -31,13 +31,26 @@ def volumes():
         return {}
 
 
-def folder(volume):
+def verify_mount(uuid):
+    """Vérifie qu'un volume est toujours monté avec le bon UUID."""
+    if not uuid:
+        return True
+    return uuid in volumes()
+
+
+def folder(volume, create=True):
     if not volume:
         return root() / "archive"
-    p = volumes()[volume] / "Ambient-2"
+    vols = volumes()
+    if volume not in vols:
+        raise KeyError(f"Volume {volume} non monté")
+    p = vols[volume] / "Ambient-2"
     if p.is_symlink():
-        raise OSError
-    p.mkdir(mode=0o700, exist_ok=True)
+        raise OSError("Lien symbolique détecté")
+    if create:
+        p.mkdir(mode=0o700, exist_ok=True)
+    elif not p.exists():
+        raise FileNotFoundError(f"Dossier Ambient-2 absent sur {volume}")
     return p
 
 
@@ -46,20 +59,33 @@ def location(a):
         raise KeyError
     if not a["volume"]:
         return root() / "hot" / a["id"]
-    return folder(a["volume"]) / (a["id"] + ".wav")
+    return folder(a["volume"], create=False) / (a["id"] + ".wav")
 
 
-def publish(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+def publish(path, data, uuid=None):
+    """Publie un fichier de manière atomique avec vérification du montage."""
+    if uuid and not verify_mount(uuid):
+        raise OSError(f"Volume {uuid} démonté pendant la publication")
+    parent = path.parent
+    if uuid:
+        try:
+            expected = volumes()[uuid] / "Ambient-2"
+            if parent != expected and not str(parent).startswith(str(expected)):
+                raise OSError(f"Chemin inattendu : {parent}")
+        except KeyError:
+            raise OSError(f"Volume {uuid} non monté") from None
+    with tempfile.NamedTemporaryFile(dir=parent, delete=False) as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
     tmp = Path(f.name)
     try:
+        if uuid and not verify_mount(uuid):
+            raise OSError(f"Volume {uuid} démonté pendant l'écriture")
         if tmp.read_bytes() != data:
-            raise OSError
+            raise OSError("Vérification du contenu échouée")
         tmp.replace(path)
-        fd = os.open(path.parent, os.O_DIRECTORY)
+        fd = os.open(parent, os.O_DIRECTORY)
         try:
             os.fsync(fd)
         finally:
@@ -68,8 +94,88 @@ def publish(path, data):
         tmp.unlink(missing_ok=True)
 
 
+def transfer_state(asset_id):
+    """Récupère l'état persistant d'un transfert."""
+    with db() as d:
+        row = d.execute(
+            "select value from runtime where key=?", ("transfer:" + asset_id,)
+        ).fetchone()
+        return row[0] if row else None
+
+
+def set_transfer_state(asset_id, state):
+    """Définit l'état persistant d'un transfert."""
+    with db(True) as d:
+        d.execute(
+            "insert or replace into runtime values(?,?)",
+            ("transfer:" + asset_id, state),
+        )
+
+
+def clear_transfer_state(asset_id):
+    """Efface l'état persistant d'un transfert."""
+    with db(True) as d:
+        d.execute("delete from runtime where key=?", ("transfer:" + asset_id,))
+
+
+def reconcile_transfers():
+    """Réconcilie les transferts interrpus au démarrage."""
+    with db() as d:
+        pending = rows(
+            d,
+            "select key,value from runtime where key like 'transfer:%'",
+        )
+    for item in pending:
+        asset_id = item["key"].replace("transfer:", "")
+        state = item["value"]
+        try:
+            with db() as d:
+                asset = d.execute(
+                    "select * from assets where id=?", (asset_id,)
+                ).fetchone()
+            if not asset:
+                clear_transfer_state(asset_id)
+                continue
+            if state == "copying":
+                # Transfert interrompu pendant la copie : on reprise từ zero
+                source = root() / "hot" / asset_id
+                if source.exists() and not source.is_symlink():
+                    data = source.read_bytes()
+                    if hashlib.sha256(data).hexdigest() == asset["sha"]:
+                        set_transfer_state(asset_id, "copied")
+                    else:
+                        clear_transfer_state(asset_id)
+                else:
+                    clear_transfer_state(asset_id)
+            elif state == "copied":
+                # Copie terminée mais SQLite pas encore mis à jour
+                target_volume = asset["volume"] or None
+                if target_volume and verify_mount(target_volume):
+                    with db(True) as d:
+                        d.execute(
+                            "update assets set volume=? where id=?",
+                            (target_volume, asset_id),
+                        )
+                    source = root() / "hot" / asset_id
+                    if source.exists():
+                        source.unlink()
+                    clear_transfer_state(asset_id)
+                else:
+                    # Volume démonté : on garde l'état pour reprise ultérieure
+                    pass
+        except (KeyError, OSError):
+            continue
+
+
 def finish_purge(a):
-    path = location(a)
+    # Vérifie que le volume est toujours monté avant toute opération
+    if a["volume"] and a["volume"] != "purged" and not verify_mount(a["volume"]):
+        raise OSError(f"Volume {a['volume']} démonté, purge annulée")
+    try:
+        path = location(a)
+    except KeyError:
+        # Volume non monté ou asset purgé : on ne peut pas purger
+        raise OSError(f"Impossible de localiser l'asset {a['id']}") from None
     if path.is_symlink():
         raise OSError("Lien audio")
     path.unlink(missing_ok=True)
@@ -83,6 +189,8 @@ def finish_purge(a):
 
 
 def maintain():
+    # Réconciliation des transferts interrpus au démarrage
+    reconcile_transfers()
     with db(True) as d:
         # Repair duplicates left by older builds. No job means no future completion.
         d.execute(
@@ -105,23 +213,62 @@ def maintain():
             d,
             "select * from assets where done is not null and volume!='purged' and not exists(select 1 from jobs where asset=assets.id and state!='completed') order by done",
         )
-    try:
-        dest = folder(c.volume)
-    except (KeyError, OSError):
-        dest = folder("")
-    for doc in docs:
-        path = dest / f"session-{doc['id']}.md"
-        data = doc["body"].encode()
-        if not path.exists() or path.is_symlink() or path.read_bytes() != data:
-            publish(path, data)
+    # Repli local borné : si le volume USB configuré n'est pas disponible,
+    # on n'écrit PAS dans le dossier local par défaut pour les sessions.
+    # On utilise le dossier local uniquement si aucun volume n'est configuré.
+    if c.volume and not verify_mount(c.volume):
+        # Volume configuré mais démonté : on saute l'écriture USB,
+        # on ne crée rien dans un mauvais point de montage.
+        dest = None
+    else:
+        try:
+            dest = folder(c.volume) if c.volume else folder("")
+        except (KeyError, OSError):
+            dest = None
+    if dest is not None:
+        for doc in docs:
+            path = dest / f"session-{doc['id']}.md"
+            data = doc["body"].encode()
+            uuid = c.volume if c.volume else None
+            if not path.exists() or path.is_symlink() or path.read_bytes() != data:
+                try:
+                    publish(path, data, uuid=uuid)
+                except OSError:
+                    continue
     for a in items:
         try:
             path = location(a)
             if path.is_symlink() or not path.is_file():
                 continue
-            if a["done"] < time.time() - 86400 * c.days or (
+            # Priorité à la migration USB : si un volume est configuré et que
+            # l'asset est en local, on le migre AVANT de le purger.
+            # La purge ne concerne que les assets déjà sur USB ou sans USB configuré.
+            if c.volume and not a["volume"] and verify_mount(c.volume):
+                # Migration vers USB avec suivi d'état persistant
+                state = transfer_state(a["id"])
+                if state is None:
+                    set_transfer_state(a["id"], "copying")
+                    state = "copying"
+                data = path.read_bytes()
+                if hashlib.sha256(data).hexdigest() != a["sha"]:
+                    clear_transfer_state(a["id"])
+                    continue
+                target = folder(c.volume) / (a["id"] + ".wav")
+                if state == "copying":
+                    publish(target, data, uuid=c.volume)
+                    set_transfer_state(a["id"], "copied")
+                if state == "copied" or transfer_state(a["id"]) == "copied":
+                    with db(True) as d:
+                        d.execute(
+                            "update assets set volume=? where id=?", (c.volume, a["id"])
+                        )
+                    path.unlink()
+                    clear_transfer_state(a["id"])
+            elif a["done"] < time.time() - 86400 * c.days or (
                 not room() and not a["volume"]
             ):
+                # Purge uniquement si : pas de migration possible (pas d'USB configuré,
+                # asset déjà sur USB, ou USB démonté) ET ancienneté/didisporité dépassée
                 with db(True) as d:
                     if d.execute(
                         "select pin from sessions where id=?", (a["sid"],)
@@ -135,16 +282,6 @@ def maintain():
                         "update assets set volume='purged' where id=?", (a["id"],)
                     )
                 finish_purge(a)
-            elif c.volume and not a["volume"] and dest != folder(""):
-                data = path.read_bytes()
-                if hashlib.sha256(data).hexdigest() != a["sha"]:
-                    continue
-                publish(folder(c.volume) / (a["id"] + ".wav"), data)
-                with db(True) as d:
-                    d.execute(
-                        "update assets set volume=? where id=?", (c.volume, a["id"])
-                    )
-                path.unlink()
         except (KeyError, OSError):
             continue
 
