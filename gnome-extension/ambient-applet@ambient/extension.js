@@ -3,6 +3,7 @@
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import GObject from 'gi://GObject';
 import St from 'gi://St';
 import Soup from 'gi://Soup?version=3.0';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -114,22 +115,24 @@ class AmbientApi {
     }
 }
 
-export default class AmbientExtension extends Extension.Extension {
-    enable() {
-        this.api = new AmbientApi();
+const AmbientIndicator = GObject.registerClass(
+class AmbientIndicator extends PanelMenu.Button {
+    _init(api) {
+        super._init(0.5, 'Ambient');
+        this.api = api;
         this.lastState = null;
-
-        // Créer le bouton du panel directement (pas d'extension de classe GObject)
-        this.indicator = new PanelMenu.Button(0.5, 'Ambient');
 
         this.icon = new St.Icon({
             icon_name: 'dialog-question-symbolic',
             style_class: 'system-status-icon',
         });
-        this.indicator.add_child(this.icon);
+        this.add_child(this.icon);
 
-        // Créer le menu directement
-        this.menu = new PopupMenu.PopupMenu(this.indicator);
+        this._buildMenu();
+    }
+
+    _buildMenu() {
+        this.menu = new PopupMenu.PopupMenu(this.sourceActor);
 
         this.stateItem = new PopupMenu.PopupMenuItem('…', { reactive: false });
         this.menu.addMenuItem(this.stateItem);
@@ -153,11 +156,10 @@ export default class AmbientExtension extends Extension.Extension {
         diagItem.connect('activate', () => this._openDiagnostics());
         this.menu.addMenuItem(diagItem);
 
-        this.indicator.setMenu(this.menu);
+        this.setMenu(this.menu);
+    }
 
-        Main.panel.addToStatusArea('ambient', this.indicator);
-
-        this._pollId = 0;
+    startPolling() {
         this._refresh();
         this._pollId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT, POLL_INTERVAL, () => {
@@ -167,17 +169,11 @@ export default class AmbientExtension extends Extension.Extension {
         );
     }
 
-    disable() {
+    stopPolling() {
         if (this._pollId) {
             GLib.source_remove(this._pollId);
             this._pollId = 0;
         }
-        if (this.indicator) {
-            this.indicator.destroy();
-            this.indicator = null;
-        }
-        this.menu = null;
-        this.icon = null;
     }
 
     _refresh() {
@@ -244,5 +240,22 @@ export default class AmbientExtension extends Extension.Extension {
         Gio.AppInfo.launch_default_for_uri(
             this.api.openUrl() + '?panel=diagnostics', null
         );
+    }
+});
+
+export default class AmbientExtension extends Extension.Extension {
+    enable() {
+        this.api = new AmbientApi();
+        this.indicator = new AmbientIndicator(this.api);
+        Main.panel.addToStatusArea('ambient', this.indicator);
+        this.indicator.startPolling();
+    }
+
+    disable() {
+        if (this.indicator) {
+            this.indicator.stopPolling();
+            this.indicator.destroy();
+            this.indicator = null;
+        }
     }
 }
