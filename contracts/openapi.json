@@ -94,6 +94,19 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "MergeRequest": {
+        "properties": {
+          "source_sid": {
+            "title": "Source Sid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_sid"
+        ],
+        "title": "MergeRequest",
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
@@ -184,6 +197,19 @@
           }
         },
         "title": "Settings",
+        "type": "object"
+      },
+      "SplitRequest": {
+        "properties": {
+          "pos": {
+            "title": "Pos",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pos"
+        ],
+        "title": "SplitRequest",
         "type": "object"
       },
       "ValidationError": {
@@ -733,6 +759,46 @@
         "summary": "Get"
       }
     },
+    "/api/v1/sessions/{sid}/continue": {
+      "post": {
+        "operationId": "continue_session_api_v1_sessions__sid__continue_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Continue Session Api V1 Sessions  Sid  Continue Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Continue Session"
+      }
+    },
     "/api/v1/sessions/{sid}/documents": {
       "get": {
         "operationId": "documents_api_v1_sessions__sid__documents_get",
@@ -822,6 +888,56 @@
           }
         },
         "summary": "Events"
+      }
+    },
+    "/api/v1/sessions/{sid}/merge": {
+      "post": {
+        "operationId": "merge_api_v1_sessions__sid__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Merge Api V1 Sessions  Sid  Merge Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge"
       }
     },
     "/api/v1/sessions/{sid}/operations": {
@@ -1014,6 +1130,56 @@
           }
         },
         "summary": "Speaker"
+      }
+    },
+    "/api/v1/sessions/{sid}/split": {
+      "post": {
+        "operationId": "split_api_v1_sessions__sid__split_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Split Api V1 Sessions  Sid  Split Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split"
       }
     },
     "/api/v1/sessions/{sid}/stt/{aid}": {
