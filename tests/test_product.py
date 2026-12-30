@@ -9,7 +9,7 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from ambient import agent, api, archive, audio, core, jobs, store, update
+from ambient import access, agent, api, archive, audio, core, jobs, store, update
 from deploy import cleanup_legacy as legacy
 
 
@@ -18,12 +18,12 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     store.init()
-    api.issue()
+    access.issue()
 
 
 def client():
     return TestClient(
-        api.app, base_url=api.URL, headers={"Authorization": "Bearer " + api.token()}
+        api.app, base_url=api.URL, headers={"Authorization": "Bearer " + access.token()}
     )
 
 
@@ -271,3 +271,28 @@ def test_jobs_rest_and_recovery():
         d.execute("update jobs set state='completed'")
     assert c.post(path + "retry").status_code == 409
     assert c.post(path + "cancel").status_code == 409
+
+
+def test_mcp_rest_scope():
+    c = client()
+    sid = c.post("/api/v1/sessions").json()
+    c.headers["Authorization"] = "Bearer " + access.reader_token()
+    for uri in (
+        "status",
+        "sessions",
+        f"sessions/{sid}",
+        f"sessions/{sid}/raw",
+        f"sessions/{sid}/documents",
+    ):
+        assert c.get("/api/v1/" + uri).status_code == 200
+    for uri in ("settings", "devices", "audio/x", f"sessions/{sid}/events"):
+        assert c.get("/api/v1/" + uri).status_code == 403
+    for uri in (
+        "sessions",
+        "provider-key",
+        "jobs/1/cancel",
+        f"sessions/{sid}/operations",
+    ):
+        assert c.post("/api/v1/" + uri).status_code == 403
+    assert c.put("/api/v1/settings", json={"record": True}).status_code == 403
+    assert not client().get("/api/v1/settings").json()["record"]

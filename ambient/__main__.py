@@ -9,6 +9,7 @@ import threading
 import webbrowser
 import zipfile
 
+from . import access
 from .store import init, root
 
 units = ["ambient-api.service", "ambient-core.service"]
@@ -81,13 +82,13 @@ def main():
     if cmd == "mcp":
         from .agent import server
 
-        server((root() / "hot/token").read_text()).run()
+        server(access.reader_token()).run()
         return
     from . import api
 
     if cmd == "setup":
         init()
-        api.issue()
+        access.issue()
     elif cmd == "api":
         import uvicorn
 
@@ -95,7 +96,7 @@ def main():
             api.app, host="127.0.0.1", port=8765, access_log=False, proxy_headers=False
         )
     elif cmd == "open":
-        webbrowser.open(api.URL + "/#" + api.token())
+        webbrowser.open(api.URL + "/#" + access.token())
     else:
         sys.exit("Commande inconnue")
 

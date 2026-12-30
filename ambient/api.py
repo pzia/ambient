@@ -1,6 +1,5 @@
 import asyncio
 import json
-import secrets
 import subprocess
 import uuid
 from pathlib import Path
@@ -12,24 +11,14 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import archive, audio, core, providers
+from .access import authorize
 from .config import Settings
 from .diagnostics import doctor
-from .store import db, root, rows, settings
+from .store import db, rows, settings
 
 app = FastAPI(version="2.0.0-alpha.1", title="Ambient")
 P = "/api/v1"
 URL = "http://127.0.0.1:8765"
-
-
-def token():
-    return (root() / "hot/token").read_text()
-
-
-def issue():
-    path = root() / "hot/token"
-    if not path.exists():
-        with path.open("x") as f:
-            f.write(secrets.token_hex(32))
 
 
 @app.middleware("http")
@@ -37,10 +26,12 @@ async def guard(req: Request, next_call):
     rid = uuid.uuid4().hex
     if req.headers.get("host") != URL[7:] or req.headers.get("origin", URL) != URL:
         return JSONResponse({}, 403)
-    if req.url.path.startswith(P) and not secrets.compare_digest(
-        req.headers.get("authorization", ""), "Bearer " + token()
-    ):
-        return JSONResponse({}, 401)
+    if req.url.path.startswith(P):
+        code = authorize(
+            req.method, req.url.path[len(P) :], req.headers.get("authorization", "")
+        )
+        if code != 200:
+            return JSONResponse({}, code)
     try:
         r = await next_call(req)
     except Exception:
