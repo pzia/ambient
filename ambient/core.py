@@ -694,7 +694,7 @@ def detect_speaker_conflicts(d, sid):
         sid,
     )
     # Groupe par alias
-    by_alias = {}
+    by_alias: dict[str, list] = {}
     for a in assignments:
         by_alias.setdefault(a["alias"], []).append(a)
     for alias, items in by_alias.items():
