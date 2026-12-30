@@ -1,56 +1,62 @@
-# Ambient — Extension GNOME Shell
+# Ambient dans GNOME Shell
 
-Indicateur Ambient dans le panel GNOME : état Record/Live, commandes rapides,
-ouverture de l'interface principale.
+L’extension utilisateur affiche l’état envoyé par l’API locale. La capture et la
+transcription se commandent séparément. « Ouvrir Ambient » utilise le lanceur
+`~/.local/bin/ambient open`. Fermer le menu ou désactiver l’extension ne change
+aucun réglage de capture.
 
-## Installation
+## Essayer la version 2
 
-### Prérequis
+Utiliser une session de test GNOME Shell 50 avec Ambient déjà installé,
+les deux services actifs et la capture en pause. Sauvegarder le travail ouvert
+avant de quitter la session. Si une ancienne extension est présente, commencer
+par la désactiver avec `gnome-extensions disable ambient-applet@ambient`.
+Désactiver aussi l’ancien service Python **uniquement s’il existe** avec
+`systemctl --user disable --now ambient-applet.service`.
 
-- Ambient installé et fonctionnel (API sur `http://127.0.0.1:8765`)
-- GNOME Shell 48+ (Ubuntu 26.04)
-
-### Installation manuelle
+Depuis la racine des sources corrigées, dans la session de l’utilisateur concerné,
+installer uniquement l’extension sans sudo ni mise à jour du cœur.
 
 ```bash
-# Copier l'extension dans le dossier des extensions utilisateur
-mkdir -p ~/.local/share/gnome-shell/extensions/
-cp -r gnome-extension/ambient-applet@ambient \
-  ~/.local/share/gnome-shell/extensions/
+gnome-shell --version
+ambient doctor --json
+bash deploy/install-gnome-extension.sh
+```
 
-# Activer l'extension
+Fermer la session GNOME puis se reconnecter sous Wayland. Le verrouillage seul
+ne recharge pas les modules JavaScript. Activer ensuite l’extension.
+
+```bash
 gnome-extensions enable ambient-applet@ambient
-
-# Recharger GNOME Shell (Wayland : se déconnecter/reconnecter)
-# Sous X11 : Alt+F2, taper "r", Entrée
+gnome-extensions info ambient-applet@ambient
 ```
 
-### Installation via le script
+Vérifier la version 2, l’état actif et la présence du bouton à droite.
+Cliquer sur l’icône, essayer « Ouvrir Ambient », puis changer la transcription
+pendant la pause. Comparer à `ambient doctor --json` après cinq secondes.
+N’essayer l’enregistrement qu’avec l’accord de toutes les personnes audibles.
+« Capture demandée, aucun flux » signifie que le cœur ne confirme aucun flux récent.
+Si l’état est indisponible, contrôler les services avec
+`systemctl --user is-active ambient-api ambient-core`. La session GNOME et les
+services doivent utiliser le même XDG_DATA_HOME. Garder les journaux et jetons privés.
 
-```bash
-./deploy/install-gnome-extension.sh
-```
-
-## Utilisation
-
-- **Icone dans le panel** : indique l'état (enregistrement, pause, injoignable, etc.)
-- **Clic sur l'icône** : ouvre le menu avec :
-  - État courant
-  - Suspendre/Reprendre l'enregistrement (Record)
-  - Activer/Désactiver la transcription en direct (Live)
-  - Ouvrir Ambient
-  - Diagnostics
-
-## Désinstallation
+## Désactiver ou retirer
 
 ```bash
 gnome-extensions disable ambient-applet@ambient
-rm -rf ~/.local/share/gnome-shell/extensions/ambient-applet@ambient
+# Facultatif, pour enlever uniquement la copie utilisateur
+gnome-extensions uninstall ambient-applet@ambient
 ```
 
-## Notes
+Si le bureau ne démarre plus, depuis une console texte du même compte, déplacer
+uniquement cette extension hors du répertoire chargé. Se reconnecter ensuite.
 
-- L'extension lit le token Ambient depuis `~/.local/share/ambient/hot/token`
-- Elle communique avec l'API locale sur `http://127.0.0.1:8765`
-- Aucun accès direct à SQLite ou aux fichiers audio
-- Le backend reste l'unique autorité sur les états Record/Live
+```bash
+shell_dir="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell"
+mv -T --no-clobber "$shell_dir/extensions/ambient-applet@ambient" \
+  "$shell_dir/ambient-applet@ambient.disabled-$(date +%s)"
+```
+
+L’installateur conserve les anciennes copies différentes sous
+`$shell_dir/ambient-applet@ambient.bak.<identifiant>`. Ne pas réactiver une
+version ayant provoqué un plantage. L’interface web reste utilisable séparément.

@@ -1,53 +1,16 @@
 # Applet GNOME — spécification fonctionnelle
 
-## Statut d'implémentation
+## État de la version 2
 
-> **Implémentée** — ticket #13. L'applet utilise une **extension GNOME Shell**
-> native (`gnome-extension/ambient-applet@ambient/`).
->
-> **Changement d'approche** : l'ADR-001 initial proposait AppIndicator/StatusNotifier,
-> mais les tests sur Ubuntu 26.04 ont révélé que le service D-Bus
-> `org.freedesktop.StatusNotifierWatcher` n'est pas fourni par GNOME Shell.
-> L'extension GNOME Shell native est donc l'approche retenue.
->
-> **Validation GNOME réelle : À EFFECTUER.** L'extension doit être testée sur
-> Ubuntu 26.04 pour valider l'affichage dans le panel, les interactions et
-> la communication avec l'API.
+Extension GNOME Shell facultative, suivi [#13](https://github.com/pzia/ambient/issues/13).
+Voir le [guide d’installation, d’essai et de récupération](../gnome-extension/ambient-applet@ambient/README.md).
+L’activation est volontaire. Pour un premier essai après un plantage, installer
+seulement l’extension à partir des sources corrigées. L’ancien updater de #66
+pouvait l’activer automatiquement.
 
-### Composants
-
-| Composant | Chemin | Description |
-|---|---|---|
-| Extension GNOME Shell | `gnome-extension/ambient-applet@ambient/` | Extension JavaScript native GNOME 48+ |
-| Endpoints REST | `ambient/api.py` | `PUT /api/v1/capture/record`, `PUT /api/v1/capture/live` |
-| Tests API | `tests/test_capture_api.py` | Tests des endpoints Record/Live |
-| Tests updater | `tests/test_gnome_extension_update.py` | Tests d'installation de l'extension |
-| ADR | `docs/ADR-001-applet-gnome.md` | Comparaison AppIndicator vs extension GNOME Shell |
-
-### Installation
-
-L'extension est installée automatiquement par `ambient update` si présente
-dans la release. Installation manuelle :
-
-```bash
-mkdir -p ~/.local/share/gnome-shell/extensions/
-cp -r gnome-extension/ambient-applet@ambient ~/.local/share/gnome-shell/extensions/
-gnome-extensions enable ambient-applet@ambient
-```
-
-Sous Wayland, déconnecte/reconnecte ta session pour recharger GNOME Shell.
-
-Désactivation :
-
-```bash
-systemctl --user disable --now ambient-applet
-```
-
-### Dépendances système
-
-```bash
-sudo apt install python3-gi gir1.2-appindicator3-0.1
-```
+Le menu interroge `GET /api/v1/status` toutes les cinq secondes et confirme les
+commandes `PUT /api/v1/capture/record` et `PUT /api/v1/capture/live` par une relecture.
+Le diagnostic détaillé reste dans les paramètres avancés de l’interface web.
 
 ## 1. Besoin
 
@@ -118,37 +81,37 @@ Exigences fonctionnelles :
 
 ### Choix technique
 
-Voir [ADR-001](ADR-001-applet-gnome.md) pour la comparaison détaillée entre
-AppIndicator/StatusNotifier et extension GNOME Shell.
+L’[ADR-001](ADR-001-applet-gnome.md) explique le choix du bouton et du menu GNOME natifs.
 
-**Choix retenu (réversible)** : AppIndicator/StatusNotifier via script Python
-(`ambient/applet/indicator.py`), pour la réutilisabilité du code Python, l'installation
-cohérente avec le reste d'Ambient (fichiers utilisateur + systemd), et l'indépendance
-à la version de GNOME Shell.
+## 7. Critères d’acceptation
 
-La validation sur Ubuntu 26.04 réel reste nécessaire pour confirmer la disponibilité
-du support StatusNotifier, le comportement sous Wayland et la maintenance à long terme.
+Essai isolé avec les paquets Ubuntu 26.04 GNOME Shell et Mutter 50.1,
+GJS 1.88, écran Wayland virtuel 1280 × 800, D-Bus de test, vraie API Ambient
+et base temporaire. Aucun daemon de capture ni microphone. Les actions du menu
+ont été déclenchées par une sonde de test. L’ouverture a également été exercée
+avec un pointeur virtuel. Une session complète sur le portable reste à vérifier.
 
-## 7. Critères d'acceptation
-
-| ID | Vérification | Statut |
+| ID | Vérification | Preuve et limite |
 |---|---|---|
-| GNOME-01 | Indicateur visible à l'ouverture de session sur Ubuntu cible. | ⬜ À exécuter sur Ubuntu 26.04 (pas de bureau GNOME en sandbox) |
-| GNOME-02 | Record suspend/reprend depuis le menu ; état cohérent applet/UI/backend. | 🟡 Partiel : logique testée automatiquement (tests/test_applet.py) ; validation menu réel restante |
-| GNOME-03 | Live indépendant de Record ; quatre combinaisons vérifiées. | ✅ Automatisé : `test_four_combinations`, `test_four_combinations_via_endpoints` |
-| GNOME-04 | Modifications UI/CLI reflétées sans redémarrage. | 🟡 Partiel : resync testée automatiquement ; validation temps réel restante |
-| GNOME-05 | Ouverture/fermeture UI sans changement involontaire de capture. | 🟡 Partiel : non modifié par l'applet par construction ; validation réelle restante |
-| GNOME-06 | Backend injoignable : aucune capture active non confirmée. | ✅ Automatisé : `test_refresh_unreachable`, `test_command_failures` |
-| GNOME-07 | Redémarrages avec resynchronisation, sans doublon ni perte. | 🟡 Partiel : resync testée ; redémarrage service réel restant |
-| GNOME-08 | Refus, erreur, timeout visibles, sans succès fictif. | ✅ Automatisé : `test_no_fictitious_success_on_timeout`, `test_command_failures` |
-| GNOME-09 | Thèmes clair/sombre, clavier, états non fondés sur la couleur. | ⬜ À exécuter sur Ubuntu 26.04 (icônes standards freedesktop utilisées) |
-| GNOME-10 | Aucune donnée privée dans notifications ; update/désinstallation sans perte. | 🟡 Partiel : libellés testés sans donnée privée (`test_labels_no_private_data`) ; désinstallation réelle restante |
+| GNOME-01 | Indicateur à l’ouverture de session | Bouton présent dans le Shell virtuel. Reconnexion physique à vérifier. |
+| GNOME-02 | Pause et reprise | PUT et états vérifiés depuis le menu. Contrôler les flux micro avec consentement. |
+| GNOME-03 | Quatre combinaisons Record/Live | Vérifiées côté API et dans le menu. |
+| GNOME-04 | Changement externe | Contrôleur testé. Vérifier la synchro avec le navigateur du poste. |
+| GNOME-05 | Ouvrir et fermer Ambient | Essayer le lanceur du poste et comparer les états avant et après. |
+| GNOME-06 | Service indisponible | Erreur simulée et demande sans flux réel vérifiées. |
+| GNOME-07 | Resynchronisation | Désactivation et réactivation dans le Shell virtuel. Vérifier après redémarrage des services. |
+| GNOME-08 | Refus, erreur et timeout | Scénarios simulés du contrôleur. Vérifier le retour visuel en cas de panne. |
+| GNOME-09 | Formes, thèmes et clavier | Vérifier les deux thèmes, Ctrl+Alt+Tab, flèches, Entrée et Échap sur le bureau cible. |
+| GNOME-10 | Confidentialité et mise à jour | Tests XDG isolés, refus des liens et conservation de l’ancienne copie. Vérifier le retrait sur le poste. |
 
-Légende : ✅ automatisé · 🟡 partiel (logique testée, validation bureau restante) · ⬜ non exécuté.
+Tests reproductibles depuis la racine avec Node 24 et l’environnement de développement installé.
 
-Les tests d'intégration automatisés utilisent un backend simulé (`tests/test_applet.py`).
-La validation de la zone de notification, de Wayland, des thèmes et du clavier
-nécessite un essai réel sur Ubuntu 26.04. **Aucun test matériel GNOME n'a été exécuté.**
+```bash
+.venv/bin/pytest -q tests/test_capture_api.py tests/test_gnome_controller.py tests/test_gnome_extension_update.py
+```
+
+Ces tests automatisés couvrent le contrôleur, les routes et l’installation.
+L’essai sous GNOME Shell est distinct de la CI.
 
 ## 8. Questions ouvertes
 

@@ -66,8 +66,8 @@ ambient update (canal `git`, défaut) :
 4. Récupère les modèles déclarés par la source (`models/manifest.json`) avec versions, checksums SHA256 et licences.
 5. Crée une sauvegarde technique (distincte des sauvegardes utilisateur) et un snapshot SQLite cohérent.
 6. Vérifie la compatibilité du schéma SQLite (`user_version`, `sqlite_master`) ; refuse les migrations interschémas non supportées.
-7. Suspend la capture si active, arrête les services nécessaires, gère l'applet GNOME si la réinstallation l'exige.
-8. Bascule atomique du lien current, redémarre les services dans leur état initial (actifs s'ils l'étaient, arrêtés sinon), restaure l'applet si elle était active.
+7. Suspend la capture si active, arrête les services nécessaires.
+8. Bascule atomique du lien current, redémarre les services dans leur état initial (actifs s'ils l'étaient, arrêtés sinon), puis actualise l’[extension GNOME](../gnome-extension/ambient-applet@ambient/README.md) déjà installée après validation, sans changer son activation.
 9. En cas d'échec, rollback code + environnement + schéma via le snapshot ; état sûr explicite si rollback impossible.
 10. Applique la rétention des sauvegardes techniques : 3 versions antérieures maximum et 24 heures maximum, sans supprimer le snapshot du rollback en cours ni les sauvegardes utilisateur.
 
