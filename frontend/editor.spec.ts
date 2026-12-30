@@ -21,6 +21,15 @@ test("correction, concurrence, Unicode, undo et reprise", async () => {
   await page.goto(url + "/#" + process.env.TEST_TOKEN);
   await page.getByRole("button", { name: "Réglages" }).click();
   await expect(page.getByText("Modèles CPU")).toBeVisible();
+  await expect(page.getByLabel("Volume de stockage")).toBeHidden();
+  await page.getByRole("button", { name: "Paramètres avancés" }).click();
+  await expect(page.getByLabel("Volume de stockage")).toBeVisible();
+  await expect(page.getByText(/Tiny sans texte final/)).toBeVisible();
+  await expect(page.locator(".settings pre")).toBeHidden();
+  await page.getByText("Diagnostic technique").click();
+  await expect(page.locator(".settings pre")).toContainText("tiny_empty");
+  await page.getByRole("button", { name: "Réglages rapides" }).click();
+  await expect(page.getByText("Modèles CPU")).toBeVisible();
   await page.getByRole("button", { name: "Réglages" }).click();
   await page.getByText("Nouvelle session").click();
   const editor = page.locator(".cm-content");
@@ -97,14 +106,29 @@ with db(True) as d:
   expect((await get()).body).toContain("@Autre");
   execFileSync(
     ".venv/bin/python",
-    ["-c", "from ambient.audio import save;save(bytes(32000),'synthetic',0,2)"],
+    [
+      "-c",
+      "from ambient.audio import save;save(bytes(32000),'synthetic',0,2);save(bytes(32000),'synthetic',2,2)",
+    ],
     { cwd: ".." },
   );
-  await page.getByRole("button", { name: "Audio et versions" }).click();
-  await page.getByRole("button", { name: "Annuler", exact: true }).click();
-  await page.getByRole("button", { name: "Relancer", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Afficher l’audio et les versions" })
+    .click();
+  await expect(page.getByText(/Extrait 1 \/ 2/)).toBeVisible();
+  await page.getByRole("button", { name: "Lire l’extrait" }).click();
+  await expect(page.locator("audio")).toHaveCount(1);
+  await page.getByRole("button", { name: "Extrait suivant" }).click();
+  await expect(page.getByText(/Extrait 2 \/ 2/)).toBeVisible();
+  await expect(page.locator("audio")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Annuler", exact: true }),
+    page.getByRole("button", { name: "Extrait suivant" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Extrait précédent" }).click();
+  await page.getByRole("button", { name: /^Annuler le job/ }).click();
+  await page.getByRole("button", { name: /^Relancer le job/ }).click();
+  await expect(
+    page.getByRole("button", { name: /^Annuler le job/ }),
   ).toBeVisible();
   await browser.close();
 });

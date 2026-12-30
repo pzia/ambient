@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { computed, ref, onMounted } from "vue";
 import { basicSetup, EditorView } from "codemirror";
 import { keymap } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
@@ -37,12 +37,41 @@ const list = ref<any[]>([]),
   query = ref(""),
   state = ref(""),
   panel = ref(false),
+  advanced = ref(false),
+  selectedClip = ref(""),
   nav = ref(true),
   host = ref<HTMLElement>(),
   message = ref(""),
   raw = ref<any[]>([]),
   audio = ref(""),
   showDecorations = ref(true);
+const clips = computed<any[]>(() => doc.value?.passages ?? []);
+const clipIndex = computed(() =>
+  Math.max(
+    0,
+    clips.value.findIndex((p) => p.id === selectedClip.value),
+  ),
+);
+const clip = computed(() => clips.value[clipIndex.value]);
+const versions = computed(() =>
+  raw.value.filter((j) => j.asset === clip.value?.id),
+);
+function sourceName(source: string) {
+  if (source.endsWith(".monitor")) return "Son système";
+  if (source.startsWith("alsa_input.")) return "Microphone";
+  return source === "import" ? "Import" : source;
+}
+let audioRequest = 0;
+function releaseAudio() {
+  audioRequest++;
+  URL.revokeObjectURL(audio.value);
+  audio.value = "";
+}
+function choose(index: number) {
+  releaseAudio();
+  selectedClip.value = clips.value[index].id;
+  message.value = "";
+}
 let view: EditorView,
   controller: AbortController,
   rev = 0,
@@ -220,7 +249,8 @@ async function select(id: number) {
   raw.value = [];
   documents.value = [];
   message.value = "";
-  audio.value = "";
+  releaseAudio();
+  selectedClip.value = "";
   const local = JSON.parse(sessionStorage.getItem(key()) || "null");
   state.value = "Enregistré";
   view = new EditorView({
@@ -282,8 +312,7 @@ async function forkDraft() {
 async function toggle() {
   const current = await request("/settings");
   if (cfg.value.record) {
-    URL.revokeObjectURL(audio.value);
-    audio.value = "";
+    releaseAudio();
   }
   await request("/settings", "PUT", {
     ...current,
@@ -298,8 +327,18 @@ async function add() {
   view.focus();
 }
 async function configure() {
-  const { error } = await client.PUT("/api/v1/settings", { body: cfg.value });
-  if (!error && secret.value) {
+  // Quick changes must never enable a hidden provider consent.
+  const full = advanced.value;
+  const body = full
+    ? cfg.value
+    : {
+        ...(await request("/settings")),
+        sources: cfg.value.sources,
+        profiles: cfg.value.profiles,
+        live: cfg.value.live,
+      };
+  const { error } = await client.PUT("/api/v1/settings", { body });
+  if (!error && full && secret.value) {
     await fetch(baseUrl + "/provider-key", {
       method: "POST",
       headers,
@@ -386,7 +425,11 @@ async function preview() {
   await play(hit.id);
 }
 async function play(id: string) {
+  releaseAudio();
+  selectedClip.value = id;
+  const ticket = audioRequest;
   const r = await fetch(baseUrl + "/audio/" + id, { headers });
+  if (ticket !== audioRequest) return;
   if (!r.ok) {
     message.value =
       r.status === 409
@@ -394,8 +437,9 @@ async function play(id: string) {
         : "Audio indisponible";
     return;
   }
-  URL.revokeObjectURL(audio.value);
-  audio.value = URL.createObjectURL(await r.blob());
+  const blob = await r.blob();
+  if (ticket === audioRequest && !cfg.value.record)
+    audio.value = URL.createObjectURL(blob);
 }
 function end() {
   view.dispatch({
@@ -475,7 +519,14 @@ onMounted(async () => {
           @change="toggleDecorations"
         />Couleurs</label
       >
-      <button @click="panel = !panel" aria-label="Basculer les réglages">
+      <button
+        @click="
+          panel = !panel;
+          advanced = false;
+        "
+        :aria-expanded="panel"
+        aria-label="Basculer les réglages"
+      >
         Réglages
       </button></template
     >
@@ -576,39 +627,68 @@ onMounted(async () => {
         >
           {{ value ? "✓" : "Confirmer" }} @{{ alias }}
         </button>
-        <audio
-          v-if="audio"
-          controls
-          autoplay
-          :src="audio"
-          aria-label="Lecteur audio de l’extrait"
-        ></audio>
-        <button
-          v-for="a in doc.passages"
-          :aria-label="
-            a.purged
-              ? `Passage ${a.source} purgé`
-              : `Écouter le passage ${a.source}`
-          "
-          @click="play(a.id)"
+        <div
+          v-if="clip"
+          class="player"
+          role="group"
+          aria-label="Écoute des extraits"
         >
-          {{ a.purged ? "Purgé" : "▶" }} {{ a.source }} · {{ a.ms / 1000 }} s
-        </button>
-        <template v-if="cfg.allow_stt"
-          ><button
-            v-for="a in doc.passages"
-            :aria-label="`Envoyer le passage ${a.source} au provider ${cfg.provider}`"
-            @click="request('/sessions/' + doc.id + '/stt/' + a.id, 'POST')"
+          <button
+            :disabled="clipIndex === 0"
+            aria-label="Extrait précédent"
+            @click="choose(clipIndex - 1)"
           >
-            Envoyer à {{ cfg.provider }} · {{ a.source }} {{ a.start }}
-          </button></template
-        >
+            ←
+          </button>
+          <span aria-live="polite" :title="clip.source"
+            >Extrait {{ clipIndex + 1 }} / {{ clips.length }} ·
+            {{ sourceName(clip.source) }} ·
+            {{ (clip.ms / 1000).toLocaleString("fr") }} s</span
+          >
+          <button
+            :disabled="clipIndex === clips.length - 1"
+            aria-label="Extrait suivant"
+            @click="choose(clipIndex + 1)"
+          >
+            →
+          </button>
+          <audio
+            v-if="audio"
+            controls
+            autoplay
+            :src="audio"
+            aria-label="Lecteur audio de l’extrait"
+          ></audio>
+          <button
+            v-else
+            :disabled="clip.purged || cfg.record"
+            @click="play(clip.id)"
+          >
+            {{
+              clip.purged
+                ? "Purgé"
+                : cfg.record
+                  ? "Suspendre pour écouter"
+                  : "▶ Lire l’extrait"
+            }}
+          </button>
+          <button
+            v-if="cfg.allow_stt && !clip.purged"
+            @click="request('/sessions/' + doc.id + '/stt/' + clip.id, 'POST')"
+          >
+            Envoyer cet extrait à {{ cfg.provider }}
+          </button>
+        </div>
         <p v-for="d in documents">
           {{ d.kind }} · v{{ d.rev }} · {{ d.value }}
         </p>
-        <p v-for="j in raw" :key="j.id">
+        <p v-for="j in versions" :key="j.id">
           #{{ j.id }} · {{ j.profile }} · {{ jobLabels[j.state] }}
-          {{ j.result }}
+          {{
+            j.state === "completed" && !j.result?.trim()
+              ? "Aucun texte final"
+              : j.result
+          }}
           <button
             v-if="['running', 'pending'].includes(j.state)"
             :aria-label="`Annuler le job ${j.id}`"
@@ -626,96 +706,146 @@ onMounted(async () => {
         </p>
       </div>
     </section>
-    <aside v-if="panel && devices" class="settings">
-      <h3>Sources</h3>
-      <label v-for="s in devices.sources"
-        ><input type="checkbox" v-model="cfg.sources" :value="s" />{{
-          s
-        }}</label
+    <aside v-if="panel && devices" class="settings" aria-label="Réglages">
+      <button
+        :aria-expanded="advanced"
+        aria-controls="advanced-options"
+        @click="advanced = !advanced"
       >
-      <p v-if="!devices.sources.length">Aucune source PipeWire</p>
-      <h3>Modèles CPU</h3>
-      <label v-for="p in ['tiny', 'nano', '2b']"
-        ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{ p }} ·
-        {{ health?.models[p] ? "détecté" : "indisponible" }}</label
-      >
-      <label
-        >Threads
-        <input type="number" v-model.number="cfg.threads" min="1" max="6"
-      /></label>
-      <label
-        >Inactivité GNOME avant Nano et 2B (secondes)
-        <input
-          type="number"
-          min="0"
-          max="3600"
-          v-model.number="cfg.idle_seconds"
-      /></label>
-      <small
-        >0 désactive le contrôle d’inactivité. La protection sur batterie reste
-        active.</small
-      >
-      <p v-if="health?.heavy_admission === 'IDLE_UNAVAILABLE'">
-        Compteur GNOME indisponible. Traitements lourds en attente.
-      </p>
-      <h3>Archives</h3>
-      <label
-        >Volume de stockage
-        <select v-model="cfg.volume" aria-label="Volume de stockage">
-          <option value="">Disque local</option>
-          <option v-for="v in devices.volumes">{{ v }}</option>
-        </select>
-      </label>
-      <label
-        >Jours <input type="number" v-model.number="cfg.days" min="1"
-      /></label>
-      <h3>Fournisseur facultatif</h3>
-      <label
-        >URL du provider
-        <input
-          placeholder="URL HTTPS"
-          aria-label="URL du provider"
-          v-model="cfg.provider"
-          @input="cfg.allow_summary = cfg.allow_stt = false"
-        />
-      </label>
-      <label
-        >Modèle de résumé
-        <input
-          placeholder="Modèle de résumé"
-          aria-label="Modèle de résumé"
-          v-model="cfg.summary_model"
-        />
-      </label>
-      <label
-        ><input type="checkbox" v-model="cfg.allow_summary" />Envoyer
-        automatiquement les textes des sessions closes, historique compris, pour
-        résumé</label
-      >
-      <label
-        >Modèle audio
-        <input
-          placeholder="Modèle audio"
-          aria-label="Modèle audio STT"
-          v-model="cfg.stt_model"
-        />
-      </label>
-      <label
-        ><input type="checkbox" v-model="cfg.allow_stt" />Autoriser l’envoi
-        manuel de pistes audio</label
-      >
-      <label
-        >Clé du provider
-        <input
-          type="password"
-          placeholder="Clé du fournisseur"
-          aria-label="Clé du provider"
-          v-model="secret"
-        />
-      </label>
+        {{ advanced ? "← Réglages rapides" : "Paramètres avancés" }}
+      </button>
+      <div v-show="!advanced" class="options">
+        <label
+          ><input
+            type="checkbox"
+            v-model="cfg.live"
+            @change="toggle"
+          />Transcription en direct</label
+        >
+        <h3>Sources</h3>
+        <label v-for="s in devices.sources"
+          ><input type="checkbox" v-model="cfg.sources" :value="s" />{{
+            s
+          }}</label
+        >
+        <p v-if="!devices.sources.length">Aucune source PipeWire</p>
+        <h3>Modèles CPU</h3>
+        <label v-for="p in ['tiny', 'nano', '2b']"
+          ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{ p }} ·
+          {{ health?.models[p] ? "détecté" : "indisponible" }}</label
+        >
+      </div>
+      <div id="advanced-options" class="options" v-show="advanced">
+        <h3>Diagnostic</h3>
+        <template v-if="health">
+          <div v-if="health.latency_ms">
+            <b>Latence moteur hors affichage</b>
+            <p
+              v-for="(label, key) in {
+                first_partial: 'Premier texte',
+                tiny_final: 'Texte final',
+              }"
+              :key="key"
+            >
+              {{ label }} · {{ health.latency_ms[key].count }} mesures
+              <template v-if="health.latency_ms[key].count"
+                ><br />Dernière {{ health.latency_ms[key].last }} ms · p95
+                {{ health.latency_ms[key].p95 }} ms</template
+              >
+            </p>
+          </div>
+          <p>
+            {{ health.streams }} flux actifs ·
+            {{ health.pending_clips }} extraits à récupérer
+          </p>
+          <p>Tiny sans texte final · {{ health.tiny_empty ?? "—" }}</p>
+          <p>
+            {{ health.mounted ? "Stockage accessible" : "Volume déconnecté" }} ·
+            {{ health.space ? "Espace disponible" : "Espace insuffisant" }}
+          </p>
+          <details>
+            <summary>Diagnostic technique</summary>
+            <pre>{{ JSON.stringify(health, null, 2) }}</pre>
+          </details>
+        </template>
+        <p v-else>Service indisponible</p>
+        <h3>Performances</h3>
+        <label
+          >Threads
+          <input type="number" v-model.number="cfg.threads" min="1" max="6"
+        /></label>
+        <label
+          >Inactivité GNOME avant Nano et 2B (secondes)
+          <input
+            type="number"
+            min="0"
+            max="3600"
+            v-model.number="cfg.idle_seconds"
+        /></label>
+        <small
+          >0 désactive le contrôle d’inactivité. La protection sur batterie
+          reste active.</small
+        >
+        <p v-if="health?.heavy_admission === 'IDLE_UNAVAILABLE'">
+          Compteur GNOME indisponible. Traitements lourds en attente.
+        </p>
+        <h3>Archives</h3>
+        <label
+          >Volume de stockage
+          <select v-model="cfg.volume" aria-label="Volume de stockage">
+            <option value="">Disque local</option>
+            <option v-for="v in devices.volumes">{{ v }}</option>
+          </select>
+        </label>
+        <label
+          >Jours <input type="number" v-model.number="cfg.days" min="1"
+        /></label>
+        <h3>Fournisseur facultatif</h3>
+        <label
+          >URL du provider
+          <input
+            placeholder="URL HTTPS"
+            aria-label="URL du provider"
+            v-model="cfg.provider"
+            @input="cfg.allow_summary = cfg.allow_stt = false"
+          />
+        </label>
+        <label
+          >Modèle de résumé
+          <input
+            placeholder="Modèle de résumé"
+            aria-label="Modèle de résumé"
+            v-model="cfg.summary_model"
+          />
+        </label>
+        <label
+          ><input type="checkbox" v-model="cfg.allow_summary" />Envoyer
+          automatiquement les textes des sessions closes, historique compris,
+          pour résumé</label
+        >
+        <label
+          >Modèle audio
+          <input
+            placeholder="Modèle audio"
+            aria-label="Modèle audio STT"
+            v-model="cfg.stt_model"
+          />
+        </label>
+        <label
+          ><input type="checkbox" v-model="cfg.allow_stt" />Autoriser l’envoi
+          manuel de pistes audio</label
+        >
+        <label
+          >Clé du provider
+          <input
+            type="password"
+            placeholder="Clé du fournisseur"
+            aria-label="Clé du provider"
+            v-model="secret"
+          />
+        </label>
+      </div>
       <button class="primary" @click="configure">Appliquer</button>
-      <h3>Diagnostic</h3>
-      <pre>{{ JSON.stringify(health, null, 2) }}</pre>
     </aside>
   </main>
 </template>
@@ -775,6 +905,7 @@ button:hover,
 .active {
   border-color: #168372;
 }
+summary:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
@@ -803,7 +934,8 @@ aside {
   overflow: auto;
   flex-shrink: 0;
 }
-aside > * {
+aside > *,
+.options > * {
   display: block;
   width: 100%;
   margin-bottom: 10px;
@@ -854,6 +986,37 @@ section {
 }
 .settings {
   width: 264px;
+}
+.bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings p {
+  padding: 0;
+}
+.settings summary {
+  cursor: pointer;
+}
+.player {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 6px;
+  border-top: 1px solid var(--line);
+}
+.player span {
+  overflow-wrap: anywhere;
+}
+.player audio {
+  flex: 1;
+  min-width: 205px;
+  max-width: 100%;
+  height: 38px;
+}
+.player button:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 .versions {
   overflow: auto;

@@ -10,6 +10,7 @@ import wave
 
 import psutil
 
+from . import latency
 from .core import finish
 from .store import db, root, settings
 
@@ -242,6 +243,8 @@ def step():
                     )
                 else:
                     finish(d, j, result[0])
+                    if profile == "tiny":
+                        latency.final(d, j["asset"], result[0])
                     d.execute(
                         "update jobs set events=? where id=?",
                         (json.dumps(result[1]), j["id"]),

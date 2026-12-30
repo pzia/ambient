@@ -7,7 +7,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from . import spool
+from . import latency, spool
 from .config import AudioConfig
 from .core import create
 from .live import Preview
@@ -141,11 +141,14 @@ class Track:
             nonlocal preview, sent
             aid = None
             if preview:
-                preview.closed.set()
+                preview.close()
                 aid = preview.id
                 preview = None
             sent = 0
             if seg:
+                if aid is None:
+                    aid = uuid.uuid4().hex
+                latency.close_clip(aid)
                 save(seg.pcm, self.name, seg.started_at.timestamp(), aid=aid)
 
         try:
@@ -163,7 +166,8 @@ class Track:
                     emit(None)
                 if len(vad.active) >= sent + 10 and vad.fresh_speech_frames >= 10:
                     if not preview:
-                        preview = Preview(vad.active[0][1].timestamp())
+                        start = vad.active[0][1].timestamp()
+                        preview = Preview(start, start - self.clock.offset)
                     while len(vad.active) >= sent + 10:
                         preview.feed(
                             b"".join(x[0] for x in vad.active[sent : sent + 10])

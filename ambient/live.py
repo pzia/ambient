@@ -6,6 +6,7 @@ import subprocess
 import threading
 import uuid
 
+from . import latency
 from .core import create, reconcile
 from .jobs import available
 from .store import db, root, settings
@@ -22,16 +23,47 @@ def conversation(d, start):
     return r[0] if r else create(d, active=start)
 
 
+def update_words(committed, events):
+    if not any(e["type"] in ("partial", "commit") for e in events):
+        return ""
+    pending: list[str] = []
+    for event in events:
+        if event["type"] == "commit":
+            committed.extend(w["text"] for w in event["words"])
+            pending = []
+        elif event["type"] == "partial":
+            # Tiny v10 tail is the low-latency continuation of the open words.
+            # Both arrays are replaced by the next partial, never accumulated.
+            pending = [w["text"] for w in (*event["open"], *event.get("tail", ()))]
+    return " ".join(committed + pending).strip()
+
+
 class Preview:
-    def __init__(self, start):
+    def __init__(self, start, first_tick=None):
+        self.first_tick = first_tick
         self.id = uuid.uuid4().hex
         self.frames: queue.Queue[bytes] = queue.Queue(64)
         self.closed = threading.Event()
         self.start = start
-        if slot.acquire(False):
+        self.started = False
+        self.try_start()
+
+    def try_start(self):
+        if not self.started and slot.acquire(False):
+            self.started = True
             threading.Thread(target=self.process, daemon=True).start()
 
+    def close(self):
+        self.closed.set()
+        try:
+            self.frames.put_nowait(b"")
+        except queue.Full:
+            pass
+
     def feed(self, data):
+        if self.closed.is_set():
+            return
+        self.try_start()
         try:
             self.frames.put_nowait(data)
         except queue.Full:
@@ -69,22 +101,35 @@ class Preview:
 
                 deadline = threading.Timer(PREVIEW_TIMEOUT, expire)
                 deadline.start()
+                committed: list[str] = []
+                previous = ""
+                sid = None
                 try:
                     while not self.closed.is_set():
                         frame = self.frames.get(timeout=2)
+                        if not frame:
+                            return
                         p.stdin.write(frame)
                         p.stdin.flush()
                         events = json.loads(p.stdout.readline())
-                        for e in events:
-                            if e["type"] != "partial" or not e["open"]:
-                                continue
-                            text = " ".join(w["text"] for w in e["open"])
-                            with db(True) as d:
-                                if self.closed.is_set() or not settings(d).live:
-                                    return
+                        text = update_words(committed, events)
+                        if not text or text == previous:
+                            continue
+                        with db(True) as d:
+                            current = settings(d)
+                            if (
+                                self.closed.is_set()
+                                or not current.live
+                                or "tiny" not in current.profiles
+                            ):
+                                return
+                            if sid is None:
                                 sid = conversation(d, self.start)
-                                reconcile(d, sid, self.id, "partial", text)
-                            return
+                            reconcile(d, sid, self.id, "partial", text)
+                            if self.first_tick is not None:
+                                latency.observe(d, "first_partial", self.first_tick)
+                                self.first_tick = None
+                        previous = text
                 finally:
                     deadline.cancel()
                     p.kill()

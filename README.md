@@ -4,7 +4,9 @@
 
 Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS. Elle capture les conversations depuis PipeWire, transcrit en français avec des modèles CPU légers, permet la correction en direct ou différée dans un véritable éditeur de texte et expose ses données par REST et MCP. Elle ne contient pas de chat généraliste : les agents externes utilisent le MCP.
 
-**Préversion de développement installable, validation matérielle en attente.** La première livraison fonctionnelle visée est `v2.0.0-alpha.1`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo.
+**Préversion de développement installable, validation matérielle en attente.** La préversion actuelle est `v2.0.0-alpha.2`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo.
+
+**Déjà en alpha.1 ?** Suivre les sections 8 et 9 du [guide de mise à niveau et de vérification](docs/OPERATIONS.md). Le parcours conserve la base et les modèles existants. Suspendre la capture avant la bascule.
 
 ## Essayer la préversion
 

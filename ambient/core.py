@@ -102,10 +102,17 @@ def reconcile(d, sid, asset, profile, text):
     oid = "audio:" + asset
     if not text.strip():
         return
+    if (
+        profile == "partial"
+        and d.execute(
+            "select 1 from jobs where asset=? and state='completed'", (asset,)
+        ).fetchone()
+    ):
+        return
     prior = d.execute("select rev,payload from ops where oid=?", (oid,)).fetchone()
     if prior:
         # Narrow substitution: only a complete untouched asset, same source and interval.
-        if profile == "partial" or (
+        if (
             profile == "tiny"
             and d.execute(
                 "select 1 from jobs where asset=? and profile!='tiny' and state='completed'",
@@ -156,7 +163,9 @@ def reconcile(d, sid, asset, profile, text):
                 d,
                 sid,
                 Edit(
-                    oid=f"{oid}:{profile}",
+                    oid=f"{oid}:{profile}:{s['rev']}"
+                    if profile == "partial"
+                    else f"{oid}:{profile}",
                     base=s["rev"],
                     pos=start,
                     before=expected,
@@ -306,12 +315,31 @@ def decorations(d, sid) -> list[dict]:
     decs: list[dict] = []
 
     # 1. Provenance depuis les opérations
+    finalized = {
+        row[0]
+        for row in d.execute(
+            "select distinct asset from jobs join assets on assets.id=asset where sid=? and state='completed' and trim(result)!=''",
+            (sid,),
+        )
+    }
     for span in provenance_spans(d, sid):
         kind = span["origin"]
-        if kind == "human":
+        oid = span["oid"]
+        provisional = (
+            (kind == "append" or (kind == "upgrade" and ":partial:" in oid))
+            and oid.startswith("audio:")
+            and oid.split(":")[1] not in finalized
+        )
+        if provisional:
+            kind = "machine_append"
+        elif kind == "human":
             kind = "human_correction"
         elif kind == "append":
-            kind = "machine_append"
+            kind = (
+                "machine_chronological"
+                if oid.startswith("audio:")
+                else "machine_append"
+            )
         elif kind == "chronological":
             kind = "machine_chronological"
         elif kind == "upgrade":
@@ -322,7 +350,7 @@ def decorations(d, sid) -> list[dict]:
                 "end": span["end"],
                 "kind": kind,
                 "origin": span["origin"],
-                "state": "applied",
+                "state": "provisional" if provisional else "applied",
                 "approximate": False,
             }
         )

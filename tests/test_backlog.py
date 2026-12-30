@@ -223,3 +223,126 @@ def test_r07_two_tracks_correction_during_append():
             d.execute("select origin from ops where oid='split'").fetchone()[0]
             == "human"
         )
+
+
+def test_progressive_partial():
+    from ambient import core, live
+
+    committed = []
+    assert not live.update_words(["début"], [])
+    with store.db(True) as d:
+        sid = core.create(d)
+        for word in ("Bon", "Bonjour", "Bonjour ici"):
+            text = live.update_words(
+                committed, [dict(type="partial", open=[dict(text=word)])]
+            )
+            core.reconcile(d, sid, "a", "partial", text)
+            assert core.session(d, sid)["body"] == word
+        text = live.update_words(
+            committed,
+            [
+                dict(type="commit", words=[dict(text="Bonjour")]),
+                dict(type="partial", open=[dict(text="tous")]),
+            ],
+        )
+        assert text == "Bonjour tous"
+        core.change(
+            d,
+            sid,
+            core.Edit(oid="human", base=3, pos=0, before="Bonjour", insert="Salut"),
+        )
+        core.reconcile(d, sid, "a", "partial", text)
+        core.reconcile(d, sid, "a", "tiny", "Bonjour à tous")
+        assert core.session(d, sid)["body"] == "Salut ici"
+
+
+def test_continuous_frames():
+    from datetime import UTC, datetime, timedelta
+
+    from ambient.config import AudioConfig
+    from ambient.vad import EnergyVADSegmenter
+
+    vad = EnergyVADSegmenter(AudioConfig())
+    start = datetime.now(UTC)
+    out = []
+    frame = b"\x00\x40" * 320
+    for i in range(1250):
+        out.extend(vad.feed(frame, start + timedelta(milliseconds=20 * i)))
+    out.append(vad.flush())
+    assert [s.total_frames for s in out] == [400, 400, 400, 50]
+    assert b"".join(s.pcm for s in out) == frame * 1250
+
+
+def test_slot_retry_and_first_partial(monkeypatch):
+    """Delayed slot followed by actual pipe round trips with a synthetic worker."""
+    import sys
+
+    from ambient import core, latency, live
+
+    real = subprocess.Popen
+
+    def worker(cmd, **options):
+        return real(
+            [
+                sys.executable,
+                "-c",
+                """
+import json,sys
+for word in ("premier","deuxième"):
+    sys.stdin.buffer.read(640)
+    print(json.dumps([{"type":"partial","open":[],"tail":[{"text":word}]}]),flush=True)
+""",
+            ],
+            **options,
+        )
+
+    monkeypatch.setattr(live.subprocess, "Popen", worker)
+    monkeypatch.setattr(live, "available", lambda *_: True)
+    monkeypatch.setattr(latency, "now", lambda: 10.5)
+    with live.slot:
+        p = live.Preview(1.0, 10.0)
+        p.feed(bytes(640))
+        assert not p.started
+    p.feed(bytes(640))
+    p.feed(bytes(640))
+    assert live.slot.acquire(timeout=4)
+    live.slot.release()
+    with store.db() as d:
+        sid = d.execute("select id from sessions").fetchone()[0]
+        assert core.session(d, sid)["body"] == "deuxième"
+        assert core.decorations(d, sid)[0]["kind"] == "machine_append"
+        assert core.decorations(d, sid)[0]["state"] == "provisional"
+        assert latency.summary(d)["first_partial"] == dict(
+            count=1, last=500, p50=500, p95=500
+        )
+
+
+def test_latency_bounds_and_empty(monkeypatch):
+    from ambient import latency
+    from ambient.diagnostics import doctor
+
+    monkeypatch.setattr(latency, "now", lambda: 11.0)
+    with store.db(True) as d:
+        for i in range(120):
+            latency.observe(d, "first_partial", 11.0 - i / 1000)
+        assert latency.summary(d)["first_partial"] == dict(
+            count=100, last=119, p50=69, p95=114
+        )
+    monkeypatch.setattr(jobs, "available", lambda *_: True)
+    monkeypatch.setattr(
+        jobs, "infer", lambda j, _: ("privé" if j["asset"] == "a" * 32 else "", [])
+    )
+    for ch in ("a", "b"):
+        aid = ch * 32
+        latency.close_clip(aid)
+        audio.save(ch.encode() * 32000, "fake", 100.0, aid=aid)
+    monkeypatch.setattr(latency, "now", lambda: 12.0)
+    assert jobs.step() and jobs.step()
+    monkeypatch.setattr(audio, "sources", lambda: [])
+    monkeypatch.setattr(jobs, "admission", lambda _: "OK")
+    report = doctor()
+    assert report["tiny_empty"] == 1
+    assert report["latency_ms"]["tiny_final"] == dict(
+        count=1, last=1000, p50=1000, p95=1000
+    )
+    assert "privé" not in str(report)
