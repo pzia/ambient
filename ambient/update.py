@@ -443,23 +443,19 @@ def dirs_equal(a: Path, b: Path) -> bool:
     return True
 
 
-def build_frontend(source: Path, stage: Path) -> None:
-    """Compile le frontend dans le stage si les sources frontend ont changé."""
-    frontend_src = source / "frontend"
-    if not (frontend_src / "package.json").is_file():
+def build_frontend(stage: Path) -> None:
+    """Compile le frontend directement dans le stage.
+
+    Les sources Git n'incluent pas ``frontend/dist`` : on installe les
+    dépendances et on build dans le stage, sans copier ni supprimer de
+    sources.
+    """
+    frontend = stage / "frontend"
+    if not (frontend / "package.json").is_file():
         return
-    # Copie les sources frontend dans le stage puis build
-    stage_frontend = stage / "frontend"
-    if stage_frontend.exists():
-        shutil.rmtree(stage_frontend)
-    shutil.copytree(
-        frontend_src,
-        stage_frontend,
-        ignore=shutil.ignore_patterns("node_modules", "dist", "__pycache__"),
-    )
     env = dict(os.environ)
-    sp.run(["npm", "ci"], cwd=stage_frontend, check=True, env=env)
-    sp.run(["npm", "run", "build"], cwd=stage_frontend, check=True, env=env)
+    sp.run(["npm", "ci"], cwd=frontend, check=True, env=env)
+    sp.run(["npm", "run", "build"], cwd=frontend, check=True, env=env)
 
 
 def load_model_manifest(source: Path) -> list[dict]:
@@ -841,7 +837,7 @@ def update_from_git(
                     if "frontend" in changed or not (
                         stage / "frontend/dist/index.html"
                     ).is_file():
-                        build_frontend(stage, stage)
+                        build_frontend(stage)
                     # Backend : uv sync dans le stage
                     sp.run(
                         ["uv", "sync", "--frozen", "--no-dev", "--no-install-project"],

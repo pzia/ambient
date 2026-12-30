@@ -545,6 +545,40 @@ def test_deployment_decision_older_version_downgrade():
 
 
 # ---------------------------------------------------------------------------
+# Tests : compilation du frontend dans le stage
+# ---------------------------------------------------------------------------
+
+
+def test_build_frontend_runs_npm_in_stage_without_touching_sources(
+    tmp_path, monkeypatch
+):
+    """build_frontend build dans le stage sans supprimer ni copier les sources."""
+    frontend = tmp_path / "frontend"
+    (frontend / "src").mkdir(parents=True)
+    (frontend / "package.json").write_text("{}")
+    (frontend / "src/app.js").write_text("// source")
+    calls = []
+    monkeypatch.setattr(
+        update.sp, "run", lambda cmd, **kw: calls.append((cmd, kw.get("cwd")))
+    )
+    update.build_frontend(tmp_path)
+    assert calls == [
+        (["npm", "ci"], frontend),
+        (["npm", "run", "build"], frontend),
+    ]
+    assert (frontend / "src/app.js").is_file()
+    assert (frontend / "package.json").is_file()
+
+
+def test_build_frontend_without_package_json_does_nothing(tmp_path, monkeypatch):
+    """Sans package.json, aucun build n'est lancé."""
+    calls = []
+    monkeypatch.setattr(update.sp, "run", lambda cmd, **kw: calls.append(cmd))
+    update.build_frontend(tmp_path)
+    assert calls == []
+
+
+# ---------------------------------------------------------------------------
 # Tests : état initial des services, capture et applet (ticket #49)
 # ---------------------------------------------------------------------------
 
