@@ -21,7 +21,7 @@ def doctor(deep=False):
             "pragma quick_check" if deep else "select 'unchecked'"
         ).fetchone()[0]
     return dict(
-        version="2.0.0-alpha.2",
+        version="2.0.0-alpha.3",
         sqlite=sqlite3.sqlite_version,
         integrity=integrity,
         heavy_admission=jobs.admission(c.idle_seconds),
