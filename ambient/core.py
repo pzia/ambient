@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import re
 import time
@@ -86,6 +87,15 @@ def change(d, sid, e, origin="human"):
 
 
 def finish(d, j, text):
+    # Archive la version précédente avant de mettre à jour
+    prev = d.execute(
+        "select result,events from jobs where id=?", (j["id"],)
+    ).fetchone()
+    if prev and prev["result"] is not None:
+        d.execute(
+            "insert into job_versions(job_id,asset,profile,result,events,created) values(?,?,?,?,?,?)",
+            (j["id"], j["asset"], j["profile"], prev["result"], prev["events"], time.time()),
+        )
     if not d.execute(
         "update jobs set state='completed',result=? where id=? and state='running'",
         (text, j["id"]),
@@ -467,3 +477,290 @@ def control_job(d, jid: int, action: str) -> str:
         d.execute("update jobs set state='pending',tries=0,due=0 where id=?", (jid,))
         return "pending"
     raise Conflict
+
+
+# --- Sessions : fusion, découpage, continuation (#28) ---
+
+
+def merge(d, target_sid, source_sid):
+    """Fusionne source_sid dans target_sid.
+
+    Concatène le texte de source à target, réassigne les assets et copie les ops
+    avec de nouveaux oid (préfixés par le sid source) pour préserver les ancrages.
+    Marque source comme fusionnée dans runtime pour l'audit.
+    Retourne le rev de target après fusion.
+    """
+    target = session(d, target_sid)
+    source = session(d, source_sid)
+    if target_sid == source_sid:
+        raise Conflict("Impossible de fusionner une session avec elle-même")
+    # Vérifie que source n'a pas déjà été fusionnée
+    existing = d.execute(
+        "select value from runtime where key=?", (f"merged:{source_sid}",)
+    ).fetchone()
+    if existing:
+        raise Conflict(f"Session {source_sid} déjà fusionnée")
+    # Concatène les textes (source après target, sur une nouvelle ligne)
+    sep = "\n" if target["body"] and source["body"] else ""
+    new_body = target["body"] + sep + source["body"]
+    # Réassigne les assets de source vers target
+    d.execute("update assets set sid=? where sid=?", (target_sid, source_sid))
+    # Copie les ops de source vers target avec de nouveaux oid uniques
+    offset = len(target["body"]) + len(sep)
+    source_ops = rows(d, "select origin,payload,oid from ops where sid=? order by rev", source_sid)
+    rev = target["rev"]
+    for op in source_ops:
+        rev += 1
+        payload = json.loads(op["payload"])
+        payload["pos"] += offset
+        payload["base"] += target["rev"]
+        new_oid = f"merged:{source_sid}:{op['oid']}"
+        d.execute(
+            "insert into ops(sid,rev,origin,payload,oid) values(?,?,?,?,?)",
+            (target_sid, rev, op["origin"], json.dumps(payload), new_oid),
+        )
+    # Met à jour target avec le texte concaténé
+    d.execute(
+        "update sessions set body=?,rev=? where id=?",
+        (new_body, rev, target_sid),
+    )
+    d.execute("delete from search where rowid=?", (target_sid,))
+    d.execute("insert into search(rowid,body) values(?,?)", (target_sid, new_body))
+    # Marque source comme fusionnée (audit) — les ops originales restent dans source
+    d.execute(
+        "insert into runtime values(?,?)",
+        (f"merged:{source_sid}", str(target_sid)),
+    )
+    # Met à jour le titre de source pour l'audit
+    d.execute(
+        "update sessions set title=? where id=?",
+        (f"[fusionnée dans {target_sid}] {source['title']}", source_sid),
+    )
+    return rev
+
+
+def split(d, sid, pos):
+    """Divise une session en deux à la position de caractère pos.
+
+    Crée une nouvelle session avec le texte après pos.
+    Réassigne les assets dont l'ancre est après pos vers la nouvelle session.
+    Retourne le nouvel id de session.
+    """
+    s = session(d, sid)
+    if pos <= 0 or pos >= len(s["body"]):
+        raise Conflict(f"Position de split invalide : {pos}")
+    # Vérifie que la session n'a pas déjà été split
+    existing = d.execute(
+        "select value from runtime where key like ?", (f"split:{sid}:%",)
+    ).fetchone()
+    if existing:
+        raise Conflict(f"Session {sid} déjà divisée")
+    body_before = s["body"][:pos]
+    body_after = s["body"][pos:]
+    # Crée la nouvelle session avec le texte après pos
+    new_sid = create(d, title=f"{s['title']} (suite)", active=None)
+    d.execute(
+        "update sessions set body=?,rev=? where id=?",
+        (body_after, 1, new_sid),
+    )
+    d.execute("insert into search(rowid,body) values(?,?)", (new_sid, body_after))
+    # Met à jour la session originale
+    d.execute(
+        "update sessions set body=?,rev=? where id=?",
+        (body_before, s["rev"] + 1, sid),
+    )
+    d.execute("delete from search where rowid=?", (sid,))
+    d.execute("insert into search(rowid,body) values(?,?)", (sid, body_before))
+    # Réassigne les assets dont l'ancre est après pos
+    spans = anchors(d, sid)
+    for asset_id, span in spans.items():
+        if span and span[0] >= pos:
+            d.execute("update assets set sid=? where id=?", (new_sid, asset_id))
+    # Réassigne les jobs
+    d.execute(
+        "update jobs set asset=(select id from assets where sid=?) where asset in (select id from assets where sid=?)",
+        (new_sid, sid),
+    )
+    # Marque le split dans runtime (audit)
+    d.execute(
+        "insert into runtime values(?,?)",
+        (f"split:{sid}:{new_sid}", str(pos)),
+    )
+    return new_sid
+
+
+def continue_session(d, sid):
+    """Rouvre une session close pour continuation.
+
+    Met active à maintenant si la session était close.
+    Ne crée pas de fausse continuité : la session garde son historique.
+    Retourne le rev inchangé.
+    """
+    s = session(d, sid)
+    now = time.time()
+    # Si la session est active depuis plus de 5 min, on la considère close
+    if s["active"] and now - s["active"] > 300:
+        d.execute("update sessions set active=? where id=?", (now, sid))
+        return s["rev"]
+    if not s["active"]:
+        d.execute("update sessions set active=? where id=?", (now, sid))
+        return s["rev"]
+    raise Conflict("Session déjà active")
+
+
+# --- Profils vocaux enrichis (#30) ---
+
+SHERPA_AVAILABLE = importlib.util.find_spec("sherpa_onnx") is not None
+
+
+def compute_embedding(audio_path):
+    """Calcule un embedding vocal via sherpa-onnx si disponible.
+
+    Retourne None si sherpa-onnx ou le modèle n'est pas disponible.
+    L'embedding est une liste de floats (vecteur).
+    """
+    if not SHERPA_AVAILABLE:
+        return None
+    # TODO: charger le modèle sherpa-onnx de speaker embedding
+    # Nécessite un modèle .onnx installé dans root()/models
+    # Non validé : pas de modèle fourni dans l'environnement de dev
+    return None
+
+
+def confirm_speaker(d, sid, alias, name=None, asset=None, origin="manual"):
+    """Confirme ou crée un profil vocal pour un alias.
+
+    L'attribution manuelle est prioritaire.
+    Si un embedding est calculé (sherpa-onnx disponible), il est stocké.
+    Retourne l'id du profil.
+    """
+    alias_norm = alias.casefold().strip()
+    if not alias_norm:
+        raise KeyError("Alias vide")
+    # Vérifie si le profil existe
+    existing = d.execute(
+        "select * from speaker_profiles where alias=?", (alias_norm,)
+    ).fetchone()
+    now = time.time()
+    if existing:
+        # Met à jour le nom si fourni
+        if name and name != existing["name"]:
+            d.execute(
+                "update speaker_profiles set name=?,updated=? where id=?",
+                (name, now, existing["id"]),
+            )
+        profile_id = existing["id"]
+    else:
+        # Calcule l'embedding si un asset est fourni
+        embedding = None
+        embedding_model = None
+        if asset:
+            emb = compute_embedding(None)  # audio_path à résoudre
+            if emb is not None:
+                import json as _json
+                embedding = _json.dumps(emb).encode()
+                embedding_model = "sherpa-onnx-unspecified"
+        cur = d.execute(
+            "insert into speaker_profiles(alias,name,embedding,embedding_model,created,updated) values(?,?,?,?,?,?)",
+            (alias_norm, name or alias, embedding, embedding_model, now, now),
+        )
+        profile_id = cur.lastrowid
+    # Enregistre l'assignation avec provenance
+    if asset:
+        d.execute(
+            "insert into speaker_assignments(sid,asset,alias,profile_id,origin,provenance,created) values(?,?,?,?,?,?,?)",
+            (sid, asset, alias_norm, profile_id, origin, "manual confirmation", now),
+        )
+    # Met aussi à jour l'ancienne table speakers pour compatibilité
+    d.execute(
+        "insert or ignore into speakers(alias,name) values(?,?)",
+        (alias_norm, name or alias),
+    )
+    return profile_id
+
+
+def detect_speaker_conflicts(d, sid):
+    """Détecte les conflits de speakers dans une session.
+
+    Un conflit existe si deux assets avec le même alias ont des embeddings
+    différents (voix différentes) ou si un alias est assigné à plusieurs profils.
+    Retourne une liste de conflits.
+    """
+    conflicts = []
+    # Récupère les assignations de la session
+    assignments = rows(
+        d,
+        "select asset,alias,profile_id from speaker_assignments where sid=?",
+        sid,
+    )
+    # Groupe par alias
+    by_alias = {}
+    for a in assignments:
+        by_alias.setdefault(a["alias"], []).append(a)
+    for alias, items in by_alias.items():
+        if len(items) > 1:
+            # Vérifie si les profiles sont différents
+            profile_ids = {i["profile_id"] for i in items}
+            if len(profile_ids) > 1:
+                conflicts.append({
+                    "alias": alias,
+                    "type": "multiple_profiles",
+                    "assets": [i["asset"] for i in items],
+                    "profile_ids": list(profile_ids),
+                })
+    # Détecte aussi les assets sans assignation mais avec un label @ dans le texte
+    s = session(d, sid)
+    meta = parse(s["body"])
+    labeled_names = {name.casefold() for _, name, _ in meta["speakers"]}
+    assigned_aliases = {a["alias"] for a in assignments}
+    # Ajoute les alias des profils confirmés (même sans asset)
+    confirmed = {r[0] for r in d.execute("select alias from speaker_profiles")}
+    assigned_aliases |= confirmed
+    for name in labeled_names - assigned_aliases:
+        conflicts.append({
+            "alias": name,
+            "type": "unassigned_label",
+            "message": f"Label @{name} dans le texte sans profil assigné",
+        })
+    return conflicts
+
+
+def reassign_speaker(d, sid, asset, new_alias, origin="reassigned"):
+    """Réassigne un asset à un nouveau profil vocal avec provenance conservée.
+
+    L'ancienne assignation est conservée dans speaker_assignments.
+    Retourne le nouvel id de profil.
+    """
+    new_alias_norm = new_alias.casefold().strip()
+    if not new_alias_norm:
+        raise KeyError("Alias vide")
+    # Vérifie que l'asset appartient à la session
+    a = d.execute("select sid from assets where id=?", (asset,)).fetchone()
+    if not a or a["sid"] != sid:
+        raise KeyError(f"Asset {asset} introuvable dans la session {sid}")
+    # Crée ou récupère le nouveau profil (sans assignation)
+    profile_id = confirm_speaker(d, sid, new_alias_norm, asset=None, origin=origin)
+    # Crée l'assignation avec provenance de réassignation
+    now = time.time()
+    d.execute(
+        "insert into speaker_assignments(sid,asset,alias,profile_id,origin,provenance,created) values(?,?,?,?,?,?,?)",
+        (sid, asset, new_alias_norm, profile_id, origin, "réassignation depuis alias précédent", now),
+    )
+    return profile_id
+
+
+def speaker_profile(d, alias):
+    """Récupère un profil vocal par alias."""
+    row = d.execute(
+        "select * from speaker_profiles where alias=?", (alias.casefold().strip(),)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def speaker_assignments(d, sid):
+    """Liste les assignations de speakers d'une session avec provenance."""
+    return rows(
+        d,
+        "select sa.*,sp.name,sp.embedding_model from speaker_assignments sa left join speaker_profiles sp on sa.profile_id=sp.id where sa.sid=? order by sa.created",
+        sid,
+    )

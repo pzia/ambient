@@ -151,6 +151,47 @@ def new() -> int:
         return core.create(d)
 
 
+class MergeRequest(BaseModel):
+    source_sid: int
+
+
+class SplitRequest(BaseModel):
+    pos: int
+
+
+@app.post(P + "/sessions/{sid}/merge")
+def merge(sid: int, req: MergeRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.merge(d, sid, req.source_sid)
+        except core.Conflict as e:
+            raise HTTPException(409, str(e)) from None
+        except KeyError:
+            raise HTTPException(404) from None
+
+
+@app.post(P + "/sessions/{sid}/split")
+def split(sid: int, req: SplitRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.split(d, sid, req.pos)
+        except core.Conflict as e:
+            raise HTTPException(409, str(e)) from None
+        except KeyError:
+            raise HTTPException(404) from None
+
+
+@app.post(P + "/sessions/{sid}/continue")
+def continue_session(sid: int) -> int:
+    with db(True) as d:
+        try:
+            return core.continue_session(d, sid)
+        except core.Conflict as e:
+            raise HTTPException(409, str(e)) from None
+        except KeyError:
+            raise HTTPException(404) from None
+
+
 @app.post(P + "/import")
 def ingest(file: UploadFile) -> int:
     if not (file.content_type or "").startswith("audio/"):
@@ -251,6 +292,49 @@ def speaker(sid: int, alias: str) -> int:
         return core.confirm(d, sid, alias)
 
 
+class ConfirmSpeakerRequest(BaseModel):
+    alias: str
+    name: str | None = None
+    asset: str | None = None
+
+
+@app.post(P + "/sessions/{sid}/speakers/confirm")
+def confirm_speaker(sid: int, req: ConfirmSpeakerRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.confirm_speaker(d, sid, req.alias, req.name, req.asset, origin="manual")
+        except KeyError as e:
+            raise HTTPException(400, str(e)) from None
+
+
+@app.get(P + "/sessions/{sid}/speakers/conflicts")
+def speaker_conflicts(sid: int) -> list[dict]:
+    with db() as d:
+        core.session(d, sid)  # vérifie que la session existe
+        return core.detect_speaker_conflicts(d, sid)
+
+
+class ReassignSpeakerRequest(BaseModel):
+    asset: str
+    new_alias: str
+
+
+@app.post(P + "/sessions/{sid}/speakers/reassign")
+def reassign_speaker(sid: int, req: ReassignSpeakerRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.reassign_speaker(d, sid, req.asset, req.new_alias)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+
+
+@app.get(P + "/sessions/{sid}/speakers/assignments")
+def speaker_assignments(sid: int) -> list[dict]:
+    with db() as d:
+        core.session(d, sid)
+        return core.speaker_assignments(d, sid)
+
+
 @app.get(P + "/sessions/{sid}/raw")
 def raw(sid: int) -> list[dict]:
     with db() as d:
@@ -268,6 +352,33 @@ def control_job(jid: int, action: Literal["cancel", "retry"]) -> str:
             return core.control_job(d, jid, action)
         except core.Conflict:
             raise HTTPException(409, "État incompatible") from None
+
+
+class ReprocessRequest(BaseModel):
+    profile: Literal["tiny", "nano", "2b"]
+
+
+@app.post(P + "/assets/{aid}/reprocess")
+def reprocess(aid: str, req: ReprocessRequest) -> int:
+    from . import jobs
+    try:
+        return jobs.reprocess(aid, req.profile)
+    except KeyError:
+        raise HTTPException(404, "Asset introuvable") from None
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+
+
+@app.get(P + "/assets/{aid}/versions")
+def versions(aid: str, profile: str = "tiny") -> list[dict]:
+    from . import jobs
+    return jobs.job_versions(aid, profile)
+
+
+@app.get(P + "/assets/{aid}/compare")
+def compare(aid: str) -> dict:
+    from . import jobs
+    return jobs.compare_engines(aid)
 
 
 @app.put(P + "/sessions/{sid}/pin")

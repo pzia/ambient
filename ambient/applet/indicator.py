@@ -1,25 +1,43 @@
-"""Indicateur AppIndicator/StatusNotifier pour l'applet Ambient.
+"""Indicateur StatusNotifier pour l'applet Ambient.
 
-Nécessite PyGObject avec AppIndicator3 (fourni par Ubuntu). Le code est protégé
-par des gardes d'import pour permettre les tests sans bureau GNOME.
+Utilise AyatanaAppIndicator3 (moderne, Ubuntu 26.04) avec fallback sur
+AppIndicator3 (legacy). Le code est protégé par des gardes d'import pour
+permettre les tests sans bureau GNOME.
 """
 
+import os
 import threading
 from typing import Any
 
 from .controller import Controller
 from .state import ConnectionState
 
+# Essaye Ayatana d'abord (moderne), puis AppIndicator3 (legacy)
+AppIndicator: Any = None
+GLib: Any = None
+Gtk: Any = None
+HAS_INDICATOR = False
+
 try:
+    import importlib
+
     import gi  # type: ignore[import-not-found]
 
-    gi.require_version("AppIndicator3", "0.1")
-    from gi.repository import AppIndicator3, GLib, Gtk  # type: ignore[import-not-found]
+    for module_name in ("AyatanaAppIndicator3", "AppIndicator3"):
+        try:
+            gi.require_version(module_name, "0.1")
+            AppIndicator = importlib.import_module(
+                f"gi.repository.{module_name}"
+            )
+            break
+        except (ImportError, ValueError):
+            continue
 
-    HAS_APPINDICATOR = True
+    GLib = importlib.import_module("gi.repository.GLib")
+    Gtk = importlib.import_module("gi.repository.Gtk")
+    HAS_INDICATOR = AppIndicator is not None
 except (ImportError, ValueError):
-    HAS_APPINDICATOR = False
-    AppIndicator3 = GLib = Gtk = Any  # type: ignore[assignment,misc]
+    pass
 
 # Icônes standards freedesktop, lisibles en themes clair/sombre.
 ICONS = {
@@ -56,13 +74,26 @@ class AppletIndicator:
         self._running = False
 
     def start(self):
-        if not HAS_APPINDICATOR:
-            raise RuntimeError("AppIndicator3 indisponible (PyGObject manquant)")
-        GLib.threads_init()
-        self.indicator = AppIndicator3.Indicator.new(  # type: ignore[attr-defined]
+        if not HAS_INDICATOR:
+            raise RuntimeError(
+                "StatusNotifier indisponible. Installer python3-gi et "
+                "gir1.2-ayatana-appindicator3-0.1 (ou gir1.2-appindicator3-0.1)."
+            )
+        # Force la connexion au display si pas déjà fait
+        if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            # Essaie de détecter le display depuis la session
+            runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+            for d in ("wayland-0", "wayland-1"):
+                if os.path.exists(f"{runtime}/{d}"):
+                    os.environ["WAYLAND_DISPLAY"] = d
+                    break
+            else:
+                os.environ["DISPLAY"] = ":0"
+        GLib.threads_init()  # type: ignore[attr-defined,union-attr]
+        self.indicator = AppIndicator.Indicator.new(  # type: ignore[attr-defined]
             "ambient",
             ICONS["unknown"],
-            AppIndicator3.IndicatorStatus.ACTIVE,  # type: ignore[attr-defined]
+            AppIndicator.IndicatorStatus.ACTIVE,  # type: ignore[attr-defined]
         )
         self.indicator.set_title("Ambient")
         self.indicator.set_icon_full(ICONS["unknown"], "Ambient — état inconnu")
@@ -154,14 +185,15 @@ class AppletIndicator:
 
     def stop(self):
         self._running = False
-        if HAS_APPINDICATOR:
+        if HAS_INDICATOR:
             Gtk.main_quit()  # type: ignore[attr-defined]
 
 
 def main():
-    if not HAS_APPINDICATOR:
+    if not HAS_INDICATOR:
         raise SystemExit(
-            "AppIndicator3 requis. Installer python3-gi et gir1.2-appindicator3-0.1."
+            "StatusNotifier requis. Installer python3-gi et "
+            "gir1.2-ayatana-appindicator3-0.1 (ou gir1.2-appindicator3-0.1)."
         )
     indicator = AppletIndicator()
     indicator.start()
