@@ -40,11 +40,13 @@ def test_segment_speech_splits_at_long_pause():
     start1, seg1 = segments[0]
     start2, seg2 = segments[1]
     assert start1 == 0.0
-    # Coupe au milieu de la pause (frames 10..19) : frame 15. Second segment :
-    # pré-roll de 3 trames avant la parole (frame 20) : frame 17.
-    assert start2 == pytest.approx(17 * 0.04)
+    # Premier segment : commence par la parole, pas de préfixe ajouté.
     assert len(seg1) == 15 * FRAME_BYTES
-    assert len(seg2) == 13 * FRAME_BYTES
+    # Second segment : pré-roll de 3 trames (frame 17), silence en tête court
+    # (3 trames) complété à HEAD_SILENCE_FRAMES (7) : +4 trames de zéros.
+    assert start2 == pytest.approx(17 * 0.04)
+    assert len(seg2) == 17 * FRAME_BYTES
+    assert seg2[: 4 * FRAME_BYTES] == b"\x00" * (4 * FRAME_BYTES)
 
 
 def test_segment_speech_no_split_on_short_pause():
@@ -69,9 +71,21 @@ def test_segment_speech_long_leading_silence_reduced_to_pre_roll():
     assert len(segments) == 1
     start, seg = segments[0]
     # Coupe au milieu du silence initial (frame 25), puis pré-roll de 3 trames
-    # avant la parole (frame 50) : frame 47.
+    # avant la parole (frame 50) : frame 47. Silence en tête court (3 trames)
+    # complété à 7 trames : +4 trames de zéros.
     assert start == pytest.approx(47 * 0.04)
-    assert len(seg) == 13 * FRAME_BYTES
+    assert len(seg) == 17 * FRAME_BYTES
+    assert seg[: 4 * FRAME_BYTES] == b"\x00" * (4 * FRAME_BYTES)
+
+
+def test_segment_speech_no_prefix_when_starts_with_speech():
+    """Un segment qui commence directement par la parole n'est pas préfixé."""
+    pcm = SPEECH * 20
+    segments = audio.segment_speech(pcm)
+    assert len(segments) == 1
+    start, seg = segments[0]
+    assert start == 0.0
+    assert seg == pcm  # inchangé, pas de silence ajouté
 
 
 def test_decode_bounded_uses_speech_segments(monkeypatch):
@@ -98,5 +112,7 @@ def test_decode_bounded_uses_speech_segments(monkeypatch):
     starts = [c[0] for c in calls]
     assert starts[0] == 0.0
     assert starts[1] == pytest.approx(47 * 0.04)
+    # Second segment : préfixe conditionnel de 4 trames (silence court complété)
+    assert calls[1][1] == 32 * FRAME_BYTES
     # Plus de découpage fixe en blocs de 320000 octets
     assert all(size < 320000 for _, size in calls)

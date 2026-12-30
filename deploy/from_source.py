@@ -107,8 +107,6 @@ def deploy(backup):
             raise RuntimeError("Version identique ou plus récente déjà installée")
         for unit in update.UNITS:
             update.system("is-active", unit)
-        if update.applet_was_running():
-            raise RuntimeError("Arrêter l’applet avant de continuer")
         if shutil.disk_usage(root()).free < 1_000_000_000:
             raise RuntimeError("Espace disque insuffisant")
         if json.loads(subprocess.check_output([old / "launcher", "doctor", "--json"]))[
