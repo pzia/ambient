@@ -45,7 +45,7 @@ def check_api(expected):
 
 
 def stage_sources(stage, old):
-    for name in ("contracts", "frontend/dist", "ambient", "deploy"):
+    for name in ("contracts", "frontend/dist", "ambient", "deploy", "gnome-extension"):
         shutil.copytree(
             SOURCE / name,
             stage / name,

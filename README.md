@@ -13,7 +13,7 @@ Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS.
 Utiliser un compte Ubuntu 26.04 x86_64 de test avec systemd utilisateur, Python 3.14, [uv](https://docs.astral.sh/uv/), la commande GitHub `gh` avec attestations et, depuis les sources, Node 24. Vérifier la provenance du code avant installation. Les démons ne téléchargent aucun modèle.
 
 ```bash
-sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin python3-gi gir1.2-appindicator3-0.1
+sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin
 # Depuis la racine du dépôt, omettre la ligne npm avec l'archive déjà compilée
 (cd frontend && npm ci && npm run build)
 ./deploy/install.sh
@@ -23,6 +23,8 @@ ambient open
 ```
 
 Le script installe un environnement isolé dans `$XDG_DATA_HOME/ambient/releases` (par défaut `~/.local/share/ambient/releases`), la commande et deux services utilisateur démarrés à la connexion. La capture est désactivée initialement. `ambient open` ouvre la boucle locale sur le port 8765 avec un jeton dans le fragment. Utiliser un profil de navigateur privé, ne jamais partager l’URL initiale. Vérifier l’état avec `ambient status`, consulter `ambient logs`, arrêter avec `ambient stop` ou relancer avec `ambient restart`. `ambient uninstall` désactive les unités et garde les fichiers.
+
+L’[extension GNOME facultative](gnome-extension/ambient-applet@ambient/README.md) fournit le menu de capture. Après installation, fermer puis rouvrir la session GNOME avant de l’activer volontairement. Le suivi des essais sur Ubuntu se fait dans [#13](https://github.com/pzia/ambient/issues/13).
 
 ### Activer la transcription française
 

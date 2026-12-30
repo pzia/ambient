@@ -10,7 +10,7 @@ Garanties :
 - Verrou exclusif et reprise après interruption via journal ``.update-pending``.
 - Snapshot SQLite cohérent avant toute migration, rollback code/environnement/schéma.
 - Suspension de la capture et restauration de l'état initial des services.
-- Installation/mise à jour de l'extension GNOME Shell si présente dans la release.
+- Mise à jour de l'extension GNOME Shell déjà installée, sans activation.
 - Rétention des sauvegardes techniques bornée (3 versions max, 24h max).
 """
 
@@ -23,6 +23,7 @@ import re
 import shutil
 import sqlite3
 import subprocess as sp
+import sys
 import tarfile
 import tempfile
 import time
@@ -32,6 +33,8 @@ from pathlib import Path
 
 import httpx
 from packaging.version import Version
+
+from deploy import gnome_extension
 
 from .store import db, root, settings
 
@@ -47,64 +50,6 @@ MAX_TECH_BACKUP_AGE_HOURS = 24
 
 # Préfixe des sauvegardes techniques (distinct des sauvegardes utilisateur)
 TECH_BACKUP_PREFIX = "update-backup-"
-
-# Extension GNOME Shell
-GNOME_EXT_UUID = "ambient-applet@ambient"
-GNOME_EXT_NAME = "ambient-applet@ambient"
-
-
-def units_dir() -> Path:
-    xdg = os.getenv("XDG_CONFIG_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".config"
-    return base / "systemd/user"
-
-
-def gnome_extensions_dir() -> Path:
-    return Path.home() / ".local/share/gnome-shell/extensions"
-
-
-def has_gnome_extension(release: Path) -> bool:
-    """Vrai si la release contient l'extension GNOME Shell."""
-    return (release / "gnome-extension" / GNOME_EXT_NAME / "extension.js").is_file()
-
-
-def install_gnome_extension(release: Path) -> bool:
-    """Installe/met à jour l'extension GNOME Shell depuis la release.
-
-    Retourne True si l'extension a été installée/mise à jour.
-    """
-    if not has_gnome_extension(release):
-        return False
-    src = release / "gnome-extension" / GNOME_EXT_NAME
-    dst = gnome_extensions_dir() / GNOME_EXT_NAME
-    gnome_extensions_dir().mkdir(parents=True, exist_ok=True)
-    if dst.exists():
-        shutil.rmtree(dst)
-    shutil.copytree(src, dst)
-    # Active l'extension
-    sp.run(
-        ["gnome-extensions", "enable", GNOME_EXT_NAME],
-        capture_output=True,
-        timeout=15,
-    )
-    return True
-
-
-def remove_legacy_applet():
-    """Nettoie les traces de l'ancien applet AppIndicator Python."""
-    # Supprime le unit file systemd
-    unit_path = units_dir() / "ambient-applet.service"
-    if unit_path.exists() or unit_path.is_symlink():
-        sp.run(["systemctl", "--user", "disable", "--now", "ambient-applet"],
-               capture_output=True, timeout=15)
-        unit_path.unlink(missing_ok=True)
-        reload_systemd()
-    # Supprime le répertoire Python applet de la release courante
-    current = root() / "current"
-    if current.is_symlink():
-        applet_dir = current.resolve() / "ambient" / "applet"
-        if applet_dir.exists():
-            shutil.rmtree(applet_dir, ignore_errors=True)
 
 
 def service_states() -> dict[str, bool]:
@@ -135,10 +80,6 @@ def set_record(record: bool) -> None:
         s = settings(d)
         s.record = record
         d.execute("update config set value=? where id=1", (s.model_dump_json(),))
-
-
-def reload_systemd():
-    sp.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
 
 
 def sync_dir(path):
@@ -249,8 +190,8 @@ def activate(stage, check, initial_states=None, initial_record=False):
     l'opération, ticket #49), la capture est suspendue avant l'arrêt des
     services, seuls les services initialement actifs sont redémarrés, l'api
     est remise arrêtée si elle l'était. ``initial_record`` restaure la capture
-    avant le redémarrage de core. L'extension GNOME Shell est installée/mise
-    à jour si présente dans la release.
+    avant le redémarrage de core. Seule une extension GNOME déjà installée
+    est actualisée, une fois la bascule validée.
     """
     if initial_states is None:
         initial_states = {unit: True for unit in UNITS}
@@ -265,8 +206,6 @@ def activate(stage, check, initial_states=None, initial_record=False):
     system("stop", *UNITS)
     try:
         switch(stage)
-        # Installe/met à jour l'extension GNOME Shell si présente
-        install_gnome_extension(stage)
         system("start", "ambient-api")
         check()
         if manage_initial_state:
@@ -295,6 +234,13 @@ def activate(stage, check, initial_states=None, initial_record=False):
             system("start", *UNITS)
         raise
     complete()
+    # Optional desktop integration must not block a validated backend or run
+    # GNOME commands (e.g. on a headless installation or a disabled extension).
+    try:
+        if gnome_extension.install_gnome_extension(stage, existing_only=True):
+            print("Extension GNOME mise à jour. Reconnecter la session pour la recharger.")
+    except (OSError, ValueError):
+        print("Extension GNOME non actualisée. Vérifier son installation.", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -638,8 +584,6 @@ def update_from_release(client: httpx.Client, prerelease: bool) -> None:
         )
         stage = prepare()
         unpack(path, asset["digest"], stage)
-        remove_legacy_applet()
-        install_gnome_extension(stage)
         version = tomllib.loads((stage / "pyproject.toml").read_text())["project"][
             "version"
         ]
@@ -824,9 +768,6 @@ def update_from_git(
                     if models:
                         models_dir = root() / "models"
                         fetch_models(client, models, models_dir)
-
-                    remove_legacy_applet()
-                    install_gnome_extension(stage)
 
                     # 6. Sauvegarde technique + snapshot SQLite avant migration
                     create_tech_backup(f"before-{old_version}")
