@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, StrictBool
 
 from . import archive, audio, core, providers
 from .access import authorize
@@ -105,6 +106,30 @@ def configure(c: Settings) -> Settings:
     with db(True) as d:
         d.execute("update config set value=?", (c.model_dump_json(),))
     return c
+
+
+class CaptureToggle(BaseModel):
+    enabled: StrictBool
+
+
+@app.put(P + "/capture/record")
+def set_record(t: CaptureToggle) -> bool:
+    with db(True) as d:
+        d.execute(
+            "update config set value=json_set(value,'$.record',?) where id=1",
+            (t.enabled,),
+        )
+    return t.enabled
+
+
+@app.put(P + "/capture/live")
+def set_live(t: CaptureToggle) -> bool:
+    with db(True) as d:
+        d.execute(
+            "update config set value=json_set(value,'$.live',?) where id=1",
+            (t.enabled,),
+        )
+    return t.enabled
 
 
 @app.get(P + "/sessions")

@@ -16,6 +16,19 @@
         "title": "Body_ingest_api_v1_import_post",
         "type": "object"
       },
+      "CaptureToggle": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "CaptureToggle",
+        "type": "object"
+      },
       "Edit": {
         "properties": {
           "base": {
@@ -241,6 +254,84 @@
           }
         },
         "summary": "Preview"
+      }
+    },
+    "/api/v1/capture/live": {
+      "put": {
+        "operationId": "set_live_api_v1_capture_live_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureToggle"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Set Live Api V1 Capture Live Put",
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Live"
+      }
+    },
+    "/api/v1/capture/record": {
+      "put": {
+        "operationId": "set_record_api_v1_capture_record_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureToggle"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Set Record Api V1 Capture Record Put",
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Record"
       }
     },
     "/api/v1/devices": {

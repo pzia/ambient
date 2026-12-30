@@ -1,5 +1,48 @@
 # Applet GNOME — spécification fonctionnelle
 
+## Statut d'implémentation (branche `feat/gnome-applet`)
+
+> **Implémentation en cours** — ticket #13. Voir [ADR-001](ADR-001-applet-gnome.md)
+> pour le choix technique (AppIndicator/StatusNotifier via script Python).
+>
+> **Validation GNOME réelle : NON EXÉCUTÉE.** Les tests automatisés couvrent la
+> machine à états, le client API, les commandes et la resynchronisation avec un
+> backend simulé. Les critères GNOME-01 à GNOME-10 nécessitant un bureau GNOME
+> réel (zone de notification, Wayland, thèmes, clavier) restent à exécuter sur
+> Ubuntu 26.04.
+
+### Composants implémentés
+
+| Composant | Chemin | Description |
+|---|---|---|
+| Machine à états | `ambient/applet/state.py` | Distingue requête en cours, succès, échec, timeout, inconnu |
+| Client API | `ambient/applet/client.py` | Appelle la même API REST locale que l'UI et la CLI |
+| Contrôleur | `ambient/applet/controller.py` | Orchestre client + états, commandes Record/Live indépendantes |
+| Indicateur | `ambient/applet/indicator.py` | AppIndicator3 avec menu français (Record, Live, Ouvrir, Diagnostics) |
+| Endpoints REST | `ambient/api.py` | `PUT /api/v1/capture/record`, `PUT /api/v1/capture/live` |
+| Tests | `tests/test_applet.py`, `tests/test_capture_api.py` | 28 tests avec backend simulé |
+| ADR | `docs/ADR-001-applet-gnome.md` | Comparaison AppIndicator vs extension GNOME Shell |
+
+### Activation
+
+L'applet est installée mais **non activée par défaut**. Activation explicite :
+
+```bash
+systemctl --user enable --now ambient-applet
+```
+
+Désactivation :
+
+```bash
+systemctl --user disable --now ambient-applet
+```
+
+### Dépendances système
+
+```bash
+sudo apt install python3-gi gir1.2-appindicator3-0.1
+```
+
 ## 1. Besoin
 
 Ambient doit rester contrôlable et compréhensible depuis le bureau Ubuntu, même quand son interface principale n'est pas ouverte. L'applet GNOME est le point d'accès permanent aux commandes usuelles de capture et à l'état de fonctionnement ; elle n'est pas un second écran de transcription ni une application autonome d'enregistrement.
@@ -67,26 +110,39 @@ Exigences fonctionnelles :
 - Pas de notification intrusive à chaque changement de parole ou tâche normale. Les notifications ponctuelles et leur politique de déclenchement sont une proposition à préciser ; réserver les alertes aux anomalies utiles, sans répétition excessive.
 - Libellés français, états accessibles sans dépendre de la couleur, utilisation possible au clavier selon les mécanismes du bureau.
 
-### Choix technique à valider
+### Choix technique
 
-Le dépôt mentionne AppIndicator comme piste. Choisir entre l'intégration AppIndicator/StatusNotifier et une extension GNOME Shell seulement après un essai sur l'Ubuntu 26.04 réel. Vérifier la disponibilité de la zone de notification, le comportement sous Wayland, les dépendances, installation/désinstallation, accessibilité et compatibilité avec les mises à jour de GNOME. Pas de dépendance à une version de Shell supposée ni d'installation forcée d'une extension non validée. Si l'intégration de bureau est indisponible, le fonctionnement de base via l'UI locale et la CLI reste possible.
+Voir [ADR-001](ADR-001-applet-gnome.md) pour la comparaison détaillée entre
+AppIndicator/StatusNotifier et extension GNOME Shell.
+
+**Choix retenu (réversible)** : AppIndicator/StatusNotifier via script Python
+(`ambient/applet/indicator.py`), pour la réutilisabilité du code Python, l'installation
+cohérente avec le reste d'Ambient (fichiers utilisateur + systemd), et l'indépendance
+à la version de GNOME Shell.
+
+La validation sur Ubuntu 26.04 réel reste nécessaire pour confirmer la disponibilité
+du support StatusNotifier, le comportement sous Wayland et la maintenance à long terme.
 
 ## 7. Critères d'acceptation
 
-| ID | Vérification |
-|---|---|
-| GNOME-01 | Avec la configuration activée, l'indicateur est visible à l'ouverture de la session sur l'Ubuntu cible. |
-| GNOME-02 | Enregistrer/suspendre/reprendre depuis le menu ; l'état effectif est visible et cohérent avec l'UI et le backend. |
-| GNOME-03 | Activer/désactiver Live depuis le menu sans changement implicite de Record ; vérifier les quatre combinaisons de réglages. |
-| GNOME-04 | Modifier Record et Live depuis l'UI ou la CLI ; l'applet se met à jour sans redémarrage. |
-| GNOME-05 | Ouvrir Ambient depuis le menu puis fermer l'UI ; la capture reste telle qu'elle était configurée. |
-| GNOME-06 | Arrêter ou rendre le backend injoignable : aucun état de capture active non confirmé ; le menu reste utilisable pour les actions disponibles. |
-| GNOME-07 | Redémarrer le service et l'applet : resynchronisation, aucun doublon, aucune modification involontaire des préférences. |
-| GNOME-08 | Tester refus, erreur et timeout sur une commande : ne pas afficher de succès fictif et signaler l'échec. |
-| GNOME-09 | Tester les icônes et le menu sous thèmes clair/sombre et navigation clavier ; états différenciables sans couleur seule. |
-| GNOME-10 | Vérifier qu'aucune donnée de conversation n'est exposée dans les notifications par défaut et que la mise à jour/désinstallation n'altère pas les données utilisateur. |
+| ID | Vérification | Statut |
+|---|---|---|
+| GNOME-01 | Indicateur visible à l'ouverture de session sur Ubuntu cible. | ⬜ À exécuter sur Ubuntu 26.04 (pas de bureau GNOME en sandbox) |
+| GNOME-02 | Record suspend/reprend depuis le menu ; état cohérent applet/UI/backend. | 🟡 Partiel : logique testée automatiquement (tests/test_applet.py) ; validation menu réel restante |
+| GNOME-03 | Live indépendant de Record ; quatre combinaisons vérifiées. | ✅ Automatisé : `test_four_combinations`, `test_four_combinations_via_endpoints` |
+| GNOME-04 | Modifications UI/CLI reflétées sans redémarrage. | 🟡 Partiel : resync testée automatiquement ; validation temps réel restante |
+| GNOME-05 | Ouverture/fermeture UI sans changement involontaire de capture. | 🟡 Partiel : non modifié par l'applet par construction ; validation réelle restante |
+| GNOME-06 | Backend injoignable : aucune capture active non confirmée. | ✅ Automatisé : `test_refresh_unreachable`, `test_command_failures` |
+| GNOME-07 | Redémarrages avec resynchronisation, sans doublon ni perte. | 🟡 Partiel : resync testée ; redémarrage service réel restant |
+| GNOME-08 | Refus, erreur, timeout visibles, sans succès fictif. | ✅ Automatisé : `test_no_fictitious_success_on_timeout`, `test_command_failures` |
+| GNOME-09 | Thèmes clair/sombre, clavier, états non fondés sur la couleur. | ⬜ À exécuter sur Ubuntu 26.04 (icônes standards freedesktop utilisées) |
+| GNOME-10 | Aucune donnée privée dans notifications ; update/désinstallation sans perte. | 🟡 Partiel : libellés testés sans donnée privée (`test_labels_no_private_data`) ; désinstallation réelle restante |
 
-Les tests d'intégration automatisés peuvent utiliser un backend simulé, mais la validation de la zone de notification et de ses interactions nécessite un essai réel du bureau GNOME cible. Aucun test matériel n'a été exécuté dans le cadre de la rédaction de cette spécification.
+Légende : ✅ automatisé · 🟡 partiel (logique testée, validation bureau restante) · ⬜ non exécuté.
+
+Les tests d'intégration automatisés utilisent un backend simulé (`tests/test_applet.py`).
+La validation de la zone de notification, de Wayland, des thèmes et du clavier
+nécessite un essai réel sur Ubuntu 26.04. **Aucun test matériel GNOME n'a été exécuté.**
 
 ## 8. Questions ouvertes
 
