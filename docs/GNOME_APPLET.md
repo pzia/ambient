@@ -1,9 +1,10 @@
 # Applet GNOME — spécification fonctionnelle
 
-## Statut d'implémentation (branche `feat/gnome-applet`)
+## Statut d'implémentation
 
-> **Implémentation en cours** — ticket #13. Voir [ADR-001](ADR-001-applet-gnome.md)
-> pour le choix technique (AppIndicator/StatusNotifier via script Python).
+> **Implémentée** — ticket #13, mergeée dans `main` via PR #14 et PR #2.
+> Voir [ADR-001](ADR-001-applet-gnome.md) pour le choix technique
+> (AppIndicator/StatusNotifier via script Python).
 >
 > **Validation GNOME réelle : NON EXÉCUTÉE.** Les tests automatisés couvrent la
 > machine à états, le client API, les commandes et la resynchronisation avec un
