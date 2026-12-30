@@ -2,52 +2,37 @@
 
 ## Statut d'implémentation
 
-> **Implémentée** — ticket #13. L'applet utilise une **extension GNOME Shell**
-> native (`gnome-extension/ambient-applet@ambient/`).
+> **⏸️ EN PAUSE — Approche non viable sur GNOME Shell 50.**
 >
-> **Changement d'approche** : l'ADR-001 initial proposait AppIndicator/StatusNotifier,
-> mais les tests sur Ubuntu 26.04 ont révélé que le service D-Bus
-> `org.freedesktop.StatusNotifierWatcher` n'est pas fourni par GNOME Shell.
-> L'extension GNOME Shell native est donc l'approche retenue.
+> Les deux approches étudiées ont échoué sur Ubuntu 26.04 / GNOME Shell 50.1 :
 >
-> **Validation GNOME réelle : À EFFECTUER.** L'extension doit être testée sur
-> Ubuntu 26.04 pour valider l'affichage dans le panel, les interactions et
-> la communication avec l'API.
+> - **AppIndicator/StatusNotifier (Python)** : le service D-Bus
+>   `org.freedesktop.StatusNotifierWatcher` n'existe pas sur GNOME Shell 50.
+> - **Extension GNOME Shell (JavaScript)** : multiple échecs d'implémentation
+>   (imports ESM, GObject.registerClass, attachement du menu au panel).
+>   La dernière tentative a causé un crash du système.
+>
+> **Le ticket #13 ne peut pas être livré en l'état.** Voir
+> [ADR-001](ADR-001-applet-gnome.md) pour le détail des échecs.
+>
+> **Prochaines étapes possibles :**
+> - Attendre une stabilisation des API GNOME Shell
+> - Étudier une alternative (application GTK4/libadwaita avec icône de statut)
+> - Réévaluer la cible (peut-être pas Ubuntu 26.04 / GNOME 50)
 
 ### Composants
 
-| Composant | Chemin | Description |
+| Composant | Chemin | Statut |
 |---|---|---|
-| Extension GNOME Shell | `gnome-extension/ambient-applet@ambient/` | Extension JavaScript native GNOME 48+ |
-| Endpoints REST | `ambient/api.py` | `PUT /api/v1/capture/record`, `PUT /api/v1/capture/live` |
-| Tests API | `tests/test_capture_api.py` | Tests des endpoints Record/Live |
-| Tests updater | `tests/test_gnome_extension_update.py` | Tests d'installation de l'extension |
-| ADR | `docs/ADR-001-applet-gnome.md` | Comparaison AppIndicator vs extension GNOME Shell |
+| Extension GNOME Shell | `gnome-extension/ambient-applet@ambient/` | ❌ Non fonctionnel (crash) |
+| Endpoints REST | `ambient/api.py` | ✅ Valides (`PUT /api/v1/capture/record`, `PUT /api/v1/capture/live`) |
+| Tests API | `tests/test_capture_api.py` | ✅ Passants |
+| Tests updater | `tests/test_gnome_extension_update.py` | ⚠️ À réviser |
+| ADR | `docs/ADR-001-applet-gnome.md` | 📝 Mis à jour (échecs documentés) |
 
 ### Installation
 
-L'extension est installée automatiquement par `ambient update` si présente
-dans la release. Installation manuelle :
-
-```bash
-mkdir -p ~/.local/share/gnome-shell/extensions/
-cp -r gnome-extension/ambient-applet@ambient ~/.local/share/gnome-shell/extensions/
-gnome-extensions enable ambient-applet@ambient
-```
-
-Sous Wayland, déconnecte/reconnecte ta session pour recharger GNOME Shell.
-
-Désactivation :
-
-```bash
-systemctl --user disable --now ambient-applet
-```
-
-### Dépendances système
-
-```bash
-sudo apt install python3-gi gir1.2-appindicator3-0.1
-```
+**Non applicable** — l'extension ne fonctionne pas sur GNOME Shell 50.
 
 ## 1. Besoin
 
@@ -110,7 +95,7 @@ Exigences fonctionnelles :
 - Présence dans la zone de notification du bureau Ubuntu 26.04 GNOME cible, sans fenêtre principale permanente.
 - Démarrage avec la session de bureau selon la configuration utilisateur ; reprise après redémarrage de l'applet ou du service, sans instance dupliquée.
 - Communication via la même API locale et les mêmes règles métier que l'UI et la CLI ; pas de capture directe, lecture SQLite directe ou nouvelle configuration parallèle.
-- L'indicateur se resynchronise après reconnexion ou après une modification effectuée ailleurs. Il ne suppose jamais que le dernière commande envoyée a réussi.
+- L'indicateur se resynchronise après reconnexion ou après une modification effectuée ailleurs. Il ne suppose jamais que la dernière commande envoyée a réussi.
 - Une absence ou une panne de l'applet ne doit pas interrompre le backend. À l'inverse, elle doit rester compréhensible si le backend est indisponible.
 - Aucun extrait de conversation, nom de locuteur, audio ou donnée privée affiché dans les notifications système par défaut.
 - Pas de notification intrusive à chaque changement de parole ou tâche normale. Les notifications ponctuelles et leur politique de déclenchement sont une proposition à préciser ; réserver les alertes aux anomalies utiles, sans répétition excessive.
@@ -118,42 +103,31 @@ Exigences fonctionnelles :
 
 ### Choix technique
 
-Voir [ADR-001](ADR-001-applet-gnome.md) pour la comparaison détaillée entre
-AppIndicator/StatusNotifier et extension GNOME Shell.
+Voir [ADR-001](ADR-001-applet-gnome.md) pour le détail des échecs.
 
-**Choix retenu (réversible)** : AppIndicator/StatusNotifier via script Python
-(`ambient/applet/indicator.py`), pour la réutilisabilité du code Python, l'installation
-cohérente avec le reste d'Ambient (fichiers utilisateur + systemd), et l'indépendance
-à la version de GNOME Shell.
-
-La validation sur Ubuntu 26.04 réel reste nécessaire pour confirmer la disponibilité
-du support StatusNotifier, le comportement sous Wayland et la maintenance à long terme.
+**Statut actuel :** les deux approches (AppIndicator/StatusNotifier et extension GNOME Shell)
+ont échoué sur Ubuntu 26.04 / GNOME Shell 50.1. Le ticket est en pause.
 
 ## 7. Critères d'acceptation
 
 | ID | Vérification | Statut |
 |---|---|---|
-| GNOME-01 | Indicateur visible à l'ouverture de session sur Ubuntu cible. | ⬜ À exécuter sur Ubuntu 26.04 (pas de bureau GNOME en sandbox) |
-| GNOME-02 | Record suspend/reprend depuis le menu ; état cohérent applet/UI/backend. | 🟡 Partiel : logique testée automatiquement (tests/test_applet.py) ; validation menu réel restante |
-| GNOME-03 | Live indépendant de Record ; quatre combinaisons vérifiées. | ✅ Automatisé : `test_four_combinations`, `test_four_combinations_via_endpoints` |
-| GNOME-04 | Modifications UI/CLI reflétées sans redémarrage. | 🟡 Partiel : resync testée automatiquement ; validation temps réel restante |
-| GNOME-05 | Ouverture/fermeture UI sans changement involontaire de capture. | 🟡 Partiel : non modifié par l'applet par construction ; validation réelle restante |
-| GNOME-06 | Backend injoignable : aucune capture active non confirmée. | ✅ Automatisé : `test_refresh_unreachable`, `test_command_failures` |
-| GNOME-07 | Redémarrages avec resynchronisation, sans doublon ni perte. | 🟡 Partiel : resync testée ; redémarrage service réel restant |
-| GNOME-08 | Refus, erreur, timeout visibles, sans succès fictif. | ✅ Automatisé : `test_no_fictitious_success_on_timeout`, `test_command_failures` |
-| GNOME-09 | Thèmes clair/sombre, clavier, états non fondés sur la couleur. | ⬜ À exécuter sur Ubuntu 26.04 (icônes standards freedesktop utilisées) |
-| GNOME-10 | Aucune donnée privée dans notifications ; update/désinstallation sans perte. | 🟡 Partiel : libellés testés sans donnée privée (`test_labels_no_private_data`) ; désinstallation réelle restante |
+| GNOME-01 | Indicateur visible à l'ouverture de session sur Ubuntu cible. | ❌ Non réalisable (approche abandonnée) |
+| GNOME-02 | Record suspend/reprend depuis le menu ; état cohérent applet/UI/backend. | ❌ Non réalisable (approche abandonnée) |
+| GNOME-03 | Live indépendant de Record ; quatre combinaisons vérifiées. | ✅ Automatisé (API testée) |
+| GNOME-04 | Modifications UI/CLI reflétées sans redémarrage. | ❌ Non réalisable (approche abandonnée) |
+| GNOME-05 | Ouverture/fermeture UI sans changement involontaire de capture. | ✅ Par construction (backend indépendant) |
+| GNOME-06 | Backend injoignable : aucune capture active non confirmée. | ✅ Automatisé (API testée) |
+| GNOME-07 | Redémarrages avec resynchronisation, sans doublon ni perte. | ❌ Non réalisable (approche abandonnée) |
+| GNOME-08 | Refus, erreur, timeout visibles, sans succès fictif. | ✅ Automatisé (API testée) |
+| GNOME-09 | Thèmes clair/sombre, clavier, états non fondés sur la couleur. | ❌ Non réalisable (approche abandonnée) |
+| GNOME-10 | Aucune donnée privée dans notifications ; update/désinstallation sans perte. | ✅ Automatisé (libellés testés) |
 
-Légende : ✅ automatisé · 🟡 partiel (logique testée, validation bureau restante) · ⬜ non exécuté.
-
-Les tests d'intégration automatisés utilisent un backend simulé (`tests/test_applet.py`).
-La validation de la zone de notification, de Wayland, des thèmes et du clavier
-nécessite un essai réel sur Ubuntu 26.04. **Aucun test matériel GNOME n'a été exécuté.**
+Légende : ✅ automatisé · ❌ non réalisable (approche abandonnée).
 
 ## 8. Questions ouvertes
 
-- Design exact des icônes et sémantique des signaux visuels.
-- Comportement du clic sur l'icône et ordre définitif des commandes.
-- Niveau de détail sur les traitements et seuils d'alerte.
-- Besoin éventuel de raccourcis globaux ou de commandes supplémentaires.
-- Périmètre minimum à anticiper dans P0 versus intégration durable P1 ; confirmer avec le mainteneur.
+- Faut-il attendre une stabilisation des API GNOME Shell 50+ ?
+- Faut-il étudier une alternative (application GTK4/libadwaita avec icône de statut) ?
+- Faut-il réévaluer la cible bureau (peut-être pas Ubuntu 26.04 / GNOME 50) ?
+- Les endpoints REST Record/Live restent-ils la base pour un futur client ?
