@@ -40,8 +40,9 @@ uv sync --frozen --no-dev --no-install-project
 cat > "$stage/launcher" <<'LAUNCH'
 #!/bin/bash
 set -eu
-export PYTHONPATH="$(dirname "$(readlink -f "$0")")"
-exec "$PYTHONPATH/.venv/bin/python" -s -P -m ambient "$@"
+here="$(dirname "$(readlink -f "$0")")"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$here/.venv/bin/python" -s -P -m ambient "$@"
 LAUNCH
 chmod 700 launcher
 sync -f "$stage"
@@ -86,6 +87,7 @@ Requires=ambient-api.service
 [Service]
 ExecStart="$bin/ambient" applet
 Environment="XDG_DATA_HOME=$(dirname "$base")"
+Environment="PYTHONPATH=/usr/lib/python3/dist-packages"
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=yes

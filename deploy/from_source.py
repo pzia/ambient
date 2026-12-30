@@ -54,6 +54,7 @@ def stage_sources(stage, old):
     for name in ("LICENSE", "pyproject.toml", "uv.lock"):
         shutil.copy2(SOURCE / name, stage)
     shutil.copy2(old / "launcher", stage)
+    update.fix_launcher_pypath(stage / "launcher")
     subprocess.run(
         ["uv", "sync", "--frozen", "--no-dev", "--no-install-project"],
         cwd=stage,
