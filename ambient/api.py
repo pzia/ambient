@@ -169,6 +169,82 @@ def get(sid: int) -> dict:
         return core.transcript(d, sid)
 
 
+# --- Pièces jointes ---
+
+ATTACHMENTS_KEY = "attachments"
+
+
+def _load_attachments() -> list[dict]:
+    with db() as d:
+        row = d.execute(
+            "select value from runtime where key=?", (ATTACHMENTS_KEY,)
+        ).fetchone()
+        return json.loads(row[0]) if row else []
+
+
+def _save_attachments(items: list[dict]):
+    with db(True) as d:
+        d.execute(
+            "insert or replace into runtime values(?,?)",
+            (ATTACHMENTS_KEY, json.dumps(items)),
+        )
+
+
+@app.post(P + "/attachments")
+async def upload_attachment(file: UploadFile) -> dict:
+    from . import attachments as att
+
+    content = await file.read()
+    try:
+        result = att.extract_attachment(file.filename or "attachment", content)
+    except att.TooLarge:
+        raise HTTPException(413, "Fichier trop volumineux") from None
+    except att.UnsupportedFormat:
+        raise HTTPException(415, "Format non supporté") from None
+    except att.Malformed:
+        raise HTTPException(422, "Fichier malformé") from None
+    except att.ExtractionError:
+        raise HTTPException(422, "Extraction impossible") from None
+    item = {
+        "id": result["sha256"][:16],
+        "filename": result["filename"],
+        "format": result["format"],
+        "sha256": result["sha256"],
+        "size": result["size"],
+        "text": result["text"],
+        "created_at": __import__("time").time(),
+    }
+    items = _load_attachments()
+    items.append(item)
+    _save_attachments(items)
+    # Ne pas retourner le texte complet dans la réponse de liste
+    return {k: v for k, v in item.items() if k != "text"}
+
+
+@app.get(P + "/attachments")
+def list_attachments() -> list[dict]:
+    items = _load_attachments()
+    return [{k: v for k, v in item.items() if k != "text"} for item in items]
+
+
+@app.get(P + "/attachments/{aid}")
+def get_attachment(aid: str) -> dict:
+    for item in _load_attachments():
+        if item["id"] == aid:
+            return item
+    raise KeyError
+
+
+@app.delete(P + "/attachments/{aid}")
+def delete_attachment(aid: str) -> bool:
+    items = _load_attachments()
+    new_items = [item for item in items if item["id"] != aid]
+    if len(new_items) == len(items):
+        raise KeyError
+    _save_attachments(new_items)
+    return True
+
+
 @app.post(P + "/sessions/{sid}/speakers")
 def speaker(sid: int, alias: str) -> int:
     with db(True) as d:
