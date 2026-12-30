@@ -5,6 +5,7 @@ import { keymap } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import createClient from "openapi-fetch";
 import type { paths, components } from "./schema";
+import { ambientDecorations, setDecorations } from "./decorations";
 const secret = ref(""),
   documents = ref<any[]>([]);
 const baseUrl = "/api/v1";
@@ -40,7 +41,8 @@ const list = ref<any[]>([]),
   host = ref<HTMLElement>(),
   message = ref(""),
   raw = ref<any[]>([]),
-  audio = ref("");
+  audio = ref(""),
+  showDecorations = ref(true);
 let view: EditorView,
   controller: AbortController,
   rev = 0,
@@ -236,6 +238,7 @@ async function select(id: number) {
       ]),
       basicSetup,
       EditorView.lineWrapping,
+      ambientDecorations(),
       EditorView.updateListener.of((u) => {
         if (
           u.docChanged &&
@@ -245,6 +248,10 @@ async function select(id: number) {
       }),
     ],
   });
+  // Applique les decorations initiales depuis l'API
+  if (s.decorations && showDecorations.value) {
+    setDecorations(view, s.decorations, true);
+  }
   if (local && local.text !== shadow) {
     if (local.rev !== rev) conflict();
     else {
@@ -305,6 +312,11 @@ async function configure() {
 }
 async function check() {
   health.value = await request("/status");
+}
+function toggleDecorations() {
+  if (view && doc.value?.decorations) {
+    setDecorations(view, doc.value.decorations, showDecorations.value);
+  }
 }
 async function upload(e: Event) {
   for (const f of (e.target as HTMLInputElement).files!) {
@@ -448,6 +460,13 @@ onMounted(async () => {
         />Transcription</label
       >
       <span>{{ health ? health.streams + " flux actifs" : "Déconnecté" }}</span>
+      <label
+        ><input
+          type="checkbox"
+          v-model="showDecorations"
+          @change="toggleDecorations"
+        />Couleurs</label
+      >
       <button @click="panel = !panel">Réglages</button></template
     >
   </header>
@@ -637,6 +656,16 @@ onMounted(async () => {
   --ink: light-dark(#153b37, #dbefec);
   --bg: light-dark(#f3f6f5, #122020);
   --line: light-dark(#dce5e2, #324644);
+  --ambient-annotation-bg: light-dark(#fff3cd, #3d3520);
+  --ambient-annotation-border: #ffc107;
+  --ambient-tag-color: light-dark(#008080, #20c997);
+  --ambient-speaker-color: light-dark(#6a5acd, #b19cd9);
+  --ambient-human-bg: light-dark(#d4edda, #1e4620);
+  --ambient-partial-bg: light-dark(#d1ecf1, #1a3a4a);
+  --ambient-consolidated-color: light-dark(#6c757d, #adb5bd);
+  --ambient-upgrade-bg: light-dark(#e2e3e5, #343a40);
+  --ambient-md-color: light-dark(#6f42c1, #b19cd9);
+  --ambient-code-bg: light-dark(#f8f9fa, #2d3748);
   color: var(--ink);
   background: var(--bg);
 }

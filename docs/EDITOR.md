@@ -4,16 +4,22 @@
 
 Le document est un texte UTF-8 éditable intégralement au clavier comme un Notepad. Ni bulles, ni champs locuteur verrouillés, ni boîte de dialogue obligatoire. L'utilisateur corrige directement les caractères, coupe/colle, sélectionne, insère des lignes, supprime ou déplace du texte. La transcription streaming arrive à la fin sans changer la sélection, le focus ni le scroll pendant une correction en amont.
 
-Exemple avant correction :
+### Provenance visuelle (ticket #15)
 
-    @Amelie : Et il faut décider maintenant Super projet. Oui mais quelles actions ?
+La provenance du texte est restituée **uniquement par des decorations CodeMirror** (couleurs de police, fonds, liserés). **Aucun marquage textuel** n'est ajouté au document : pas de badge, préfixe ou marqueur dans le `body`, le copier-coller, les exports ou le MCP.
 
-Après édition par l'utilisateur :
+| Élément | Style | Variables CSS |
+|---|---|---|
+| Annotation `!` | Fond ambre + liseré latéral sur la ligne | `--ambient-annotation-bg`, `--ambient-annotation-border` |
+| Tag `#...` | Police turquoise | `--ambient-tag-color` |
+| Locuteur `@nom :` | Police violette, gras | `--ambient-speaker-color` |
+| Correction humaine | Fond vert | `--ambient-human-bg` |
+| Partiel machine | Fond bleu clair + soulignement pointillé | `--ambient-partial-bg` |
+| Consolidé | Gris neutre | `--ambient-consolidated-color` |
+| Upgrade automatique | Fond gris-bleu | `--ambient-upgrade-bg` |
+| Markdown manuel | Police violette selon le type | `--ambient-md-color` |
 
-    @nathalie : Et il faut décider maintenant SUPERPRO.
-    @amelie: Oui mais quelles actions ?
-
-Les deux lignes sont du texte, pas des objets imposés à l'utilisateur. Le backend peut en déduire une correction de locuteur, une correction lexicale et une nouvelle frontière de diarisation. Il ne faut toutefois jamais considérer automatiquement un changement de texte comme une vérité acoustique validée sans vérification/alignement approprié.
+L'interrupteur **Couleurs** dans l'en-tête active/désactive les decorations. Les themes clair/sombre sont supportés via `light-dark()`.
 
 ## 2. Syntaxe légère
 

@@ -219,6 +219,177 @@ def anchors(d, sid):
     return spans
 
 
+# --- Décorations éditeur (provenance visuelle, sans marquage textuel) ---
+
+
+MD_PATTERNS = [
+    (re.compile(r"^#{1,6}\s"), "heading"),
+    (re.compile(r"\*\*[^*]+\*\*"), "bold"),
+    (re.compile(r"\*[^*]+\*"), "italic"),
+    (re.compile(r"__[^_]+__"), "bold"),
+    (re.compile(r"_[^_]+_"), "italic"),
+    (re.compile(r"`[^`]+`"), "code"),
+    (re.compile(r"^[-*+]\s"), "bullet"),
+    (re.compile(r"^\d+\.\s"), "numbered"),
+    (re.compile(r"\[[^\]]+\]\([^)]+\)"), "link"),
+    (re.compile(r"^>\s"), "quote"),
+]
+
+
+def markdown_spans(body: str) -> list[dict]:
+    """Parseur Markdown déterministe et tolérant. Retourne des plages de syntaxe."""
+    spans = []
+    lines = body.split("\n")
+    for i, line in enumerate(lines):
+        line_start = sum(len(x) + 1 for x in lines[:i])
+        for pattern, kind in MD_PATTERNS:
+            for m in pattern.finditer(line):
+                spans.append(
+                    {
+                        "start": line_start + m.start(),
+                        "end": line_start + m.end(),
+                        "kind": "markdown_" + kind,
+                    }
+                )
+    return spans
+
+
+def provenance_spans(d, sid) -> list[dict]:
+    """Track provenance of text ranges through all operations.
+
+    Retourne des plages [start, end, origin, oid] remappées dans la révision courante.
+    """
+    spans: list[list] = []  # [start, end, origin, oid]
+    for row in d.execute(
+        "select origin,payload,oid from ops where sid=? order by rev", (sid,)
+    ):
+        op = Edit.model_validate_json(row["payload"])
+        origin = row["origin"]
+        oid = row["oid"]
+        if not op.insert:
+            continue
+        if origin == "append":
+            spans.append([op.pos, op.pos + len(op.insert), origin, oid])
+            continue
+        end = op.pos + len(op.before)
+        delta = len(op.insert) - len(op.before)
+        new_spans = []
+        for span in spans:
+            start, span_end, s_origin, s_oid = span
+            if end <= start:
+                new_spans.append([start + delta, span_end + delta, s_origin, s_oid])
+            elif op.pos >= span_end:
+                new_spans.append(span)
+            else:
+                # Chevauchement : on tronque la plage existante
+                if start < op.pos:
+                    new_spans.append([start, op.pos, s_origin, s_oid])
+                if span_end > end:
+                    new_spans.append([end, span_end + delta, s_origin, s_oid])
+        spans = new_spans
+        spans.append([op.pos, op.pos + len(op.insert), origin, oid])
+    return [
+        {"start": s, "end": e, "origin": o, "oid": oid}
+        for s, e, o, oid in spans
+        if e > s
+    ]
+
+
+def decorations(d, sid) -> list[dict]:
+    """Calcule les décorations éditeur pour la révision courante.
+
+    Chaque décoration : {start, end, kind, origin, state, approximate}.
+    kinds : annotation, tag, speaker, markdown_*, human, append, chronological, upgrade
+    """
+    s = session(d, sid)
+    body = s["body"]
+    decs: list[dict] = []
+
+    # 1. Provenance depuis les opérations
+    for span in provenance_spans(d, sid):
+        kind = span["origin"]
+        if kind == "human":
+            kind = "human_correction"
+        elif kind == "append":
+            kind = "machine_append"
+        elif kind == "chronological":
+            kind = "machine_chronological"
+        elif kind == "upgrade":
+            kind = "machine_upgrade"
+        decs.append(
+            {
+                "start": span["start"],
+                "end": span["end"],
+                "kind": kind,
+                "origin": span["origin"],
+                "state": "applied",
+                "approximate": False,
+            }
+        )
+
+    # 2. Structure depuis le parsing du body
+    meta = parse(body)
+    lines = body.split("\n")
+    for line_no, line in meta["annotations"]:
+        start = sum(len(x) + 1 for x in lines[: line_no - 1])
+        decs.append(
+            {
+                "start": start,
+                "end": start + len(line),
+                "kind": "annotation",
+                "origin": "human",
+                "state": "applied",
+                "approximate": False,
+            }
+        )
+    for line_no, _name, _ in meta["speakers"]:
+        start = sum(len(x) + 1 for x in lines[: line_no - 1])
+        line = lines[line_no - 1]
+        m = re.match(r"^@([^:\n]+):", line)
+        if m:
+            decs.append(
+                {
+                    "start": start,
+                    "end": start + m.end(),
+                    "kind": "speaker",
+                    "origin": "human",
+                    "state": "applied",
+                    "approximate": False,
+                }
+            )
+    for line_no, tag in meta["tags"]:
+        start = sum(len(x) + 1 for x in lines[: line_no - 1])
+        idx = body.find(tag, start, start + len(lines[line_no - 1]))
+        if idx >= 0:
+            decs.append(
+                {
+                    "start": idx,
+                    "end": idx + len(tag),
+                    "kind": "tag",
+                    "origin": "human",
+                    "state": "applied",
+                    "approximate": False,
+                }
+            )
+
+    # 3. Markdown manuel
+    for span in markdown_spans(body):
+        decs.append(
+            {
+                "start": span["start"],
+                "end": span["end"],
+                "kind": span["kind"],
+                "origin": "human",
+                "state": "applied",
+                "approximate": False,
+            }
+        )
+
+    # Trier par position
+    decs.sort(key=lambda x: (x["start"], x["end"]))
+    return decs
+
+
 def transcript(d, sid):
     s = session(d, sid)
     meta = parse(s["body"])
@@ -236,6 +407,7 @@ def transcript(d, sid):
         **meta,
         profiles={alias: profiles.get(alias) for _, _, alias in meta["speakers"]},
         passages=passages,
+        decorations=decorations(d, sid),
     )
 
 
