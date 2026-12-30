@@ -460,24 +460,23 @@ def test_activate_rollback_on_system_failure(tmp_path, monkeypatch):
     assert (root() / "current").resolve() == old
 
 
-def test_gnome_extension_installed_during_activate(tmp_path, monkeypatch):
-    """L'extension GNOME Shell est installée lors de activate()."""
-    # Crée une release avec l'extension GNOME
+def test_invalid_extension_keeps_validated_backend(monkeypatch, capsys):
+    """Le module de bureau facultatif n'empêche pas la mise à jour des services."""
+    from deploy import gnome_extension as gnome
+
     stage = root() / "releases" / "v2.0.0"
-    ext_dir = stage / "gnome-extension" / update.GNOME_EXT_NAME
-    ext_dir.mkdir(parents=True)
-    (ext_dir / "extension.js").write_text("// test")
-    (ext_dir / "metadata.json").write_text(json.dumps({"uuid": update.GNOME_EXT_NAME}))
+    src = stage / "gnome-extension" / gnome.GNOME_EXT_NAME
+    src.mkdir(parents=True)
+    (src / "extension.js").write_text("// test")
+    (src / "metadata.json").write_text("{}")
+    dst = gnome.gnome_extensions_dir() / gnome.GNOME_EXT_NAME
+    dst.mkdir(parents=True)
+    (dst / "extension.js").write_text("// previous")
+    (dst / "metadata.json").write_text(json.dumps({"uuid": gnome.GNOME_EXT_NAME}))
+    monkeypatch.setattr(update, "system", lambda *args: None)
 
-    monkeypatch.setattr(update, "system", lambda *a: None)
-    monkeypatch.setattr(update.sp, "run", lambda *a, **k: None)
+    update.activate(stage, lambda: None)
 
-    def check():
-        pass
-
-    update.activate(stage, check)
-
-    # L'extension doit avoir été installée
-    installed = update.gnome_extensions_dir() / update.GNOME_EXT_NAME
-    assert installed.exists()
-    assert (installed / "extension.js").exists()
+    assert (root() / "current").resolve() == stage
+    assert (dst / "extension.js").read_text() == "// previous"
+    assert "GNOME non actualisée" in capsys.readouterr().err

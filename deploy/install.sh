@@ -31,7 +31,7 @@ mkdir -p "$stage/frontend"
 mkdir -p "$stage/ambient" "$stage/deploy"
 cp ambient/*.py ambient/LICENSE.vad "$stage/ambient/"
 cp deploy/*.sh deploy/*.py deploy/Tiny.lock deploy/tiny.c "$stage/deploy/"
-cp -r LICENSE contracts pyproject.toml uv.lock "$stage/"
+cp -r gnome-extension LICENSE contracts pyproject.toml uv.lock "$stage/"
 cp -r frontend/dist "$stage/frontend/"
 cd "$stage"
 uv sync --frozen --no-dev --no-install-project
@@ -85,3 +85,6 @@ sync -f "$units"
 sync -f "$bin"
 sync -f "$base"
 unlink "$pending"
+if ! bash "$stage/deploy/install-gnome-extension.sh"; then
+ echo "Ambient installé. Extension facultative à installer séparément." >&2
+fi
