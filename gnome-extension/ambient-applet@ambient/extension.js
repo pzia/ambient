@@ -1,7 +1,10 @@
 // Ambient — Extension GNOME Shell (GNOME 48+)
 // Indicateur Record/Live dans le panel, avec menu de commandes.
 
-import { St, Gio, GLib, Soup } from 'gi';
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+import St from 'gi://St';
+import Soup from 'gi://Soup';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
