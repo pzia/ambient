@@ -122,6 +122,24 @@ def main():
 
         server(access.reader_token()).run()
         return
+    if cmd == "mcp-clients":
+        sub = args[0] if args else "list"
+        if sub == "add":
+            name = args[1] if len(args) > 1 else "client"
+            client_id, token_value = access.register_client(name)
+            print(json.dumps({"id": client_id, "token": token_value}, indent=2))
+        elif sub == "list":
+            print(json.dumps(access.list_clients(), indent=2))
+        elif sub == "revoke":
+            if len(args) < 2:
+                sys.exit("Usage: ambient mcp-clients revoke <client_id>")
+            if access.revoke_client(args[1]):
+                print(f"Client {args[1]} révoqué")
+            else:
+                sys.exit(f"Client {args[1]} introuvable ou déjà révoqué")
+        else:
+            sys.exit(f"Sous-commande inconnue: {sub}")
+        return
     from . import api
 
     if cmd == "setup":
