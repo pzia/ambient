@@ -86,3 +86,22 @@ python deploy/compare_contract.py ancien.json nouveau.json
 ```
 
 Pour approuver intentionnellement une rupture, documenter la décision dans une ADR et mettre à jour la baseline.
+
+### SBOM et provenance des artefacts
+
+La release embarque un SBOM CycloneDX (`sbom.cdx.json`) généré par `deploy/generate_sbom.py` :
+
+- **Dépendances Python** : extraites de `uv.lock`
+- **Dépendances Node** : extraites de `frontend/package-lock.json`
+- **Utilitaires natifs** : extraits de `deploy/Tiny.lock`
+
+```bash
+# Génération locale
+python deploy/generate_sbom.py . sbom.cdx.json
+
+# Vérification du SBOM dans l'archive
+tar -xzf ambient-linux-x86_64.tar.gz sbom.cdx.json
+python -c "import json; d=json.load(open('sbom.cdx.json')); print(f'{len(d[\"components\"])} composants')"
+```
+
+Le SBOM est inclus dans l'archive de release aux côtés des checksums SHA256 et de l'attestation de provenance GitHub.
