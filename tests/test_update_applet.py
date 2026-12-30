@@ -156,3 +156,45 @@ def test_activate_no_applet_when_not_running(monkeypatch):
     names = [c[0] for c in calls]
     assert "stop_applet" not in names
     assert "start_applet" not in names
+
+
+def test_applet_unit_content_xdg_data_preserved(tmp_path, monkeypatch):
+    """XDG_DATA_HOME défini est utilisé tel quel, pas son parent."""
+    custom = tmp_path / "custom-data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(custom))
+    content = update.applet_unit_content()
+    assert f'Environment="XDG_DATA_HOME={custom}"' in content
+    assert f'Environment="XDG_DATA_HOME={custom.parent}"' not in content
+    assert 'Environment="PYTHONPATH=/usr/lib/python3/dist-packages"' in content
+
+
+def test_applet_unit_content_xdg_data_default(monkeypatch):
+    """Sans XDG_DATA_HOME, le unit utilise ~/.local/share."""
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    content = update.applet_unit_content()
+    assert f'Environment="XDG_DATA_HOME={Path.home() / ".local/share"}"' in content
+    assert 'Environment="PYTHONPATH=/usr/lib/python3/dist-packages"' in content
+
+
+def test_fix_launcher_pypath(tmp_path):
+    """Le launcher copié préserve le PYTHONPATH hérité (gi système pour l'applet)."""
+    launcher = tmp_path / "launcher"
+    launcher.write_text(
+        "#!/bin/bash\nset -eu\n"
+        'export PYTHONPATH="$(dirname "$(readlink -f "$0")")"\n'
+        'exec "$PYTHONPATH/.venv/bin/python" -s -P -m ambient "$@"\n'
+    )
+    update.fix_launcher_pypath(launcher)
+    content = launcher.read_text()
+    assert "${PYTHONPATH:+:$PYTHONPATH}" in content
+    update.fix_launcher_pypath(launcher)
+    assert launcher.read_text() == content
+
+
+def test_fix_launcher_pypath_without_line_unchanged(tmp_path):
+    """Un launcher sans la ligne PYTHONPATH historique est inchangé."""
+    launcher = tmp_path / "launcher"
+    original = "#!/bin/sh\nexit 0\n"
+    launcher.write_text(original)
+    update.fix_launcher_pypath(launcher)
+    assert launcher.read_text() == original

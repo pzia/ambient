@@ -62,17 +62,15 @@ def has_applet_code(release: Path) -> bool:
 
 def applet_unit_content() -> str:
     bin_dir = Path.home() / ".local/bin"
-    xdg_data = os.getenv("XDG_DATA_HOME")
-    data_parent = (
-        Path(xdg_data).parent if xdg_data else Path.home() / ".local/share"
-    )
+    xdg_data = os.getenv("XDG_DATA_HOME") or str(Path.home() / ".local/share")
     return f"""[Unit]
 Description=Ambient applet GNOME
 After=ambient-api.service
 Requires=ambient-api.service
 [Service]
 ExecStart={bin_dir}/ambient applet
-Environment="XDG_DATA_HOME={data_parent}"
+Environment="XDG_DATA_HOME={xdg_data}"
+Environment="PYTHONPATH=/usr/lib/python3/dist-packages"
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=yes
@@ -171,6 +169,24 @@ def sync_dir(path):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+_LAUNCHER_PYPATH_OLD = 'export PYTHONPATH="$(dirname "$(readlink -f "$0")")"'
+_LAUNCHER_PYPATH_NEW = (
+    'export PYTHONPATH="$(dirname "$(readlink -f "$0")")${PYTHONPATH:+:$PYTHONPATH}"'
+)
+
+
+def fix_launcher_pypath(launcher: Path) -> None:
+    """Préserve le PYTHONPATH hérité dans un launcher copié.
+
+    Sans cela, le launcher écrase PYTHONPATH et le Python du venv ne voit pas
+    les bindings système ``gi`` nécessaires à l'applet GNOME.
+    """
+    content = launcher.read_text()
+    if _LAUNCHER_PYPATH_OLD not in content:
+        return
+    launcher.write_text(content.replace(_LAUNCHER_PYPATH_OLD, _LAUNCHER_PYPATH_NEW))
 
 
 def journal(old, stage, activating):
@@ -668,6 +684,7 @@ def update_from_release(client: httpx.Client, prerelease: bool) -> None:
             check=True,
         )
         shutil.copy2(root() / "current/launcher", stage)
+        fix_launcher_pypath(stage / "launcher")
         env = dict(os.environ, XDG_DATA_HOME=folder)
         sp.run([stage / "launcher", "setup"], env=env, check=True)
         if not (stage / "frontend/dist/index.html").is_file():
@@ -803,6 +820,7 @@ def update_from_git(
                     )
                     # Conserver le launcher de l'installation existante
                     shutil.copy2(root() / "current/launcher", stage)
+                    fix_launcher_pypath(stage / "launcher")
 
                     # 5. Récupérer les modèles déclarés par la source
                     models = load_model_manifest(stage)

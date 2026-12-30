@@ -13,7 +13,7 @@ Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS.
 Utiliser un compte Ubuntu 26.04 x86_64 de test avec systemd utilisateur, Python 3.14, [uv](https://docs.astral.sh/uv/), la commande GitHub `gh` avec attestations et, depuis les sources, Node 24. Vérifier la provenance du code avant installation. Les démons ne téléchargent aucun modèle.
 
 ```bash
-sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin
+sudo apt install git curl build-essential pipewire pipewire-pulse wireplumber pulseaudio-utils ffmpeg util-linux libglib2.0-bin python3-gi gir1.2-appindicator3-0.1
 # Depuis la racine du dépôt, omettre la ligne npm avec l'archive déjà compilée
 (cd frontend && npm ci && npm run build)
 ./deploy/install.sh
