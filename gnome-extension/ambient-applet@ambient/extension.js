@@ -3,7 +3,6 @@
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
-import GObject from 'gi://GObject';
 import St from 'gi://St';
 import Soup from 'gi://Soup?version=3.0';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -115,42 +114,96 @@ class AmbientApi {
     }
 }
 
-const AmbientMenu = GObject.registerClass(
-class AmbientMenu extends PopupMenu.PopupMenu {
-    _init(indicator) {
-        super._init(indicator);
-        this.indicator = indicator;
-        this.api = indicator.api;
-        this._build();
-    }
+export default class AmbientExtension extends Extension.Extension {
+    enable() {
+        this.api = new AmbientApi();
+        this.lastState = null;
 
-    _build() {
-        this.removeAll();
+        // Créer le bouton du panel directement (pas d'extension de classe GObject)
+        this.indicator = new PanelMenu.Button(0.5, 'Ambient');
+
+        this.icon = new St.Icon({
+            icon_name: 'dialog-question-symbolic',
+            style_class: 'system-status-icon',
+        });
+        this.indicator.add_child(this.icon);
+
+        // Créer le menu directement
+        this.menu = new PopupMenu.PopupMenu(this.indicator);
 
         this.stateItem = new PopupMenu.PopupMenuItem('…', { reactive: false });
-        this.addMenuItem(this.stateItem);
-        this.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this.menu.addMenuItem(this.stateItem);
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         this.recordItem = new PopupMenu.PopupMenuItem('Enregistrement');
         this.recordItem.connect('activate', () => this._toggleRecord());
-        this.addMenuItem(this.recordItem);
+        this.menu.addMenuItem(this.recordItem);
 
         this.liveItem = new PopupMenu.PopupMenuItem('Transcription en direct');
         this.liveItem.connect('activate', () => this._toggleLive());
-        this.addMenuItem(this.liveItem);
+        this.menu.addMenuItem(this.liveItem);
 
-        this.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         const openItem = new PopupMenu.PopupMenuItem('Ouvrir Ambient');
         openItem.connect('activate', () => this._openUI());
-        this.addMenuItem(openItem);
+        this.menu.addMenuItem(openItem);
 
         const diagItem = new PopupMenu.PopupMenuItem('Diagnostics');
         diagItem.connect('activate', () => this._openDiagnostics());
-        this.addMenuItem(diagItem);
+        this.menu.addMenuItem(diagItem);
+
+        this.indicator.setMenu(this.menu);
+
+        Main.panel.addToStatusArea('ambient', this.indicator);
+
+        this._pollId = 0;
+        this._refresh();
+        this._pollId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT, POLL_INTERVAL, () => {
+                this._refresh();
+                return GLib.SOURCE_CONTINUE;
+            }
+        );
     }
 
-    update(state) {
+    disable() {
+        if (this._pollId) {
+            GLib.source_remove(this._pollId);
+            this._pollId = 0;
+        }
+        if (this.indicator) {
+            this.indicator.destroy();
+            this.indicator = null;
+        }
+        this.menu = null;
+        this.icon = null;
+    }
+
+    _refresh() {
+        this.api.getStatus()
+            .then((status) => {
+                const state = this._mapState(status);
+                this.lastState = state;
+                this.icon.icon_name = iconForConnection(state.connection);
+                this._updateMenu(state);
+            })
+            .catch(() => {
+                this.icon.icon_name = 'network-offline-symbolic';
+                this._updateMenu({ connection: 'offline' });
+            });
+    }
+
+    _mapState(status) {
+        return {
+            connection: status.record ? 'active' : 'paused',
+            record: status.record,
+            live: status.live,
+            streams: status.streams || 0,
+        };
+    }
+
+    _updateMenu(state) {
         this.stateItem.label.text = labelForState(state);
 
         if (state.connection === 'offline' || state.connection === 'unknown') {
@@ -170,16 +223,16 @@ class AmbientMenu extends PopupMenu.PopupMenu {
     }
 
     _toggleRecord() {
-        const current = this.indicator.lastState?.record ?? false;
+        const current = this.lastState?.record ?? false;
         this.api.setRecord(!current)
-            .then(() => this.indicator.refresh())
+            .then(() => this._refresh())
             .catch((e) => log(`Ambient: erreur Record: ${e}`));
     }
 
     _toggleLive() {
-        const current = this.indicator.lastState?.live ?? true;
+        const current = this.lastState?.live ?? true;
         this.api.setLive(!current)
-            .then(() => this.indicator.refresh())
+            .then(() => this._refresh())
             .catch((e) => log(`Ambient: erreur Live: ${e}`));
     }
 
@@ -191,80 +244,5 @@ class AmbientMenu extends PopupMenu.PopupMenu {
         Gio.AppInfo.launch_default_for_uri(
             this.api.openUrl() + '?panel=diagnostics', null
         );
-    }
-});
-
-const AmbientIndicator = GObject.registerClass(
-class AmbientIndicator extends PanelMenu.Button {
-    _init() {
-        super._init(0.5, 'Ambient');
-        this.api = new AmbientApi();
-        this.lastState = null;
-        this._pollId = 0;
-
-        this.icon = new St.Icon({
-            icon_name: 'dialog-question-symbolic',
-            style_class: 'system-status-icon',
-        });
-        this.add_child(this.icon);
-
-        this.menu = new AmbientMenu(this);
-        this.setMenu(this.menu);
-    }
-
-    start() {
-        this.refresh();
-        this._pollId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT, POLL_INTERVAL, () => {
-                this.refresh();
-                return GLib.SOURCE_CONTINUE;
-            }
-        );
-    }
-
-    stop() {
-        if (this._pollId) {
-            GLib.source_remove(this._pollId);
-            this._pollId = 0;
-        }
-    }
-
-    refresh() {
-        this.api.getStatus()
-            .then((status) => {
-                const state = this._mapState(status);
-                this.lastState = state;
-                this.icon.icon_name = iconForConnection(state.connection);
-                this.menu.update(state);
-            })
-            .catch(() => {
-                this.icon.icon_name = 'network-offline-symbolic';
-                this.menu.update({ connection: 'offline' });
-            });
-    }
-
-    _mapState(status) {
-        return {
-            connection: status.record ? 'active' : 'paused',
-            record: status.record,
-            live: status.live,
-            streams: status.streams || 0,
-        };
-    }
-});
-
-export default class AmbientExtension extends Extension.Extension {
-    enable() {
-        this.indicator = new AmbientIndicator();
-        Main.panel.addToStatusArea('ambient', this.indicator);
-        this.indicator.start();
-    }
-
-    disable() {
-        if (this.indicator) {
-            this.indicator.stop();
-            this.indicator.destroy();
-            this.indicator = null;
-        }
     }
 }
