@@ -292,6 +292,49 @@ def speaker(sid: int, alias: str) -> int:
         return core.confirm(d, sid, alias)
 
 
+class ConfirmSpeakerRequest(BaseModel):
+    alias: str
+    name: str | None = None
+    asset: str | None = None
+
+
+@app.post(P + "/sessions/{sid}/speakers/confirm")
+def confirm_speaker(sid: int, req: ConfirmSpeakerRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.confirm_speaker(d, sid, req.alias, req.name, req.asset, origin="manual")
+        except KeyError as e:
+            raise HTTPException(400, str(e)) from None
+
+
+@app.get(P + "/sessions/{sid}/speakers/conflicts")
+def speaker_conflicts(sid: int) -> list[dict]:
+    with db() as d:
+        core.session(d, sid)  # vérifie que la session existe
+        return core.detect_speaker_conflicts(d, sid)
+
+
+class ReassignSpeakerRequest(BaseModel):
+    asset: str
+    new_alias: str
+
+
+@app.post(P + "/sessions/{sid}/speakers/reassign")
+def reassign_speaker(sid: int, req: ReassignSpeakerRequest) -> int:
+    with db(True) as d:
+        try:
+            return core.reassign_speaker(d, sid, req.asset, req.new_alias)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+
+
+@app.get(P + "/sessions/{sid}/speakers/assignments")
+def speaker_assignments(sid: int) -> list[dict]:
+    with db() as d:
+        core.session(d, sid)
+        return core.speaker_assignments(d, sid)
+
+
 @app.get(P + "/sessions/{sid}/raw")
 def raw(sid: int) -> list[dict]:
     with db() as d:

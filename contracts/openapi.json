@@ -44,6 +44,41 @@
         "title": "CaptureToggle",
         "type": "object"
       },
+      "ConfirmSpeakerRequest": {
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "alias"
+        ],
+        "title": "ConfirmSpeakerRequest",
+        "type": "object"
+      },
       "Edit": {
         "properties": {
           "base": {
@@ -105,6 +140,24 @@
           "source_sid"
         ],
         "title": "MergeRequest",
+        "type": "object"
+      },
+      "ReassignSpeakerRequest": {
+        "properties": {
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "new_alias": {
+            "title": "New Alias",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "new_alias"
+        ],
+        "title": "ReassignSpeakerRequest",
         "type": "object"
       },
       "ReprocessRequest": {
@@ -1293,6 +1346,194 @@
           }
         },
         "summary": "Speaker"
+      }
+    },
+    "/api/v1/sessions/{sid}/speakers/assignments": {
+      "get": {
+        "operationId": "speaker_assignments_api_v1_sessions__sid__speakers_assignments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Speaker Assignments Api V1 Sessions  Sid  Speakers Assignments Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Speaker Assignments"
+      }
+    },
+    "/api/v1/sessions/{sid}/speakers/confirm": {
+      "post": {
+        "operationId": "confirm_speaker_api_v1_sessions__sid__speakers_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmSpeakerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Confirm Speaker Api V1 Sessions  Sid  Speakers Confirm Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Speaker"
+      }
+    },
+    "/api/v1/sessions/{sid}/speakers/conflicts": {
+      "get": {
+        "operationId": "speaker_conflicts_api_v1_sessions__sid__speakers_conflicts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Speaker Conflicts Api V1 Sessions  Sid  Speakers Conflicts Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Speaker Conflicts"
+      }
+    },
+    "/api/v1/sessions/{sid}/speakers/reassign": {
+      "post": {
+        "operationId": "reassign_speaker_api_v1_sessions__sid__speakers_reassign_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignSpeakerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Reassign Speaker Api V1 Sessions  Sid  Speakers Reassign Post",
+                  "type": "integer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reassign Speaker"
       }
     },
     "/api/v1/sessions/{sid}/split": {
