@@ -45,7 +45,7 @@ with db(True) as d:
  s=session(d,1)
  change(d,1,Edit(base=s['rev'],oid="audio:test",pos=len(s["body"]),before="",insert="\\nSuite"),"append")`,
     ],
-    { cwd: "..", env: { ...process.env, PYTHONPATH: "." }, argv0: "python" },
+    { cwd: "..", env: { ...process.env, PYTHONPATH: "." } },
   );
   await expect(editor).toContainText("Suite");
   expect(await page.evaluate(() => getSelection()?.toString())).toBe("@");
