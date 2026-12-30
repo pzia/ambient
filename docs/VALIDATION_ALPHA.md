@@ -16,7 +16,9 @@ Le mainteneur a confirmé par écrit dans la conversation de revue nº 1 la redi
 | TinyASR, Silero, CrispASR, Cohere et Whisper | Voir [versions, auteurs et licences](ALPHA.md#provenance-et-essai-cpu) | Téléchargements séparés à la demande, notices des fournisseurs conservées |
 | Dépendances Python et interface | uv.lock et frontend/package-lock.json, licences des éditeurs respectifs | Examiner les notices des versions verrouillées avant redistribution des binaires |
 
-Revue du répertoire historique à 8031974 sans exécuter son contenu. Les trois chemins absolus trouvés sous home dans les exemples de contrats utilisent le nom générique user. Aucun fichier audio, base SQLite, police ou image binaire repéré par extension. Aucun en-tête de clé privée ni jeton classique GitHub trouvé par recherche ciblée. Cette vérification ne certifie pas l’absence de tout secret dans l’historique Git. Tout nouvel ajout nécessite sa propre revue.
+Revue du répertoire historique à 8031974 sans exécuter son contenu. Les trois chemins absolus trouvés sous home dans les exemples de contrats utilisent le nom générique user. Aucun fichier audio, base SQLite, police ou image binaire repéré par extension. Aucun en-tête de clé privée ni jeton classique GitHub trouvé par recherche ciblée.
+
+**Audit complet de l'historique Git réalisé (ticket #40, PR #42)** : les 43 commits accessibles et les artefacts de release ont été scannés pour détecter secrets, configurations privées, audio, transcriptions réelles, poids de modèles et chemins personnels sensibles. **Aucun secret détecté.** Méthode et résultats détaillés dans [SECURITY_AUDIT_GIT_HISTORY.md](SECURITY_AUDIT_GIT_HISTORY.md). Tout nouvel ajout nécessite sa propre revue.
 
 ## Périmètre et preuves
 
