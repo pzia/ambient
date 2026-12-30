@@ -55,7 +55,7 @@ marker.write_text("model")
 token = (root()/"hot/token").read_bytes()
 available=patch.object(from_source.shutil, "disk_usage").start()
 available.return_value.free=2_000_000_000
-with patch.object(from_source.update, "applet_was_running", return_value=False), patch.object(from_source.update, "system") as system:
+with patch.object(from_source.update, "system") as system:
     with patch.object(from_source, "check_api", side_effect=RuntimeError("test rollback")):
         try:
             from_source.deploy(Path.home()/"failed.zip")
@@ -69,7 +69,7 @@ with patch.object(from_source.update, "applet_was_running", return_value=False),
     with patch.object(from_source, "check_api"):
         from_source.deploy(Path.home()/"success.zip")
     assert (root()/"current").resolve() != old
-    assert (root()/"current/ambient/applet/__init__.py").is_file()
+    assert (root()/"current/ambient/__main__.py").is_file()
     assert system.called and old.exists()
     assert marker.read_text() == "model" and token == (root()/"hot/token").read_bytes()
 PY
