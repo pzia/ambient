@@ -53,6 +53,7 @@ Prototype autonome de routage d'appel téléphonique via Linux, sans enregistrem
 | Sujet | Références historiques |
 | --- | --- |
 | Guide de lecture, provenance, limites et préparation de la reprise | [AMBIENT_HANDOFF](phone-bridge-v0.3.6/docs/AMBIENT_HANDOFF.md), [SOURCE_MANIFEST](phone-bridge-v0.3.6/docs/SOURCE_MANIFEST.md), [README](phone-bridge-v0.3.6/README.md) |
+| Veille au 30 décembre 2026 : projets récents, PipeWire/BlueZ, double SCO et recette de reprise | [VEILLE-2026-12-30](phone-bridge-v0.3.6/docs/VEILLE-2026-12-30.md) |
 | Découverte BlueZ, profils HFP et routage des deux directions | [bluetooth.py](phone-bridge-v0.3.6/src/phone_bridge/bluetooth.py), [audio.py](phone-bridge-v0.3.6/src/phone_bridge/audio.py), [pipewire_native.py](phone-bridge-v0.3.6/src/phone_bridge/pipewire_native.py) |
 | Transaction start/stop, propriété des liens, rollback et état | [bridge.py](phone-bridge-v0.3.6/src/phone_bridge/bridge.py), [config.py](phone-bridge-v0.3.6/src/phone_bridge/config.py) |
 | Diagnostic double SCO, HCI, négociation codec et CVSD-only | [diagnostics.py](phone-bridge-v0.3.6/src/phone_bridge/diagnostics.py), [architecture](phone-bridge-v0.3.6/docs/ARCHITECTURE.md) |

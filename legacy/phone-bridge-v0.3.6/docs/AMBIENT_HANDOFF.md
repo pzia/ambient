@@ -108,3 +108,7 @@ Vérification locale Python 3.12.16 : `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src 
 - Si une future décision intègre des chemins d'appel à Ambient, préserver les pistes/source provenance séparées, gérer hotplug et décès de nœuds, empêcher la réingestion de la préécoute et les boucles/duplications, distinguer capture et routage. Consentement explicite et traitement local ; aucun transfert automatique d'un appel.
 - Points ouverts historiques : conflits de liens, reconnexion bornée, identités stables des endpoints, mesure de latence, matrice contrôleur/firmware, rapports expurgés, restauration après crash et concurrence. Voir [BACKLOG](BACKLOG.md), [TESTING](TESTING.md), [ARCHITECTURE](ARCHITECTURE.md).
 - Ne pas modifier le planning V2, ajouter de daemon, hook, API ni dépendance maintenant. La décision sur ce sujet sera reprise séparément.
+
+## 7. Veille technique postérieure au snapshot
+
+Voir [VEILLE-2026-12-30](VEILLE-2026-12-30.md) : nouveaux projets depuis septembre (Handset, Kaller, Switchhook, Saiph, Tandem), état des évolutions PipeWire/BlueZ, références Git fixées et recette comparative à reprendre ultérieurement. Aucun résultat double SCO sur le matériel cible n'a été validé. Ce document est un complément documentaire, pas une modification des sources d'origine ou un changement du planning V2.
