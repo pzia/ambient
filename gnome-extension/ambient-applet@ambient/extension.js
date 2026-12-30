@@ -3,12 +3,13 @@
 
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import GObject from 'gi://GObject';
 import St from 'gi://St';
-import Soup from 'gi://Soup';
+import Soup from 'gi://Soup?version=3.0';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Extension from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const API_URL = 'http://127.0.0.1:8765';
 const POLL_INTERVAL = 5000;
@@ -64,10 +65,15 @@ class AmbientApi {
                 return;
             }
             const message = Soup.Message.new(method, API_URL + path);
-            message.request_headers.append('Authorization', 'Bearer ' + this.token);
+            if (!message) {
+                reject(new Error('Requête HTTP invalide'));
+                return;
+            }
+            message.get_request_headers().append('Authorization', 'Bearer ' + this.token);
             if (body) {
-                message.set_request(
-                    'application/json', Soup.MemoryUse.COPY, body
+                message.set_request_body_from_bytes(
+                    'application/json',
+                    new GLib.Bytes(new TextEncoder().encode(body))
                 );
             }
             this.session.send_and_read_async(
@@ -75,8 +81,8 @@ class AmbientApi {
                 (session, result) => {
                     try {
                         const bytes = session.send_and_read_finish(result);
-                        if (message.status_code !== 200) {
-                            reject(new Error(`HTTP ${message.status_code}`));
+                        if (message.get_status() !== 200) {
+                            reject(new Error(`HTTP ${message.get_status()}`));
                             return;
                         }
                         const data = bytes.get_data();
@@ -109,9 +115,10 @@ class AmbientApi {
     }
 }
 
+const AmbientMenu = GObject.registerClass(
 class AmbientMenu extends PopupMenu.PopupMenu {
-    constructor(indicator) {
-        super(indicator);
+    _init(indicator) {
+        super._init(indicator);
         this.indicator = indicator;
         this.api = indicator.api;
         this._build();
@@ -185,11 +192,12 @@ class AmbientMenu extends PopupMenu.PopupMenu {
             this.api.openUrl() + '?panel=diagnostics', null
         );
     }
-}
+});
 
+const AmbientIndicator = GObject.registerClass(
 class AmbientIndicator extends PanelMenu.Button {
-    constructor() {
-        super(0.5, 'Ambient');
+    _init() {
+        super._init(0.5, 'Ambient');
         this.api = new AmbientApi();
         this.lastState = null;
         this._pollId = 0;
@@ -243,9 +251,9 @@ class AmbientIndicator extends PanelMenu.Button {
             streams: status.streams || 0,
         };
     }
-}
+});
 
-export default class AmbientExtension extends Extension {
+export default class AmbientExtension extends Extension.Extension {
     enable() {
         this.indicator = new AmbientIndicator();
         Main.panel.addToStatusArea('ambient', this.indicator);
