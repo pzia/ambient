@@ -17,7 +17,7 @@ from .config import Settings
 from .diagnostics import doctor
 from .store import db, rows, settings
 
-app = FastAPI(version="2.0.0-alpha.2", title="Ambient")
+app = FastAPI(version="2.0.0-alpha.3", title="Ambient")
 P = "/api/v1"
 URL = "http://127.0.0.1:8765"
 
