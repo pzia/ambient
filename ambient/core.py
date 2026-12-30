@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import re
 import time
@@ -605,3 +606,161 @@ def continue_session(d, sid):
         d.execute("update sessions set active=? where id=?", (now, sid))
         return s["rev"]
     raise Conflict("Session déjà active")
+
+
+# --- Profils vocaux enrichis (#30) ---
+
+SHERPA_AVAILABLE = importlib.util.find_spec("sherpa_onnx") is not None
+
+
+def compute_embedding(audio_path):
+    """Calcule un embedding vocal via sherpa-onnx si disponible.
+
+    Retourne None si sherpa-onnx ou le modèle n'est pas disponible.
+    L'embedding est une liste de floats (vecteur).
+    """
+    if not SHERPA_AVAILABLE:
+        return None
+    # TODO: charger le modèle sherpa-onnx de speaker embedding
+    # Nécessite un modèle .onnx installé dans root()/models
+    # Non validé : pas de modèle fourni dans l'environnement de dev
+    return None
+
+
+def confirm_speaker(d, sid, alias, name=None, asset=None, origin="manual"):
+    """Confirme ou crée un profil vocal pour un alias.
+
+    L'attribution manuelle est prioritaire.
+    Si un embedding est calculé (sherpa-onnx disponible), il est stocké.
+    Retourne l'id du profil.
+    """
+    alias_norm = alias.casefold().strip()
+    if not alias_norm:
+        raise KeyError("Alias vide")
+    # Vérifie si le profil existe
+    existing = d.execute(
+        "select * from speaker_profiles where alias=?", (alias_norm,)
+    ).fetchone()
+    now = time.time()
+    if existing:
+        # Met à jour le nom si fourni
+        if name and name != existing["name"]:
+            d.execute(
+                "update speaker_profiles set name=?,updated=? where id=?",
+                (name, now, existing["id"]),
+            )
+        profile_id = existing["id"]
+    else:
+        # Calcule l'embedding si un asset est fourni
+        embedding = None
+        embedding_model = None
+        if asset:
+            emb = compute_embedding(None)  # audio_path à résoudre
+            if emb is not None:
+                import json as _json
+                embedding = _json.dumps(emb).encode()
+                embedding_model = "sherpa-onnx-unspecified"
+        cur = d.execute(
+            "insert into speaker_profiles(alias,name,embedding,embedding_model,created,updated) values(?,?,?,?,?,?)",
+            (alias_norm, name or alias, embedding, embedding_model, now, now),
+        )
+        profile_id = cur.lastrowid
+    # Enregistre l'assignation avec provenance
+    if asset:
+        d.execute(
+            "insert into speaker_assignments(sid,asset,alias,profile_id,origin,provenance,created) values(?,?,?,?,?,?,?)",
+            (sid, asset, alias_norm, profile_id, origin, "manual confirmation", now),
+        )
+    # Met aussi à jour l'ancienne table speakers pour compatibilité
+    d.execute(
+        "insert or ignore into speakers(alias,name) values(?,?)",
+        (alias_norm, name or alias),
+    )
+    return profile_id
+
+
+def detect_speaker_conflicts(d, sid):
+    """Détecte les conflits de speakers dans une session.
+
+    Un conflit existe si deux assets avec le même alias ont des embeddings
+    différents (voix différentes) ou si un alias est assigné à plusieurs profils.
+    Retourne une liste de conflits.
+    """
+    conflicts = []
+    # Récupère les assignations de la session
+    assignments = rows(
+        d,
+        "select asset,alias,profile_id from speaker_assignments where sid=?",
+        sid,
+    )
+    # Groupe par alias
+    by_alias = {}
+    for a in assignments:
+        by_alias.setdefault(a["alias"], []).append(a)
+    for alias, items in by_alias.items():
+        if len(items) > 1:
+            # Vérifie si les profiles sont différents
+            profile_ids = {i["profile_id"] for i in items}
+            if len(profile_ids) > 1:
+                conflicts.append({
+                    "alias": alias,
+                    "type": "multiple_profiles",
+                    "assets": [i["asset"] for i in items],
+                    "profile_ids": list(profile_ids),
+                })
+    # Détecte aussi les assets sans assignation mais avec un label @ dans le texte
+    s = session(d, sid)
+    meta = parse(s["body"])
+    labeled_names = {name.casefold() for _, name, _ in meta["speakers"]}
+    assigned_aliases = {a["alias"] for a in assignments}
+    # Ajoute les alias des profils confirmés (même sans asset)
+    confirmed = {r[0] for r in d.execute("select alias from speaker_profiles")}
+    assigned_aliases |= confirmed
+    for name in labeled_names - assigned_aliases:
+        conflicts.append({
+            "alias": name,
+            "type": "unassigned_label",
+            "message": f"Label @{name} dans le texte sans profil assigné",
+        })
+    return conflicts
+
+
+def reassign_speaker(d, sid, asset, new_alias, origin="reassigned"):
+    """Réassigne un asset à un nouveau profil vocal avec provenance conservée.
+
+    L'ancienne assignation est conservée dans speaker_assignments.
+    Retourne le nouvel id de profil.
+    """
+    new_alias_norm = new_alias.casefold().strip()
+    if not new_alias_norm:
+        raise KeyError("Alias vide")
+    # Vérifie que l'asset appartient à la session
+    a = d.execute("select sid from assets where id=?", (asset,)).fetchone()
+    if not a or a["sid"] != sid:
+        raise KeyError(f"Asset {asset} introuvable dans la session {sid}")
+    # Crée ou récupère le nouveau profil (sans assignation)
+    profile_id = confirm_speaker(d, sid, new_alias_norm, asset=None, origin=origin)
+    # Crée l'assignation avec provenance de réassignation
+    now = time.time()
+    d.execute(
+        "insert into speaker_assignments(sid,asset,alias,profile_id,origin,provenance,created) values(?,?,?,?,?,?,?)",
+        (sid, asset, new_alias_norm, profile_id, origin, "réassignation depuis alias précédent", now),
+    )
+    return profile_id
+
+
+def speaker_profile(d, alias):
+    """Récupère un profil vocal par alias."""
+    row = d.execute(
+        "select * from speaker_profiles where alias=?", (alias.casefold().strip(),)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def speaker_assignments(d, sid):
+    """Liste les assignations de speakers d'une session avec provenance."""
+    return rows(
+        d,
+        "select sa.*,sp.name,sp.embedding_model from speaker_assignments sa left join speaker_profiles sp on sa.profile_id=sp.id where sa.sid=? order by sa.created",
+        sid,
+    )

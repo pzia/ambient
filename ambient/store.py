@@ -43,6 +43,8 @@ def init():
   create table if not exists documents(sid integer references sessions,rev integer,kind text,source text,value text,primary key(sid,rev,kind,source));
   create table if not exists requests(sid integer references sessions,rev integer,kind text,source text,provider text,model text,tries integer default 0,due real default 0,primary key(sid,rev,kind,source));
   create table if not exists speakers(id integer primary key,alias text unique,name text);
+  create table if not exists speaker_profiles(id integer primary key,alias text unique,name text,embedding blob,embedding_model text,created real,updated real);
+  create table if not exists speaker_assignments(id integer primary key,sid integer references sessions,asset text references assets,alias text,profile_id integer references speaker_profiles,origin text,provenance text,created real);
   create index if not exists ready on jobs(profile,state,due);
   create index if not exists tracks on assets(sid,start);
   pragma user_version=1;
