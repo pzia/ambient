@@ -26,7 +26,7 @@ Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS.
 
 ## Mémoire du projet historique
 
-Le répertoire [legacy/](legacy/README.md) contient une sélection vérifiée de 451 fichiers issus du backend 1.38.0 et de l'UI 0.38.0, dont le contrat REST 1.29.0, les sources et tests. Il est documentaire : ni installation, ni exécution, ni dépendance de la nouvelle application. Les spécifications ci-dessus font autorité.
+Le répertoire [legacy/](legacy/README.md) contient une sélection de 494 fichiers issus du backend 1.38.0, de l'UI 0.38.0 et de STTLoop 0.4.4 (apprentissage actif STT historique), dont le contrat REST 1.29.0, les sources et tests. Il est documentaire : ni installation, ni exécution, ni dépendance de la nouvelle application. Les spécifications ci-dessus font autorité.
 
 Les exemples sont fictifs. Il est interdit de committer des transcriptions réelles, de l'audio privé, des empreintes vocales, des clés API, une configuration client ou les archives historiques brutes. Les poids de modèles ne sont pas inclus dans Git ; leurs licences et versions sont vérifiées et documentées.
 

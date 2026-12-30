@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STTLoop – validation</title>
+<style>
+:root{--gap:12px;--radius:10px}
+*{box-sizing:border-box}
+body{font-family:system-ui,sans-serif;margin:0;background:#f5f6f8;color:#17191c;font-size:14px}
+.wrap{width:100%;max-width:none;margin:0 auto;padding:12px 14px 18px}
+h1{font-size:22px;margin:0 0 2px}.subtitle{margin:0 0 7px}.muted{color:#68707a}
+.shortcuts{display:flex;flex-wrap:wrap;gap:5px 12px;margin:0 0 10px;font-size:12px;color:#535b65}.shortcuts kbd{font:600 11px/1 system-ui;background:#fff;border:1px solid #cfd3d8;border-bottom-width:2px;border-radius:5px;padding:2px 5px;color:#30343a}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 245px;gap:var(--gap);align-items:start}
+.card{background:#fff;border:1px solid #ddd;border-radius:var(--radius);padding:14px;box-shadow:0 2px 10px #00000009}.card:focus{outline:2px solid #3568d4;outline-offset:2px}
+.meta{font-size:13px;margin-bottom:6px}.actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.actions.top{padding:7px 0 9px;border-bottom:1px solid #eceef1;margin-bottom:9px}.actions.bottom{padding-top:10px;border-top:1px solid #eceef1;margin-top:10px}
+textarea{width:100%;min-height:105px;font:16px/1.4 system-ui;padding:9px;border:1px solid #cfd3d8;border-radius:8px;resize:vertical}audio{width:100%;margin:5px 0 7px;height:38px}
+button{padding:8px 12px;border:0;border-radius:8px;cursor:pointer;font-weight:600}.ok{background:#15171a;color:#fff}.skip{background:#e9ebef}.bad{background:#f5d7d7}.copy{font-size:12px;padding:5px 8px;background:#e8ebef;margin-left:6px;font-weight:500}
+button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #3568d4;outline-offset:2px}
+.gold-label{display:block;margin:2px 0 5px}.sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:9px}.source-panel{border:1px solid #e1e3e6;border-radius:9px;padding:9px;background:#fafafa;min-width:0}.source-head{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:5px}.source-head .muted{min-width:0}.source{padding:8px;border-radius:7px;white-space:pre-wrap;min-height:44px;overflow-wrap:anywhere;background:#f7f7f8}.source.llm{background:#eef5ff;border:1px solid #c9dcfa}.source.teacher{background:#faf7ef}.source.student{background:#f3f8f1}.source-stats{font-size:12px;color:#68707a;margin-top:5px}.reason{font-size:12px;margin-top:5px}.confidence{font-weight:600}.uncertain{font-size:12px;color:#8b4d00;margin-top:4px}
+.list{max-height:calc(100vh - 105px);overflow:auto;padding:7px;position:sticky;top:10px}.list a{display:block;padding:6px 7px;text-decoration:none;color:inherit;border-bottom:1px solid #eee;font-size:12px}.list a:hover,.list a.current{background:#eef3ff}.done{opacity:.45}.score{font-variant-numeric:tabular-nums}
+.empty{padding:20px}
+@media(min-width:1500px){.grid{grid-template-columns:minmax(0,1fr) 275px}.sources{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:980px){.grid{grid-template-columns:1fr}.list{position:static;max-height:260px}.sources{grid-template-columns:1fr 1fr}}
+@media(max-width:620px){.wrap{padding:8px}.card{padding:10px}.sources{grid-template-columns:1fr}.actions button{flex:1 1 auto}.shortcuts{gap:4px 8px}}
+</style>
+</head>
+<body><div class="wrap">
+<h1>Validation humaine</h1>
+<p class="muted subtitle">En attente : {{pending}}{% if batch %} · lot {{batch}}{% endif %}. File à faire triée par score décroissant.</p>
+<div class="shortcuts" aria-label="Raccourcis clavier">
+<span><kbd>Espace</kbd> audio</span><span><kbd>←</kbd>/<kbd>→</kbd> ±2 s</span><span><kbd>E</kbd> éditer</span>
+<span><kbd>1</kbd> Albert</span><span><kbd>2</kbd> local</span><span><kbd>3</kbd> Vosk</span><span><kbd>4</kbd> LLM</span>
+<span><kbd>V</kbd> valider</span><span><kbd>I</kbd> ignorer</span><span><kbd>X</kbd> audio HS</span>
+<span><kbd>J</kbd>/<kbd>K</kbd> suivant/précédent</span><span><kbd>Échap</kbd> sortir de l’édition</span><span><kbd>Ctrl/⌘+Entrée</kbd> valider en édition</span>
+</div>
+<div class="grid">
+<div class="card" id="reviewCard" tabindex="-1" data-prev-sid="{{prev_sid or ''}}" data-next-sid="{{next_sid or ''}}">
+{% if row %}
+<div class="muted meta">#{{row['id']}} · {{row['relpath']}} · {{'%.1f'|format(row['start'])}}–{{'%.1f'|format(row['end'])}} s · priorité <span class="score">{{'%.3f'|format(row['priority'])}}</span></div>
+<audio id="reviewAudio" controls preload="auto" src="/audio/{{row['id']}}"></audio>
+<form method="post" action="/review/{{row['id']}}" id="reviewForm">
+<div class="actions top" aria-label="Actions de validation en tête">
+<button type="submit" class="ok" id="validateButton" name="action" value="validate" title="V : valider">Valider <span aria-hidden="true">[V]</span></button>
+<button type="submit" class="skip" id="skipButton" name="action" value="skip" title="I : ignorer">Ignorer <span aria-hidden="true">[I]</span></button>
+<button type="submit" class="bad" id="badAudioButton" name="action" value="bad_audio" title="X : audio inutilisable">Audio inutilisable <span aria-hidden="true">[X]</span></button>
+</div>
+<label class="gold-label" for="transcript"><b>Texte GOLD à valider/corriger</b></label>
+<textarea id="transcript" name="transcript" autofocus>{{row['human_text'] or row['teacher_text'] or ''}}</textarea>
+
+<div class="sources">
+<section class="source-panel">
+<div class="source-head"><span class="muted"><b>Albert / professeur</b><br>{{row['teacher_provider'] or 'api'}} / {{row['teacher_model'] or '?'}}</span><button type="button" class="copy" id="useTeacher" onclick="useSource('teacherSource')" title="1 : utiliser Albert">Utiliser [1]</button></div>
+<div class="source teacher" id="teacherSource">{{row['teacher_text'] or ''}}</div>
+</section>
+
+<section class="source-panel">
+<div class="source-head"><span class="muted"><b>faster-whisper local</b></span><button type="button" class="copy" id="useLocal" onclick="useSource('localSource')" title="2 : utiliser local">Utiliser [2]</button></div>
+<div class="source" id="localSource">{{row['local_text']}}</div>
+<div class="source-stats">Désaccord local/professeur : {{'%.3f'|format(row['disagreement'] or 0)}}</div>
+</section>
+
+{% if row['student_text'] is not none %}
+<section class="source-panel">
+<div class="source-head"><span class="muted"><b>Vosk étudiant</b></span><button type="button" class="copy" id="useStudent" onclick="useSource('studentSource')" title="3 : utiliser Vosk">Utiliser [3]</button></div>
+<div class="source student" id="studentSource">{{row['student_text']}}</div>
+<div class="source-stats">Désaccord Vosk/professeur : {{'%.3f'|format(row['student_disagreement'] or 0)}}</div>
+</section>
+{% endif %}
+
+{% if row['adjudicator_text'] %}
+<section class="source-panel">
+<div class="source-head"><span class="muted"><b>Suggestion arbitre LLM</b><br>{{row['adjudicator_provider'] or '?'}} / {{row['adjudicator_model'] or '?'}}</span><button type="button" class="copy" id="useLlm" onclick="useSource('llmSource')" title="4 : utiliser suggestion LLM">Utiliser suggestion [4]</button></div>
+<div class="source llm" id="llmSource">{{row['adjudicator_text']}}</div>
+<div class="reason"><span class="confidence">{{row['adjudicator_confidence_label'] or 'uncertain'}}</span>{% if row['adjudicator_reason'] %} · {{row['adjudicator_reason']}}{% endif %}</div>
+{% if row['adjudicator_uncertain'] and row['adjudicator_uncertain'] != '[]' %}<div class="uncertain">Zones : {{row['adjudicator_uncertain']}}</div>{% endif %}
+<div class="source-stats">Le LLM n'entend pas l'audio : validation humaine obligatoire.</div>
+</section>
+{% elif row['adjudicator_error'] %}
+<section class="source-panel"><div class="muted">Suggestion LLM indisponible : {{row['adjudicator_error']}}</div></section>
+{% endif %}
+</div>
+
+<div class="actions bottom" aria-label="Actions de validation en bas">
+<button type="submit" class="ok" name="action" value="validate">Valider [V]</button>
+<button type="submit" class="skip" name="action" value="skip">Ignorer [I]</button>
+<button type="submit" class="bad" name="action" value="bad_audio">Audio inutilisable [X]</button>
+</div>
+</form>
+{% else %}<div class="empty">Aucun segment dans la file. Lancez <code>sttloop review-pick --count 50</code>.</div>{% endif %}
+</div>
+<div class="card list" aria-label="File de validation">
+{% for x in rows %}<a class="{% if x['review_status'] %}done {% endif %}{% if row and x['id']==row['id'] %}current{% endif %}" href="/?sid={{x['id']}}">#{{x['id']}} · {{'%.2f'|format(x['priority'])}} · {% if x['adjudicator_text'] %}LLM✓ · {% endif %}{{x['review_status'] or 'à faire'}}</a>{% endfor %}
+</div>
+</div></div>
+<script>
+function useSource(id){
+  const el=document.getElementById(id),ta=document.getElementById('transcript');
+  if(el&&ta){ta.value=el.textContent.trim();ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length);}
+}
+function isEditingTarget(target){
+  return !!target && (target.matches?.('textarea,input,select,[contenteditable="true"]'));
+}
+function focusReview(){document.getElementById('reviewCard')?.focus();}
+function submitAction(id){document.getElementById(id)?.click();}
+function navigateReview(direction){
+  const card=document.getElementById('reviewCard');
+  const sid=direction==='next'?card?.dataset.nextSid:card?.dataset.prevSid;
+  if(sid) window.location.assign('/?sid='+encodeURIComponent(sid));
+}
+function toggleAudio(){
+  const audio=document.getElementById('reviewAudio');
+  if(!audio)return;
+  if(audio.paused) audio.play(); else audio.pause();
+}
+function seekAudio(delta){
+  const audio=document.getElementById('reviewAudio');
+  if(audio) audio.currentTime=Math.max(0,Math.min(Number.isFinite(audio.duration)?audio.duration:Infinity,audio.currentTime+delta));
+}
+document.addEventListener('keydown',e=>{
+  const editing=isEditingTarget(e.target);
+  if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){
+    e.preventDefault();submitAction('validateButton');return;
+  }
+  if(editing){
+    if(e.key==='Escape'){e.preventDefault();focusReview();}
+    return;
+  }
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  const key=e.key.toLowerCase();
+  if(e.code==='Space'){e.preventDefault();toggleAudio();return;}
+  if(e.key==='ArrowLeft'){e.preventDefault();seekAudio(-2);return;}
+  if(e.key==='ArrowRight'){e.preventDefault();seekAudio(2);return;}
+  if(key==='e'){e.preventDefault();document.getElementById('transcript')?.focus();return;}
+  if(key==='1'){e.preventDefault();document.getElementById('useTeacher')?.click();return;}
+  if(key==='2'){e.preventDefault();document.getElementById('useLocal')?.click();return;}
+  if(key==='3'){e.preventDefault();document.getElementById('useStudent')?.click();return;}
+  if(key==='4'){e.preventDefault();document.getElementById('useLlm')?.click();return;}
+  if(key==='v'){e.preventDefault();submitAction('validateButton');return;}
+  if(key==='i'){e.preventDefault();submitAction('skipButton');return;}
+  if(key==='x'){e.preventDefault();submitAction('badAudioButton');return;}
+  if(key==='j'){e.preventDefault();navigateReview('next');return;}
+  if(key==='k'){e.preventDefault();navigateReview('prev');return;}
+});
+</script>
+</body></html>
