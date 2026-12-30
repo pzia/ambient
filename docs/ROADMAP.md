@@ -56,6 +56,11 @@ Les éléments P1 sont suivis via les issues GitHub avec le label `priority:P1` 
 - [#19](https://github.com/pzia/ambient/issues/19) — Pièces jointes : extraction sécurisée
 - [#20](https://github.com/pzia/ambient/issues/20) — Providers : routage par usage, quotas
 
+**Traités :**
+- [#37](https://github.com/pzia/ambient/issues/37) — Stockage USB : sécurité des démontages et reprises de transfert (PR #43)
+- [#38](https://github.com/pzia/ambient/issues/38) — Updater : validation release réelle et migrations interschémas isolées (PR #44)
+- [#40](https://github.com/pzia/ambient/issues/40) — Sécurité : audit de l'historique Git et des artefacts publics (PR #42)
+
 Ces fonctions restent exigences cible, pas suppressions tacites. Prioriser la continuité de la correction live et la stabilité avant la parité de toutes les commandes legacy.
 
 ## 4. P2 — hors première livraison
@@ -65,6 +70,9 @@ Les éléments P2 sont suivis via les issues GitHub avec le label `priority:P2` 
 - [#34](https://github.com/pzia/ambient/issues/34) — Entraînement et adaptation STT TinyASR
 - [#35](https://github.com/pzia/ambient/issues/35) — RAG sémantique optionnel
 - [#36](https://github.com/pzia/ambient/issues/36) — Propositions de modifications par agents MCP
+
+**En cours :**
+- [#41](https://github.com/pzia/ambient/issues/41) — Documentation : synchroniser ALPHA et ROADMAP avec les livraisons
 
 Pas de LLM local, chat intégré, multi-utilisateur ou accès distant obligatoires.
 
