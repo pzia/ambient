@@ -17,6 +17,12 @@ import wave
 
 from . import core
 from .store import root
+from .timeline import (
+    AudioReference,
+    legacy_reference,
+    persist_reference,
+    reference_key,
+)
 
 MAX_GAP_S = 2.0
 MAX_GROUP_MS = 30_000
@@ -26,20 +32,45 @@ def pending_groups(d) -> list[list]:
     """Groupes de jobs Nano pending compatibles, triés par session/source/start."""
     rows = d.execute(
         "select jobs.id as job_id, assets.id as asset, assets.sid, assets.source,"
-        " assets.start, assets.ms, assets.sha from jobs join assets on assets.id=asset"
+        " assets.start, assets.ms, assets.sha, runtime.value as timeline"
+        " from jobs join assets on assets.id=asset"
+        " left join runtime on runtime.key='timeline:'||assets.id"
         " where jobs.profile='nano' and jobs.state='pending' and jobs.due<=?"
         " order by assets.sid, assets.source, assets.start",
         (time.time(),),
     ).fetchall()
     groups: list[list] = []
     current: list = []
+    references: dict[str, AudioReference] = {}
     for row in rows:
+        reference = (
+            AudioReference.model_validate_json(row["timeline"])
+            if row["timeline"]
+            else legacy_reference(row["source"], row["start"], row["ms"])
+        )
+        references[row["asset"]] = reference
         if current:
             prev = current[-1]
-            same_ctx = (row["sid"], row["source"]) == (prev["sid"], prev["source"])
-            gap = row["start"] - (prev["start"] + prev["ms"] / 1000)
-            span_ms = (row["start"] + row["ms"] / 1000 - current[0]["start"]) * 1000
-            if not same_ctx or gap > MAX_GAP_S or span_ms > MAX_GROUP_MS:
+            previous = references[prev["asset"]]
+            same_ctx = (row["sid"], row["source"]) == (
+                prev["sid"],
+                prev["source"],
+            ) and (reference.clock_domain, reference.time_base) == (
+                previous.clock_domain,
+                previous.time_base,
+            )
+            if (
+                reference.start_sample is not None
+                and reference.end_sample is not None
+                and previous.end_sample is not None
+                and reference.segmentation_version >= 2
+                and previous.segmentation_version >= 2
+            ):
+                gap = (reference.start_sample - previous.end_sample) / reference.sample_rate
+            else:
+                gap = row["start"] - (prev["start"] + prev["ms"] / 1000)
+            total_ms = sum(item["ms"] for item in current) + row["ms"]
+            if not same_ctx or gap > MAX_GAP_S or total_ms > MAX_GROUP_MS:
                 if len(current) > 1:
                     groups.append(current)
                 current = []
@@ -75,6 +106,11 @@ def build_group_asset(d, group: list) -> tuple[str, int]:
         "insert into assets(id,sid,source,start,ms,sha) values(?,?,?,?,?,?)",
         (aid, first["sid"], first["source"], first["start"], total_ms, sha),
     )
+    persist_reference(
+        d,
+        aid,
+        legacy_reference(first["source"], first["start"], total_ms),
+    )
     cur = d.execute(
         "insert into jobs(asset,profile,state) values(?, 'nano', 'running')", (aid,)
     )
@@ -87,6 +123,7 @@ def discard_group_asset(d, aid: str, job_id: int) -> None:
     """Supprime l'asset technique et son job après échec ou préemption."""
     d.execute("delete from jobs where id=?", (job_id,))
     d.execute("delete from assets where id=?", (aid,))
+    d.execute("delete from runtime where key=?", (reference_key(aid),))
     (root() / "hot" / aid).unlink(missing_ok=True)
 
 

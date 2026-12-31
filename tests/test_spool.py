@@ -7,6 +7,7 @@ import pytest
 
 from ambient import audio, core, jobs, spool, store
 from ambient.diagnostics import doctor
+from ambient.timeline import get_reference
 
 # Kill a separate writer inside or just outside the real transaction. No Python
 # cleanup, including SQLite context managers, runs at the simulated crash.
@@ -14,6 +15,7 @@ WRITER = """
 import os,sys
 from contextlib import contextmanager
 from ambient import audio, store, spool
+from ambient.timeline import AudioReference
 @contextmanager
 def interrupt(write=False):
     with store.db(write) as d:
@@ -21,7 +23,8 @@ def interrupt(write=False):
         if write and sys.argv[1]=='before': os._exit(71)
     if write: os._exit(72)
 spool.db=interrupt
-audio.save(b'\\x01\\x02'*16000,'synthetic',100.0,aid='a'*32)
+reference=AudioReference(source='synthetic',clock_domain='capture-test:0',time_base='unix',start_sample=1600000,end_sample=1616000,start_unix=100.0,pcm_samples=16000,segmentation_version=2,vad_version='energy-v1',frame_ms=20,forced_max_duration=True,leading_overlap_samples=320,trailing_overlap_samples=640,threshold_rms=123.0)
+audio.save(b'\\x01\\x02'*16000,'synthetic',100.0,aid='a'*32,reference=reference)
 """
 
 
@@ -51,6 +54,17 @@ def test_process_death(stage, monkeypatch):
         (a,) = store.rows(d, "select * from assets")
         assert (a["source"], a["start"], a["ms"]) == ("synthetic", 100, 1000)
         assert a["id"] == "a" * 32
+        reference = get_reference(d, a["id"])
+        assert reference.clock_domain == "capture-test:0"
+        assert reference.start_sample == 1600000
+        assert reference.end_sample == 1616000
+        assert reference.start_unix == 100.0
+        assert reference.forced_max_duration is True
+        assert reference.leading_overlap_samples == 320
+        assert reference.trailing_overlap_samples == 640
+        assert reference.threshold_rms == 123.0
+        assert reference.segmentation_version == 2
+        assert reference.vad_version == "energy-v1"
         path = store.root() / "hot" / a["id"]
         assert hashlib.sha256(path.read_bytes()).hexdigest() == a["sha"]
         with wave.open(str(path)) as f:

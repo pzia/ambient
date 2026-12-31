@@ -5,16 +5,18 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 STTProfile = Literal["tiny", "nano", "2b", "small", "turbo", "parakeet"]
 PROFILES: tuple[STTProfile, ...] = ("tiny", "nano", "2b", "small", "turbo", "parakeet")
+SAMPLE_RATE = 16000
 
 
 @dataclass
 class AudioConfig:
+    sample_rate: int = SAMPLE_RATE
     frame_ms: int = 20
     vad_min_rms: float = 180
     vad_min_speech_ms: int = 180
-    vad_end_silence_ms: int = 520
-    vad_pre_roll_ms: int = 200
-    vad_max_segment_seconds: float = 8
+    vad_end_silence_ms: int = 2000
+    vad_pre_roll_ms: int = 280
+    vad_max_segment_seconds: float = 30
     vad_noise_multiplier: float = 3
     stt_chunk_overlap_ms: int = 0
     speaker_context_overlap_ms: int = 0
