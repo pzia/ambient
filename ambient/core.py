@@ -51,33 +51,81 @@ def session(d, sid):
 
 
 def change(d, sid, e, origin="human"):
-    data = e.model_dump_json()
+    s = session(d, sid)
+    # #113 : idempotence — retrouver une opération déjà appliquée par oid en
+    # comparant la requête originale (positions avant rebase). Les positions
+    # rebasées sont stockées avec orig_base/orig_pos pour ce contrôle.
     prev = d.execute(
         "select sid,rev,payload,origin from ops where oid=?", (e.oid,)
     ).fetchone()
     if prev:
-        if (sid, data, origin) != (prev[0], prev[2], prev[3]):
+        try:
+            stored = json.loads(prev[2])
+        except json.JSONDecodeError:
+            stored = {}
+        same = (
+            prev[0] == sid
+            and prev[3] == origin
+            and stored.get("orig_base", stored.get("base")) == e.base
+            and stored.get("orig_pos", stored.get("pos")) == e.pos
+            and stored.get("before") == e.before
+            and stored.get("insert") == e.insert
+        )
+        if not same:
             raise Conflict
         return prev[1]
-    s = session(d, sid)
-    # Unicode scalar offsets, LF. Replay across pure tail appends only.
     if e.base > s["rev"]:
         raise Conflict
-    limit = len(s["body"])
+    # #113 : rebase atomique de la position d'édition à travers les opérations
+    # machine non chevauchantes entre e.base et la révision courante. Seuls
+    # les chevauchements réels avec la correction humaine déclenchent Conflict.
+    pos = e.pos
     for op in rows(
         d,
         "select origin,payload from ops where sid=? and rev>? order by rev",
         sid,
         e.base,
     ):
-        if op["origin"] != "append":
+        o = json.loads(op["payload"])
+        op_pos = o["pos"]
+        op_before = o.get("before", "")
+        op_insert = o.get("insert", "")
+        op_end = op_pos + len(op_before)
+        edit_end = pos + len(e.before)
+        if (
+            op["origin"] == "human"
+            and op_pos == e.pos
+            and op_before == e.before
+            and op_insert == e.insert
+        ):
+            # #113 : double soumission humaine identique (même position et
+            # contenu, oid différent) → conflit, pas de doublon.
             raise Conflict
-        limit = min(limit, json.loads(op["payload"])["pos"])
-    end = e.pos + len(e.before)
-    if end > limit or s["body"][e.pos : end] != e.before:
+        if op_end <= pos:
+            # Opération entièrement avant la plage d'édition : décaler.
+            pos += len(op_insert) - len(op_before)
+            continue
+        if op_pos >= edit_end:
+            # Opération entièrement après la plage : pas d'impact.
+            continue
+        # Chevauchement réel avec la correction humaine.
         raise Conflict
-    body = s["body"][: e.pos] + e.insert + s["body"][end:]
+    end = pos + len(e.before)
+    if end > len(s["body"]) or s["body"][pos:end] != e.before:
+        raise Conflict
+    body = s["body"][:pos] + e.insert + s["body"][end:]
     rev = s["rev"] + 1
+    # Stocker la position rebasée (rejeu linéaire correct) avec les positions
+    # originales pour l'idempotence (#113).
+    data = json.dumps(
+        {
+            **json.loads(
+                e.model_copy(update={"pos": pos, "base": s["rev"]}).model_dump_json()
+            ),
+            "orig_base": e.base,
+            "orig_pos": e.pos,
+        }
+    )
     d.execute(
         "insert into ops(sid,rev,origin,payload,oid) values(?,?,?,?,?)",
         (sid, rev, origin, data, e.oid),
