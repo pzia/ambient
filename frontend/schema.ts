@@ -588,7 +588,7 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "tiny" | "nano" | "2b" | "small" | "turbo";
+            profile: "tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet";
         };
         /** Settings */
         Settings: {
@@ -629,7 +629,7 @@ export interface components {
              *       "tiny"
              *     ]
              */
-            profiles: ("tiny" | "nano" | "2b" | "small" | "turbo")[];
+            profiles: ("tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet")[];
             /**
              * Provider
              * @default

@@ -43,6 +43,10 @@ def model_file(profile: str) -> str:
 
 
 def available(profile, deep=False):
+    if profile == "parakeet":
+        from . import parakeet
+
+        return parakeet.available()
     m = root() / "models"
     tiny = profile == "tiny"
     if tiny and deep:
@@ -187,6 +191,29 @@ def _has_speech(pcm: bytes) -> bool:
     return False
 
 
+def _infer_parakeet(j, audio: Path, threads: int):
+    """Inférence Parakeet (#87) via le worker persistant sherpa-onnx.
+
+    Finale vide sur parole traitée comme pour Tiny (#76) ; en cas d'erreur
+    du runtime, le recognizer est déchargé pour une reprise après crash.
+    """
+    from . import parakeet
+
+    if should_yield(j):
+        return None
+    with wave.open(str(audio), "rb") as wav:
+        pcm = wav.readframes(wav.getnframes())
+    try:
+        text = parakeet.transcribe(pcm, threads)
+    except Exception:
+        parakeet.unload()
+        raise
+    if not text.strip() and _has_speech(pcm):
+        raise EmptyTranscript([])
+    events = [{"text": text, "words": []}] if text.strip() else []
+    return text, events
+
+
 def infer(j, threads):
     m = root() / "models"
     profile = j["profile"]
@@ -195,6 +222,8 @@ def infer(j, threads):
     audio = root() / "hot" / j["asset"]
     if hashlib.sha256(audio.read_bytes()).hexdigest() != j["sha"]:
         raise ValueError
+    if profile == "parakeet":
+        return _infer_parakeet(j, audio, threads)
     tiny = profile == "tiny"
     env = None
     nano_options = []
