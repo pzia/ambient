@@ -13,7 +13,7 @@ from pathlib import Path
 
 import psutil
 
-from . import crisp_server, latency, nano_group
+from . import crisp_server, latency, nano_group, parakeet
 from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings
@@ -229,6 +229,11 @@ def _infer_crisp_server(j, audio: Path, profile: str, threads: int):
     except Exception:
         crisp_server.stop()
         raise
+    if should_yield(j):
+        # Réponse reçue mais préemption demandée : on arrête le serveur pour
+        # borner l'annulation (#107) au lieu d'attendre la fin du POST.
+        crisp_server.stop()
+        return None
     text = str(data.get("text", "")).strip()
     events = [
         {
@@ -408,6 +413,7 @@ def process_nano_group(group: list, threads: int) -> bool:
 
 def step():
     crisp_server.stop_if_idle()
+    parakeet.unload_if_idle()  # #107 : déchargement planifié du recognizer Parakeet
     with db() as d:
         c = settings(d)
         ready = {

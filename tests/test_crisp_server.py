@@ -7,7 +7,7 @@ réponse verbose_json vers les events Ambient. HTTP et processus sont mockés.
 
 import pytest
 
-from ambient import api, crisp_server, jobs, store
+from ambient import api, crisp_server, jobs, parakeet, store
 from ambient.config import Settings
 
 
@@ -70,11 +70,16 @@ def fake_response(payload):
 
 
 def test_start_is_persistent_and_loopback(monkeypatch):
-    """Le serveur est lancé en loopback, une seule fois pour un même profil."""
+    """Le serveur est lancé en loopback sur un port dynamique, une seule fois."""
     procs = []
-    monkeypatch.setattr(
-        crisp_server.sp, "Popen", lambda cmd, **kw: procs.append(FakeProc(cmd)) or procs[-1]
-    )
+
+    def fake_popen(cmd, **kw):
+        proc = FakeProc(cmd)
+        proc.env = kw.get("env", {})
+        procs.append(proc)
+        return proc
+
+    monkeypatch.setattr(crisp_server.sp, "Popen", fake_popen)
     monkeypatch.setattr(crisp_server, "_wait_ready", lambda timeout=60: None)
     crisp_server.start("nano", 2)
     crisp_server.start("nano", 2)  # même profil : pas de rechargement
@@ -82,7 +87,10 @@ def test_start_is_persistent_and_loopback(monkeypatch):
     cmd = procs[0].cmd
     assert "--server" in cmd
     assert "127.0.0.1" in cmd
-    assert "8077" in cmd
+    assert "prlimit" in cmd and "nice" in cmd  # enveloppe de ressources (#107)
+    port = cmd[cmd.index("--port") + 1]
+    assert port.isdigit() and int(port) > 0  # port dynamique, pas de fixe
+    assert procs[0].env.get("CRISPASR_API_KEY")  # jeton transmis au serveur
     crisp_server.stop()
     assert procs[0].terminated
 
@@ -102,14 +110,27 @@ def test_stop_if_idle(monkeypatch):
 def test_transcribe_posts_verbose(monkeypatch, tmp_path):
     calls = {}
     monkeypatch.setattr(crisp_server, "start", lambda profile, threads=2: None)
+    monkeypatch.setattr(crisp_server, "_port", 8077, raising=False)
+    monkeypatch.setattr(crisp_server, "_token", "test-token", raising=False)
 
-    def fake_post(url, files=None, data=None, timeout=None):
-        calls["url"] = url
-        calls["data"] = data
-        calls["file"] = files["file"][1].read()
-        return fake_response(VERBOSE)
+    class FakeClient:
+        def __init__(self, **kw):
+            calls["client_kw"] = kw
 
-    monkeypatch.setattr(crisp_server.httpx, "post", fake_post)
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, files=None, data=None, headers=None, **kw):
+            calls["url"] = url
+            calls["data"] = data
+            calls["headers"] = headers
+            calls["file"] = files["file"][1].read()
+            return fake_response(VERBOSE)
+
+    monkeypatch.setattr(crisp_server.httpx, "Client", FakeClient)
     wav = tmp_path / "a.wav"
     wav.write_bytes(b"RIFFfake")
     data = crisp_server.transcribe(wav, "nano")
@@ -118,6 +139,8 @@ def test_transcribe_posts_verbose(monkeypatch, tmp_path):
     assert calls["data"]["response_format"] == "verbose_json"
     assert calls["data"]["word_timestamps"] == "true"
     assert calls["file"] == b"RIFFfake"
+    assert calls["client_kw"].get("trust_env") is False  # proxies désactivés (#107)
+    assert calls["headers"]["Authorization"] == "Bearer test-token"
 
 
 def test_infer_crisp_server_maps_verbose(monkeypatch, tmp_path):
@@ -148,6 +171,17 @@ def test_infer_crisp_server_crash_restarts(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError):
         jobs._infer_crisp_server(j, tmp_path / "a.wav", "nano", 2)
     assert stopped == [True]
+
+
+def test_step_calls_parakeet_unload_if_idle(monkeypatch):
+    """#107 : le déchargement Parakeet après inactivité est planifié dans step()."""
+    calls = []
+    monkeypatch.setattr(
+        parakeet, "unload_if_idle", lambda now=None: calls.append(True) or False
+    )
+    monkeypatch.setattr(crisp_server, "stop_if_idle", lambda now=None: False)
+    jobs.step()
+    assert calls
 
 
 def test_step_with_crisp_server_enabled(monkeypatch, tmp_path):
