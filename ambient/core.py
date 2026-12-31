@@ -169,6 +169,71 @@ def propose(d, sid, asset, profile, text, rev):
     )
 
 
+def select_asset_version(
+    d, sid: int, asset: str, profile: str, text: str | None = None, force: bool = False
+) -> dict:
+    """#80 : choix explicite et réversible d'une version STT sans écraser les éditions humaines."""
+    s = session(d, sid)
+    oid = "audio:" + asset
+    prior = d.execute("select rev,payload from ops where oid=?", (oid,)).fetchone()
+    if not prior:
+        raise KeyError("Asset sans ancre dans cette session")
+    if text is None:
+        row = d.execute(
+            "select result from jobs where asset=? and profile=? and state='completed' order by id desc limit 1",
+            (asset, profile),
+        ).fetchone()
+        if not row or not (row["result"] or "").strip():
+            raise KeyError("Version introuvable pour ce profil")
+        text = row["result"]
+    anchor = Edit.model_validate_json(prior["payload"])
+    pos = anchor.pos
+    expected = anchor.insert
+    overlap = False
+    for r in rows(
+        d,
+        "select origin,payload,oid from ops where sid=? and rev>? order by rev",
+        sid,
+        prior["rev"],
+    ):
+        op = Edit.model_validate_json(r["payload"])
+        if (
+            r["origin"] in ("upgrade", "version_choice")
+            and r["oid"].startswith(oid + ":")
+            and op.pos == pos
+            and op.before == expected
+        ):
+            expected = op.insert
+            continue
+        try:
+            pos = rebase_position(pos, expected, op)
+        except Conflict:
+            overlap = True
+            break
+    if (overlap or s["body"][pos : pos + len(expected)] != expected) and not force:
+        raise ValueError("HUMAN_EDIT_CONFLICT")
+    replacement = (
+        ("\n" if expected.startswith("\n") else "")
+        + text.strip()
+        + ("\n" if expected.endswith("\n") else "")
+    )
+    if expected == replacement:
+        return {"rev": s["rev"], "asset": asset, "profile": profile, "before": expected, "after": replacement}
+    rev = change(
+        d,
+        sid,
+        Edit(
+            oid=f"{oid}:choice:{profile}:{s['rev']}",
+            base=s["rev"],
+            pos=pos,
+            before=expected,
+            insert=replacement,
+        ),
+        "version_choice",
+    )
+    return {"rev": rev, "asset": asset, "profile": profile, "before": expected, "after": replacement}
+
+
 def known_start(d, asset, start=None):
     """Début audio connu d'un asset (#140) : appelant, ligne assets, mémo runtime.
 

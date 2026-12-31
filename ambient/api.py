@@ -322,12 +322,21 @@ def _load_attachments() -> list[dict]:
         return json.loads(row[0]) if row else []
 
 
-def _save_attachments(items: list[dict]):
+def _update_attachments(mutator):
+    """#152 : applique ``mutator(items) -> items`` dans UNE transaction
+    ``begin immediate``. La lecture et l'écriture sont sérialisées entre
+    writers concurrentes : aucune modification confirmée n'est perdue."""
     with db(True) as d:
+        row = d.execute(
+            "select value from runtime where key=?", (ATTACHMENTS_KEY,)
+        ).fetchone()
+        items = json.loads(row[0]) if row else []
+        items = mutator(items)
         d.execute(
             "insert or replace into runtime values(?,?)",
             (ATTACHMENTS_KEY, json.dumps(items)),
         )
+        return items
 
 
 @app.post(P + "/attachments")
@@ -354,9 +363,7 @@ async def upload_attachment(file: UploadFile) -> api_models.AttachmentSummary:
         "text": result["text"],
         "created_at": __import__("time").time(),
     }
-    items = _load_attachments()
-    items.append(item)
-    _save_attachments(items)
+    _update_attachments(lambda items: items + [item])
     # Ne pas retourner le texte complet dans la réponse de liste
     return api_models.AttachmentSummary(
         **{k: v for k, v in item.items() if k != "text"}
@@ -384,11 +391,13 @@ def get_attachment(aid: str) -> api_models.AttachmentDetail:
 
 @app.delete(P + "/attachments/{aid}")
 def delete_attachment(aid: str) -> bool:
-    items = _load_attachments()
-    new_items = [item for item in items if item["id"] != aid]
-    if len(new_items) == len(items):
-        raise KeyError
-    _save_attachments(new_items)
+    def mutator(items: list[dict]) -> list[dict]:
+        new_items = [item for item in items if item["id"] != aid]
+        if len(new_items) == len(items):
+            raise KeyError(aid)
+        return new_items
+
+    _update_attachments(mutator)
     return True
 
 
@@ -542,6 +551,26 @@ def versions(aid: str, profile: str = "tiny") -> list[api_models.JobVersion]:
 def compare(aid: str) -> api_models.EngineComparison:
     from . import jobs
     return api_models.EngineComparison(**jobs.compare_engines(aid))
+
+
+class SelectVersionRequest(BaseModel):
+    profile: str
+    text: str | None = None
+    force: bool = False
+
+
+@app.post(P + "/sessions/{sid}/assets/{aid}/select-version")
+def select_version(sid: int, aid: str, req: SelectVersionRequest) -> dict:
+    """#80 : choisit explicitement une version STT de manière réversible."""
+    with db(True) as d:
+        try:
+            return core.select_asset_version(
+                d, sid, aid, req.profile, req.text, req.force
+            )
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
 
 
 class RenameRequest(BaseModel):
