@@ -2,7 +2,7 @@
 
 Lance `crispasr --server` en **loopback 127.0.0.1 uniquement** (jamais
 d'exposition externe), sur un **port dynamique** avec un **jeton secret**
-(transmis au serveur via CRISPASR_API_KEY et exigé côté client). Le modèle
+(transmis au serveur via CRISPASR_API_KEYS et exigé côté client). Le modèle
 est chargé une seule fois et gardé en mémoire entre les extraits. Le serveur
 est enveloppé de **prlimit/nice**, arrêté après inactivité et relancé si
 crash. Les proxies d'environnement HTTP sont **désactivés** (trust_env=False).
@@ -11,9 +11,10 @@ Activation explicite : `Settings.crisp_server = true`. Par défaut, le
 comportement one-shot (processus par extrait) est conservé pour comparaison
 (#77).
 
-Limites documentées (#107) : l'authentification effective dépend du support
-de CRISPASR_API_KEY / --api-key par la version installée de CrispASR ; un
-isolement en processus dédié avec budget global reste à faire.
+Limites documentées (#107) : la variable d'environnement CRISPASR_API_KEYS
+(jusqu'au « S » important, validée sur CrispASR 0.8.61 : sans jeton 401,
+avec jeton 200) et l'option --api-keys sont supportées ; un isolement en
+processus dédié avec budget global reste à faire.
 """
 
 import os
@@ -97,7 +98,7 @@ def start(profile: str, threads: int = 2) -> None:
             "-t",
             str(threads),
         ]
-        env = dict(os.environ, CRISPASR_API_KEY=_token)
+        env = dict(os.environ, CRISPASR_API_KEYS=_token)
         _proc = sp.Popen(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, env=env)
         _profile = profile
         _last_used = time.monotonic()

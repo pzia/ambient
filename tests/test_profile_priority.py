@@ -86,9 +86,9 @@ def test_available_rejects_placeholder_hash(tmp_path, monkeypatch):
     cli = models / "crispasr"
     cli.write_text("#!/bin/sh\nexit 0\n")
     cli.chmod(0o700)
-    # HASH["small.bin"] est le placeholder "0"*64 sur main : non disponible.
-    assert jobs.HASH["small.bin"] == "0" * 64
+    # Un hash placeholder ne valide jamais un profil, binaire présent ou non.
+    monkeypatch.setitem(jobs.HASH, "small.bin", "0" * 64)
     assert not jobs.available("small", deep=True)
-    # Avec le vrai hash de la fixture, le profil devient disponible.
+    # Avec le hash correct de la fixture, le profil devient disponible.
     monkeypatch.setitem(jobs.HASH, "small.bin", hashlib.sha256(b"fixture").hexdigest())
     assert jobs.available("small", deep=True)
