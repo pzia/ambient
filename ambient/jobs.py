@@ -1,7 +1,9 @@
+import array
 import functools
 import hashlib
 import json
 import os
+import random
 import re
 import subprocess as sp
 import tempfile
@@ -123,6 +125,29 @@ def should_yield(j):
     return (tiny_waiting and available("tiny")) or admission(c.idle_seconds) != "OK"
 
 
+DECODER_NOISE_RMS = 12.0  # très faible bruit de fond au signal du décodeur
+
+
+def add_decoder_noise(pcm: bytes, rms: float = DECODER_NOISE_RMS) -> bytes:
+    """Ajoute un très faible bruit gaussien au PCM envoyé à TinyASR.
+
+    Contournement tinyasr #107 (#48) : le VAD Silero a besoin d'un signal non
+    trivial pour initialiser son état. Le silence numérique pur (zéros) ne
+    lui donne rien à analyser et la transcription reste vide sur parole
+    continue. Le bruit est ajouté à la volée, les assets stockés restent
+    intacts. Seed fixe pour un comportement déterministe.
+    """
+    if rms <= 0:
+        return pcm
+    samples = array.array("h")
+    samples.frombytes(pcm)
+    rng = random.Random(0)
+    for i in range(len(samples)):
+        v = samples[i] + int(rng.gauss(0, rms))
+        samples[i] = max(-32768, min(32767, v))
+    return samples.tobytes()
+
+
 def infer(j, threads):
     m = root() / "models"
     profile = j["profile"]
@@ -151,6 +176,7 @@ def infer(j, threads):
         if tiny:
             with wave.open(f, "rb") as wav:
                 pcm = wav.readframes(wav.getnframes())
+            pcm = add_decoder_noise(pcm)
             inp = tempfile.TemporaryFile()
             inp.write(pcm)
             inp.seek(0)

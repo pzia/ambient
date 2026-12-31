@@ -40,7 +40,12 @@ def save(pcm, source, start, sid=None, aid=None):
 MAX_INPUT = 150_000_000
 
 FRAME_SAMPLES = 640  # 40 ms à 16 kHz
-MIN_SILENCE_FRAMES = 8  # 0,32 s : coupure des segments aux pauses (contournement tinyasr #107)
+MIN_SILENCE_FRAMES = 50  # 2 s : ne couper qu'aux vraies pauses entre phrases.
+# Des segments plus courts que ~15 s produisent des transcriptions vides avec
+# Tiny sur parole continue (mesures ticket #48) ; les pauses de 0,3-0,5 s ne
+# doivent pas fragmenter l'audio.
+MAX_SEGMENT_FRAMES = 750  # 30 s : borne la durée d'un segment importé.
+CUT_LOOKBACK_FRAMES = 50  # 2 s : recherche d'une pause naturelle avant coupe forcée.
 PRE_ROLL_FRAMES = 3  # conserve un court silence avant la parole, sans garder un long leading silence
 HEAD_SILENCE_FRAMES = 7  # ~0,28 s de silence en tête visé pour les segments coupés
 SPEECH_RMS = 180.0  # vad_min_rms par défaut
@@ -51,18 +56,17 @@ class Oversized(ValueError):
 
 
 def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
-    """Segmente le PCM importé aux silences ≥ 0,32 s.
+    """Segmente le PCM importé aux pauses ≥ 2 s, avec durée max de 30 s.
 
     Retourne des couples (début en secondes dans le PCM original, PCM du
-    segment). La coupe au milieu d'une pause garantit que chaque segment
-    commence et se termine dans le silence, jamais en plein milieu d'un mot —
-    ce qui évite les transcriptions vides de tinyasr #107. Le début de chaque
-    segment est réduit à un court pré-roll avant la première trame voiced :
-    un long silence ou bruit initial fait que Tiny n'écrit rien pour la
-    phrase suivante. ~0,3 s de silence sont ajoutés en tête de chaque
-    segment, y compris ceux qui commencent directement par la parole :
-    sans lead-in, le VAD de Tiny ne s'ouvre pas (#107, bug 1). Les segments
-    sans parole sont ignorés.
+    segment). Les segments sont coupés au milieu des pauses longues pour
+    conserver du contexte suffisant : TinyASR produit des transcriptions
+    vides sur des segments courts (< ~15 s) de parole continue (ticket
+    #48). Les segments qui dépassent 30 s sont subdivisés, en privilégiant
+    une pause naturelle dans les 2 s précédant la limite. ~0,3 s de silence
+    sont ajoutés en tête de chaque segment, y compris ceux qui commencent
+    directement par la parole : sans lead-in, le VAD de Tiny ne s'ouvre pas
+    (#107, bug 1). Les segments sans parole sont ignorés.
     """
     size = FRAME_SAMPLES * 2
     frames = [pcm[i : i + size] for i in range(0, len(pcm) - size + 1, size)]
@@ -80,8 +84,32 @@ def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
             cuts.append(i + (j - i) // 2)  # coupe au milieu de la pause
         i = j
     bounds = [0, *cuts, len(frames)]
-    segments = []
+    # Subdivision des segments qui dépassent MAX_SEGMENT_FRAMES.
+    refined = [0]
     for a, b in zip(bounds, bounds[1:], strict=False):
+        cur = a
+        while b - cur > MAX_SEGMENT_FRAMES:
+            limit = cur + MAX_SEGMENT_FRAMES
+            lo = max(cur, limit - CUT_LOOKBACK_FRAMES)
+            best_cut, best_len = None, 0
+            k = lo
+            while k < limit:
+                if voiced[k]:
+                    k += 1
+                    continue
+                m = k
+                while m < limit and not voiced[m]:
+                    m += 1
+                if m - k > best_len:
+                    best_len = m - k
+                    best_cut = k + (m - k) // 2
+                k = m
+            cut = best_cut if best_cut is not None else limit
+            refined.append(cut)
+            cur = cut
+        refined.append(b)
+    segments = []
+    for a, b in zip(refined, refined[1:], strict=False):
         first = next((k for k in range(a, b) if voiced[k]), None)
         if first is None:
             continue
