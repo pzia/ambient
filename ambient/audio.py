@@ -52,6 +52,8 @@ def save(pcm, source, start, sid=None, aid=None, reference: AudioReference | Non
 MAX_INPUT = 150_000_000
 FRAME_SAMPLES = SAMPLE_RATE * AudioConfig().frame_ms // 1000
 FRAME_BYTES = FRAME_SAMPLES * 2
+FRAME_DURATION_S = FRAME_SAMPLES / SAMPLE_RATE
+FRAME_GAP_S = 0.1  # #96 : au-delà, des trames sont comptées comme perdues
 HEAD_SILENCE_SAMPLES = SAMPLE_RATE * 280 // 1000
 HEAD_SILENCE_FRAMES = HEAD_SILENCE_SAMPLES // FRAME_SAMPLES
 CAPTURE_GAP_SECONDS = 5
@@ -193,6 +195,11 @@ class CaptureTimeline:
 
 class Track:
     def __init__(self, name, clock):
+        # #96 : compteurs de capture exposés par doctor (cumulatifs).
+        self.frames_read = 0
+        self.frames_lost = 0
+        self.write_errors = 0
+        self.restarts = 0
         self.clock = clock
         self.name = name
         self.timeline = CaptureTimeline(clock)
@@ -222,10 +229,15 @@ class Track:
         self.thread.start()
 
     def read(self):
+        # #96 : compteurs initialisés paresseusement — read() est aussi appelé
+        # sur des Track construits sans __init__ (tests).
+        if not hasattr(self, "frames_read"):
+            self.frames_read = self.frames_lost = self.write_errors = 0
         vad = EnergyVADSegmenter(AudioConfig())
 
         preview: Preview | None = None
         sent = 0
+        last_tick = self.timeline.last_tick
 
         def emit(seg):
             nonlocal preview, sent
@@ -247,18 +259,28 @@ class Track:
                     start_unix=seg.started_at.timestamp(),
                 )
                 latency.close_clip(aid)
-                save(
-                    seg.pcm,
-                    self.name,
-                    seg.started_at.timestamp(),
-                    aid=aid,
-                    reference=reference,
-                )
+                try:
+                    save(
+                        seg.pcm,
+                        self.name,
+                        seg.started_at.timestamp(),
+                        aid=aid,
+                        reference=reference,
+                    )
+                except Exception:
+                    self.write_errors += 1  # #96 : erreurs d'écriture exposées
+                    raise
 
         try:
             assert self.p.stdout
             while len(frame := self.p.stdout.read(FRAME_BYTES)) == FRAME_BYTES:
                 tick = elapsed()
+                gap = tick - last_tick
+                last_tick = tick
+                if gap > FRAME_GAP_S:
+                    # #96 : trames perdues estimées depuis le trou de ticks.
+                    self.frames_lost += max(0, round(gap / FRAME_DURATION_S) - 1)
+                self.frames_read += 1
                 timing = self.timeline.frame(tick, len(frame) // 2)
                 if timing.reset:
                     emit(vad.flush())
@@ -287,7 +309,9 @@ class Track:
             emit(vad.flush())
         except Exception as exc:
             # Un thread Track qui meurt silencieusement passe pour un silence
-            # réel (#96) : journaliser l'échec sans le message d'exception.
+            # réel (#96) : journaliser l'échec expurgé (jamais de traceback
+            # brut, qui peut contenir des secrets) puis terminer calmement.
+            # capture() détecte la piste figée et la redémarre.
             from . import observability
 
             observability.log_event(
@@ -298,9 +322,58 @@ class Track:
                 ids={"track": self.name},
                 kind=type(exc).__name__,
             )
-            raise
         finally:
             self.p.kill()
+
+
+def publish_capture_stats(tracks, retired, recording, wanted):
+    """#96 : publie les compteurs de capture dans runtime pour doctor/API.
+
+    ``tracks`` sont les pistes actives, ``retired`` celles retirées (compteurs
+    conservés). Les compteurs sont cumulatifs depuis le démarrage de la
+    capture ; ``state`` distingue capture active, dégradée, sans source ou
+    arrêtée.
+    """
+    active = list(tracks.values())
+    frames_read = sum(t.frames_read for t in active)
+    frames_lost = sum(t.frames_lost for t in active)
+    write_errors = sum(t.write_errors for t in active)
+    restarts = sum(t.restarts for t in active)
+    for r in retired.values():
+        frames_read += r["frames_read"]
+        frames_lost += r["frames_lost"]
+        write_errors += r["write_errors"]
+        restarts += r["restarts"]
+    if not recording:
+        state = "stopped"
+    elif not wanted:
+        state = "no_source"
+    elif frames_lost or write_errors or restarts:
+        state = "degraded"
+    else:
+        state = "ok"
+    stats = {
+        "state": state,
+        "frames_read": frames_read,
+        "frames_lost": frames_lost,
+        "track_restarts": restarts,
+        "write_errors": write_errors,
+        "tracks": {
+            name: {
+                "frames_read": t.frames_read,
+                "frames_lost": t.frames_lost,
+                "write_errors": t.write_errors,
+                "restarts": t.restarts,
+            }
+            for name, t in tracks.items()
+        },
+        "updated": time.time(),
+    }
+    with db(True) as d:
+        d.execute(
+            "insert or replace into runtime values('capture:stats',?)",
+            (json.dumps(stats),),
+        )
 
 
 def capture():
@@ -308,6 +381,8 @@ def capture():
 
     clock = CaptureClock()
     tracks: dict[str, Track] = {}
+    retired: dict[str, dict] = {}  # #96 : compteurs des pistes retirées
+    seen: set[str] = set()
     try:
         while True:
             workers.heartbeat("capture")
@@ -322,9 +397,20 @@ def capture():
                 ):
                     t.p.kill()
                     t.thread.join(2)
+                    retired[name] = {
+                        "frames_read": t.frames_read,
+                        "frames_lost": t.frames_lost,
+                        "write_errors": t.write_errors,
+                        "restarts": t.restarts,
+                    }
                     del tracks[name]
             for name in wanted - tracks.keys():
-                tracks[name] = Track(name, clock)
+                t = Track(name, clock)
+                if name in seen:
+                    t.restarts = 1  # #96 : recréation après perte de la piste
+                seen.add(name)
+                tracks[name] = t
+            publish_capture_stats(tracks, retired, c.record, wanted)
             with db(True) as d:
                 d.execute(
                     "insert or replace into runtime values('pcm',?)",
