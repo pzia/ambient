@@ -1,6 +1,7 @@
 import json
 import shutil
 import sqlite3
+import zipfile
 
 from . import archive, audio, jobs, latency, spool, workers
 from .config import PROFILES
@@ -70,3 +71,26 @@ def doctor(deep=False):
         jobs=stats,
         workers=workers.list_workers(),  # #96 : heartbeats/retries observables
     )
+
+
+def support_bundle(path, deep=False):
+    """#96 : archive ZIP expurgée pour le support.
+
+    Contient doctor.json (diagnostic), workers.json (état des workers) et un
+    README. Ne contient jamais de transcript, secret, audio ou chemin privé :
+    les rapports sont construits par expurgation par conception.
+    """
+    report = json.dumps(doctor(deep), indent=2)
+    workers_report = json.dumps(workers.list_workers(), indent=2)
+    readme = (
+        "Ambient support bundle\n"
+        "======================\n"
+        "Contenu expurgé : doctor.json (diagnostic), workers.json (workers).\n"
+        "Aucun transcript, secret, audio ou chemin privé n'est inclus.\n"
+        "Les journaux structurés sont consultables via `ambient logs`.\n"
+    )
+    with zipfile.ZipFile(path, "x") as z:
+        z.writestr("doctor.json", report)
+        z.writestr("workers.json", workers_report)
+        z.writestr("README.txt", readme)
+    return path
