@@ -226,9 +226,47 @@ class EmptyTranscript(ValueError):
     Porte les événements partiels pour que l'appelant les préserve.
     """
 
+    code = "TINY.EMPTY_TRANSCRIPT"
+
     def __init__(self, events):
         super().__init__("TINY.EMPTY_TRANSCRIPT")
         self.events = events
+
+
+class InferError(Exception):
+    """Erreur d'inférence portant un code stable (#137).
+
+    Ne jamais journaliser str(exc) : il peut contenir un secret ou un chemin
+    privé. Seuls le code stable et des identifiants non sensibles sont loggés.
+    """
+
+    code = "JOB.INFER_ERROR"
+
+
+class TinyTimeout(InferError):
+    code = "TINY.TIMEOUT"
+
+
+class TinyNativeExit(InferError):
+    """Sortie native non zéro ou signal (#137).
+
+    Le returncode est exposé comme identifiant non sensible ; le stderr natif
+    reste jeté (DEVNULL) pour ne jamais fuiter de texte privé.
+    """
+
+    code = "TINY.NATIVE_EXIT"
+
+    def __init__(self, returncode: int):
+        super().__init__("native exit")
+        self.returncode = returncode
+
+
+class TinyInvalidJson(InferError):
+    code = "TINY.INVALID_JSON"
+
+
+class TinySpawnError(InferError):
+    code = "TINY.SPAWN_ERROR"
 
 
 def _has_speech(pcm: bytes) -> bool:
@@ -380,9 +418,8 @@ def infer(j, threads):
                 tmp + "/out",
                 "--no-gpu",
             ]
-        with (
-            inp,
-            sp.Popen(
+        try:
+            proc = sp.Popen(
                 [
                     "prlimit",
                     f"--as={reserved_bytes}",
@@ -397,25 +434,34 @@ def infer(j, threads):
                 stdout=output,
                 stderr=sp.DEVNULL,
                 env=env,
-            ) as p,
-        ):
+            )
+        except OSError as e:
+            # Binaire absent ou non exécutable (#137) : code stable, sans
+            # journaliser str(exc) qui peut contenir un chemin privé.
+            raise TinySpawnError from e
+        with (inp, proc as p,):
             resources.attach(reservation, p)
             deadline = time.monotonic() + 180
             try:
                 while p.poll() is None:
                     time.sleep(0.15 if tiny else 0.6)
                     if time.monotonic() > deadline:
-                        raise TimeoutError
+                        raise TinyTimeout
                     if should_yield(j):
                         return None
                 if p.returncode:
-                    raise ValueError
+                    raise TinyNativeExit(p.returncode)
             finally:
                 if p.poll() is None:
                     p.kill()
         if tiny:
             output.seek(0)
-            events = [event for line in output for event in json.loads(line)]
+            try:
+                events = [
+                    event for line in output for event in json.loads(line)
+                ]
+            except json.JSONDecodeError as e:
+                raise TinyInvalidJson from e
             text = " ".join(
                 w["text"] for e in events if e["type"] == "commit" for w in e["words"]
             )
@@ -587,12 +633,43 @@ def step():
                     "update jobs set tries=tries+1,due=?,state=case when tries>=2 then 'failed' else 'pending' end where id=?",
                     (time.time() + 10, j["id"]),
                 )
+                row = d.execute(
+                    "select tries,state from jobs where id=?", (j["id"],)
+                ).fetchone()
+                attempt = row["tries"]
+                failed = row["state"] == "failed"
             observability.log_event(
-                "JOB.EMPTY_TRANSCRIPT",
+                "JOB.FAILED" if failed else "JOB.EMPTY_TRANSCRIPT",
                 level="warning",
                 component="jobs",
-                error_code="TINY.EMPTY_TRANSCRIPT",
+                error_code=EmptyTranscript.code,
                 ids={"job": j["id"], "asset": j["asset"], "profile": j["profile"]},
+                attempt=attempt,
+            )
+        except InferError as err:
+            with db(True) as d:
+                if acknowledge_cancel(d, j["id"]):
+                    return True
+                d.execute(
+                    "update jobs set tries=tries+1,due=?,state=case when tries>=2 then 'failed' else 'pending' end where id=?",
+                    (time.time() + 10, j["id"]),
+                )
+                row = d.execute(
+                    "select tries,state from jobs where id=?", (j["id"],)
+                ).fetchone()
+                attempt = row["tries"]
+                failed = row["state"] == "failed"
+            extra = {"attempt": attempt}
+            if isinstance(err, TinyNativeExit):
+                # Returncode natif non sensible (#137), jamais le stderr brut.
+                extra["returncode"] = err.returncode
+            observability.log_event(
+                "JOB.FAILED" if failed else "JOB.RETRY",
+                level="warning",
+                component="jobs",
+                error_code=err.code,
+                ids={"job": j["id"], "asset": j["asset"], "profile": j["profile"]},
+                **extra,
             )
         except Exception as exc:
             with db(True) as d:
@@ -602,13 +679,19 @@ def step():
                     "update jobs set tries=tries+1,due=?,state=case when tries>=2 then 'failed' else 'pending' end where id=?",
                     (time.time() + 10, j["id"]),
                 )
+                row = d.execute(
+                    "select tries,state from jobs where id=?", (j["id"],)
+                ).fetchone()
+                attempt = row["tries"]
+                failed = row["state"] == "failed"
             # Ne jamais journaliser str(exc) : il peut contenir un secret.
             observability.log_event(
-                "JOB.RETRY",
+                "JOB.FAILED" if failed else "JOB.RETRY",
                 level="warning",
                 component="jobs",
                 error_code="JOB.INFER_ERROR",
                 ids={"job": j["id"], "asset": j["asset"], "profile": j["profile"]},
+                attempt=attempt,
                 kind=type(exc).__name__,
             )
         return True
