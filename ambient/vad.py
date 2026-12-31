@@ -6,14 +6,14 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .config import AudioConfig
+from .config import SAMPLE_RATE, AudioConfig
 
 
 @dataclass(slots=True)
 class SpeechSegment:
     pcm: bytes
-    started_at: datetime
-    ended_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
     speech_frames: int
     total_frames: int
     threshold_rms: float
@@ -21,6 +21,12 @@ class SpeechSegment:
     leading_overlap_ms: int = 0
     trailing_overlap_ms: int = 0
     fresh_speech_frames: int = 0
+    sample_rate: int = SAMPLE_RATE
+    frame_ms: int = 20
+    start_sample: int = 0
+    end_sample: int = 0
+    lead_in_samples: int = 0
+    clock_domain: str = ""
 
 
 def frame_rms(frame: bytes) -> float:
@@ -63,11 +69,10 @@ class EnergyVADSegmenter:
         self.max_frames = max(
             1, round(cfg.vad_max_segment_seconds * 1000 / self.frame_ms)
         )
-        # tuple = (PCM, timestamp, is_speech)
-        self.pre_roll: deque[tuple[bytes, datetime, bool]] = deque(
+        self.pre_roll: deque[tuple[bytes, datetime | None, bool, int]] = deque(
             maxlen=max(1, self.pre_roll_frames)
         )
-        self.active: list[tuple[bytes, datetime, bool]] = []
+        self.active: list[tuple[bytes, datetime | None, bool, int]] = []
         self.noise_floor = max(
             20.0, cfg.vad_min_rms / max(cfg.vad_noise_multiplier, 1.1) * 0.5
         )
@@ -75,9 +80,11 @@ class EnergyVADSegmenter:
         self.fresh_speech_frames = 0
         self.trailing_silence = 0
         self.leading_overlap_frames = 0
-        self.context_tail: list[tuple[bytes, datetime, bool]] = []
-        self.context_bridge: list[tuple[bytes, datetime, bool]] = []
+        self.context_tail: list[tuple[bytes, datetime | None, bool, int]] = []
+        self.context_bridge: list[tuple[bytes, datetime | None, bool, int]] = []
         self.last_threshold = cfg.vad_min_rms
+        self.next_sample = 0
+        self.current_domain = ""
 
     def _is_speech(self, rms: float) -> bool:
         threshold = max(
@@ -89,10 +96,20 @@ class EnergyVADSegmenter:
             self.noise_floor = 0.97 * self.noise_floor + 0.03 * rms
         return speech
 
-    def feed(self, frame: bytes, timestamp: datetime) -> list[SpeechSegment]:
+    def feed(
+        self,
+        frame: bytes,
+        timestamp: datetime | None,
+        start_sample: int | None = None,
+        clock_domain: str = "",
+    ) -> list[SpeechSegment]:
+        if start_sample is None:
+            start_sample = self.next_sample
+        self.next_sample = start_sample + len(frame) // 2
+        self.current_domain = clock_domain
         rms = frame_rms(frame)
         speech = self._is_speech(rms)
-        item = (frame, timestamp, speech)
+        item = (frame, timestamp, speech, start_sample)
         completed: list[SpeechSegment] = []
 
         if not self.active:
@@ -115,9 +132,7 @@ class EnergyVADSegmenter:
                 self.pre_roll.clear()
                 self.context_tail = []
                 self.context_bridge = []
-                self.speech_frames = sum(1 for _, _, flag in self.active if flag)
-                # Le contexte peut contenir de la parole ancienne. Seule la parole
-                # qui déclenche ce nouveau chunk compte comme fraîche.
+                self.speech_frames = sum(1 for item in self.active if item[2])
                 self.fresh_speech_frames = 1
                 self.trailing_silence = 0
             return completed
@@ -165,7 +180,6 @@ class EnergyVADSegmenter:
         speech_frames = self.speech_frames
         fresh_speech_frames = self.fresh_speech_frames
 
-        # Un segment post-overlap sans nouvelle parole ne doit pas être envoyé.
         if fresh_speech_frames < self.min_speech_frames:
             tail = frames[-self.pre_roll_frames :] if self.pre_roll_frames else []
             self.active = []
@@ -180,11 +194,15 @@ class EnergyVADSegmenter:
             return None
 
         started_at = frames[0][1]
-        ended_at = frames[-1][1] + timedelta(milliseconds=self.frame_ms)
+        last_timestamp = frames[-1][1]
+        ended_at = (
+            last_timestamp + timedelta(milliseconds=self.frame_ms)
+            if last_timestamp is not None
+            else None
+        )
         leading_count = self.leading_overlap_frames
         overlap_count = 0
         if forced and self.overlap_frames:
-            # Toujours garder moins qu'un chunk complet pour garantir la progression.
             overlap_count = min(self.overlap_frames, max(0, len(frames) - 1))
         segment = SpeechSegment(
             pcm=b"".join(item[0] for item in frames),
@@ -197,31 +215,33 @@ class EnergyVADSegmenter:
             leading_overlap_ms=leading_count * self.frame_ms,
             trailing_overlap_ms=overlap_count * self.frame_ms,
             fresh_speech_frames=fresh_speech_frames,
+            sample_rate=self.cfg.sample_rate,
+            frame_ms=self.frame_ms,
+            start_sample=frames[0][3],
+            end_sample=frames[-1][3] + len(frames[-1][0]) // 2,
+            clock_domain=self.current_domain,
         )
 
         if forced and overlap_count:
             retained = frames[-overlap_count:]
             self.active = retained
-            self.speech_frames = sum(1 for _, _, flag in retained if flag)
+            self.speech_frames = sum(1 for item in retained if item[2])
             self.fresh_speech_frames = 0
             trailing = 0
-            for _, _, flag in reversed(retained):
-                if flag:
+            for item in reversed(retained):
+                if item[2]:
                     break
                 trailing += 1
             self.trailing_silence = trailing
             self.leading_overlap_frames = overlap_count
         else:
-            # Pour une coupure VAD naturelle, conserver une courte queue contenant
-            # idéalement la fin de la voix précédente + le silence terminal. Elle
-            # sera réutilisée uniquement si la parole reprend avant max_gap.
             context_count = (
                 min(self.speaker_context_frames, len(frames))
                 if self.speaker_context_frames
                 else 0
             )
             retained_context = frames[-context_count:] if context_count else []
-            if retained_context and any(flag for _, _, flag in retained_context):
+            if retained_context and any(item[2] for item in retained_context):
                 self.context_tail = list(retained_context)
                 self.context_bridge = []
             else:

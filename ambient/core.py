@@ -6,6 +6,7 @@ import time
 from pydantic import BaseModel, Field
 
 from .store import rows
+from .timeline import get_reference
 
 
 class Conflict(Exception):
@@ -440,6 +441,7 @@ def transcript(d, sid):
     )
     for p in passages:
         p["range"] = spans.get(p["id"])
+        p["timeline"] = get_reference(d, p["id"]).model_dump(mode="json")
     return dict(
         **s,
         **meta,

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .config import Settings
+from .timeline import migrate_legacy
 
 
 def root():
@@ -27,6 +28,7 @@ def init():
     for p in ("", "hot", "models", "archive"):
         (root() / p).mkdir(mode=0o700, parents=True, exist_ok=True)
     with sqlite3.connect(root() / "hot/db") as d:
+        d.row_factory = sqlite3.Row
         d.execute("pragma journal_mode=wal")
         if d.execute("pragma user_version").fetchone()[0] > 1:
             raise RuntimeError("Schéma incompatible")
@@ -53,6 +55,7 @@ def init():
         d.execute(
             "insert or ignore into config values(1,?)", (Settings().model_dump_json(),)
         )
+        migrate_legacy(d)
 
 
 def settings(d):

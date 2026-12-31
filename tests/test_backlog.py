@@ -269,7 +269,7 @@ def test_continuous_frames():
     for i in range(1250):
         out.extend(vad.feed(frame, start + timedelta(milliseconds=20 * i)))
     out.append(vad.flush())
-    assert [s.total_frames for s in out] == [400, 400, 400, 50]
+    assert [s.total_frames for s in out] == [1250]
     assert b"".join(s.pcm for s in out) == frame * 1250
 
 

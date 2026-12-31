@@ -5,14 +5,16 @@ import tempfile
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from . import latency, spool
-from .config import AudioConfig
+from .config import SAMPLE_RATE, AudioConfig
 from .core import create
 from .live import Preview
 from .store import db, root, settings
-from .vad import EnergyVADSegmenter, frame_rms
+from .timeline import AudioReference
+from .vad import EnergyVADSegmenter, SpeechSegment
 
 
 def sources():
@@ -31,97 +33,49 @@ def room():
     return shutil.disk_usage(root()).free > 512 * 1024**2
 
 
-def save(pcm, source, start, sid=None, aid=None):
+def save(pcm, source, start, sid=None, aid=None, reference: AudioReference | None = None):
     if not room():
         raise OSError("STORAGE.FULL")
-    return spool.save(pcm, source, start, sid, aid or uuid.uuid4().hex)
+    return spool.save(pcm, source, start, sid, aid or uuid.uuid4().hex, reference)
 
 
 MAX_INPUT = 150_000_000
-
-FRAME_SAMPLES = 640  # 40 ms à 16 kHz
-MIN_SILENCE_FRAMES = 50  # 2 s : ne couper qu'aux vraies pauses entre phrases.
-# Des segments plus courts que ~15 s produisent des transcriptions vides avec
-# Tiny sur parole continue (mesures ticket #48) ; les pauses de 0,3-0,5 s ne
-# doivent pas fragmenter l'audio.
-MAX_SEGMENT_FRAMES = 750  # 30 s : borne la durée d'un segment importé.
-CUT_LOOKBACK_FRAMES = 50  # 2 s : recherche d'une pause naturelle avant coupe forcée.
-PRE_ROLL_FRAMES = 3  # conserve un court silence avant la parole, sans garder un long leading silence
-HEAD_SILENCE_FRAMES = 7  # ~0,28 s de silence en tête visé pour les segments coupés
-SPEECH_RMS = 180.0  # vad_min_rms par défaut
+FRAME_SAMPLES = SAMPLE_RATE * AudioConfig().frame_ms // 1000
+FRAME_BYTES = FRAME_SAMPLES * 2
+HEAD_SILENCE_SAMPLES = SAMPLE_RATE * 280 // 1000
+HEAD_SILENCE_FRAMES = HEAD_SILENCE_SAMPLES // FRAME_SAMPLES
+CAPTURE_GAP_SECONDS = 5
 
 
 class Oversized(ValueError):
     pass
 
 
-def segment_speech(pcm: bytes) -> list[tuple[float, bytes]]:
-    """Segmente le PCM importé aux pauses ≥ 2 s, avec durée max de 30 s.
+def with_lead_in(segment: SpeechSegment) -> SpeechSegment:
+    if not segment.lead_in_samples:
+        segment.pcm = b"\x00" * (HEAD_SILENCE_SAMPLES * 2) + segment.pcm
+        segment.lead_in_samples = HEAD_SILENCE_SAMPLES
+    return segment
 
-    Retourne des couples (début en secondes dans le PCM original, PCM du
-    segment). Les segments sont coupés au milieu des pauses longues pour
-    conserver du contexte suffisant : TinyASR produit des transcriptions
-    vides sur des segments courts (< ~15 s) de parole continue (ticket
-    #48). Les segments qui dépassent 30 s sont subdivisés, en privilégiant
-    une pause naturelle dans les 2 s précédant la limite. ~0,3 s de silence
-    sont ajoutés en tête de chaque segment, y compris ceux qui commencent
-    directement par la parole : sans lead-in, le VAD de Tiny ne s'ouvre pas
-    (#107, bug 1). Les segments sans parole sont ignorés.
-    """
-    size = FRAME_SAMPLES * 2
-    frames = [pcm[i : i + size] for i in range(0, len(pcm) - size + 1, size)]
-    voiced = [frame_rms(f) >= SPEECH_RMS for f in frames]
-    cuts = []
-    i = 0
-    while i < len(frames):
-        if voiced[i]:
-            i += 1
-            continue
-        j = i
-        while j < len(frames) and not voiced[j]:
-            j += 1
-        if j - i >= MIN_SILENCE_FRAMES:
-            cuts.append(i + (j - i) // 2)  # coupe au milieu de la pause
-        i = j
-    bounds = [0, *cuts, len(frames)]
-    # Subdivision des segments qui dépassent MAX_SEGMENT_FRAMES.
-    refined = [0]
-    for a, b in zip(bounds, bounds[1:], strict=False):
-        cur = a
-        while b - cur > MAX_SEGMENT_FRAMES:
-            limit = cur + MAX_SEGMENT_FRAMES
-            lo = max(cur, limit - CUT_LOOKBACK_FRAMES)
-            best_cut, best_len = None, 0
-            k = lo
-            while k < limit:
-                if voiced[k]:
-                    k += 1
-                    continue
-                m = k
-                while m < limit and not voiced[m]:
-                    m += 1
-                if m - k > best_len:
-                    best_len = m - k
-                    best_cut = k + (m - k) // 2
-                k = m
-            cut = best_cut if best_cut is not None else limit
-            refined.append(cut)
-            cur = cut
-        refined.append(b)
-    segments = []
-    for a, b in zip(refined, refined[1:], strict=False):
-        first = next((k for k in range(a, b) if voiced[k]), None)
-        if first is None:
-            continue
-        start = max(a, first - PRE_ROLL_FRAMES)
-        seg = b"".join(frames[start:b])
-        # Lead-in systématique (~0,3 s) : sans silence en tête, le VAD de
-        # Tiny ne s'ouvre pas et la transcription est vide ou partielle
-        # (tinyasr #107, bug 1). S'applique aussi aux segments qui
-        # commencent directement par la parole.
-        seg = b"\x00" * (HEAD_SILENCE_FRAMES * size) + seg
-        segments.append((start * FRAME_SAMPLES / 16000, seg))
-    return segments
+
+def segment_speech(
+    pcm: bytes, clock_domain: str = "import-pcm-v2"
+) -> list[SpeechSegment]:
+    vad = EnergyVADSegmenter(AudioConfig())
+    segments: list[SpeechSegment] = []
+    for offset in range(0, len(pcm) - FRAME_BYTES + 1, FRAME_BYTES):
+        segments.extend(
+            vad.feed(
+                pcm[offset : offset + FRAME_BYTES],
+                None,
+                offset // 2,
+                clock_domain,
+            )
+        )
+    final = vad.flush()
+    if final:
+        segments.append(final)
+    return [with_lead_in(segment) for segment in segments]
 
 
 def decode(file):
@@ -164,8 +118,15 @@ def decode_bounded(file):
     sid = None
     with db(True) as d:
         sid = create(d, "Import")
-    for start, seg in segment_speech(p.stdout):
-        save(seg, "import", start, sid)
+    for segment in segment_speech(p.stdout, f"import-pcm-v2:{sid}"):
+        reference = AudioReference.from_segment(segment, "import", "source-relative")
+        save(
+            segment.pcm,
+            "import",
+            segment.start_sample / SAMPLE_RATE,
+            sid,
+            reference=reference,
+        )
     return sid
 
 
@@ -182,11 +143,50 @@ class CaptureClock:
         return self.offset + tick
 
 
+@dataclass(slots=True)
+class FrameTiming:
+    timestamp: datetime
+    start_sample: int
+    clock_domain: str
+    reset: bool
+
+
+class CaptureTimeline:
+    def __init__(self, clock: CaptureClock, track_id: str | None = None):
+        self.clock = clock
+        self.track_id = track_id or uuid.uuid4().hex
+        self.epoch = 0
+        self.sample_cursor = 0
+        self.last_tick = elapsed()
+        self.anchor_unix = clock.timestamp(self.last_tick)
+
+    def frame(self, tick: float, sample_count: int) -> FrameTiming:
+        reset = tick - self.last_tick > CAPTURE_GAP_SECONDS
+        if reset:
+            self.epoch += 1
+            self.sample_cursor = 0
+            self.anchor_unix = self.clock.timestamp(tick)
+        start_sample = self.sample_cursor
+        self.sample_cursor += sample_count
+        self.last_tick = tick
+        return FrameTiming(
+            timestamp=datetime.fromtimestamp(
+                self.anchor_unix + start_sample / SAMPLE_RATE, UTC
+            ),
+            start_sample=start_sample,
+            clock_domain=(
+                f"capture-boottime-v2:{self.track_id}:{self.epoch}"
+            ),
+            reset=reset,
+        )
+
+
 class Track:
     def __init__(self, name, clock):
         self.clock = clock
         self.name = name
-        self.last = elapsed()
+        self.timeline = CaptureTimeline(clock)
+        self.last = self.timeline.last_tick
         self.p = sp.Popen(
             [
                 "ffmpeg",
@@ -228,25 +228,46 @@ class Track:
             if seg:
                 if aid is None:
                     aid = uuid.uuid4().hex
+                seg = with_lead_in(seg)
+                assert seg.started_at is not None
+                reference = AudioReference.from_segment(
+                    seg,
+                    self.name,
+                    "unix",
+                    start_unix=seg.started_at.timestamp(),
+                )
                 latency.close_clip(aid)
-                save(seg.pcm, self.name, seg.started_at.timestamp(), aid=aid)
+                save(
+                    seg.pcm,
+                    self.name,
+                    seg.started_at.timestamp(),
+                    aid=aid,
+                    reference=reference,
+                )
 
         try:
             assert self.p.stdout
-            while len(frame := self.p.stdout.read(640)) == 640:
+            while len(frame := self.p.stdout.read(FRAME_BYTES)) == FRAME_BYTES:
                 tick = elapsed()
-                now = datetime.fromtimestamp(self.clock.timestamp(tick), UTC)
-                if tick - self.last > 5:
+                timing = self.timeline.frame(tick, len(frame) // 2)
+                if timing.reset:
                     emit(vad.flush())
                     vad = EnergyVADSegmenter(AudioConfig())
                 self.last = tick
-                for seg in vad.feed(frame, now):
+                for seg in vad.feed(
+                    frame,
+                    timing.timestamp,
+                    timing.start_sample,
+                    timing.clock_domain,
+                ):
                     emit(seg)
                 if not vad.active and preview:
                     emit(None)
                 if len(vad.active) >= sent + 10 and vad.fresh_speech_frames >= 10:
                     if not preview:
-                        start = vad.active[0][1].timestamp()
+                        first_timestamp = vad.active[0][1]
+                        assert first_timestamp is not None
+                        start = first_timestamp.timestamp()
                         preview = Preview(start, start - self.clock.offset)
                     while len(vad.active) >= sent + 10:
                         preview.feed(

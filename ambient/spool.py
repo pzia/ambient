@@ -12,16 +12,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .config import STTProfile
+from .config import SAMPLE_RATE, STTProfile
 from .live import conversation
 from .store import db, root, settings
+from .timeline import AudioReference, legacy_reference, persist_reference
 
 
 class Clip(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 1
     aid: str = Field(pattern="^[0-9a-f]{32}$")
     sid: int | None
     source: str
@@ -29,6 +30,28 @@ class Clip(BaseModel):
     ms: int = Field(ge=0)
     sha: str = Field(pattern="^[0-9a-f]{64}$")
     profiles: list[STTProfile]
+    timeline: AudioReference | None = None
+
+    @model_validator(mode="after")
+    def validate_timeline(self):
+        if (self.version == 2) != (self.timeline is not None):
+            raise ValueError("Timeline version mismatch")
+        if self.timeline:
+            start_sample = self.timeline.start_sample
+            if start_sample is None:
+                raise ValueError("Sample range required")
+            expected_start = (
+                self.timeline.start_unix
+                if self.timeline.time_base == "unix"
+                else start_sample / SAMPLE_RATE
+            )
+            if expected_start is None or abs(self.start - expected_start) > 0.000001:
+                raise ValueError("Timeline start mismatch")
+            if self.ms != self.timeline.pcm_samples * 1000 // SAMPLE_RATE:
+                raise ValueError("Timeline duration mismatch")
+            if self.source != self.timeline.source:
+                raise ValueError("Timeline source mismatch")
+        return self
 
 
 @contextmanager
@@ -49,15 +72,16 @@ def write(path: Path, data: bytes):
         os.fsync(f.fileno())
 
 
-def save(pcm, source, start, sid, aid):
+def save(pcm, source, start, sid, aid, reference: AudioReference | None = None):
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
-        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.setparams((1, 2, SAMPLE_RATE, 0, "NONE", ""))
         w.writeframes(pcm)
     data = buf.getvalue()
     with db() as d:
         profiles = settings(d).profiles
     clip = Clip(
+        version=2 if reference else 1,
         aid=aid,
         sid=sid,
         source=source,
@@ -65,6 +89,7 @@ def save(pcm, source, start, sid, aid):
         ms=len(pcm) // 32,
         sha=hashlib.sha256(data).hexdigest(),
         profiles=profiles,
+        timeline=reference,
     )
     folder = root() / "hot" / ("pending-" + clip.aid)
     folder.mkdir(mode=0o700)
@@ -78,6 +103,14 @@ def save(pcm, source, start, sid, aid):
 
 
 def register(clip: Clip):
+    reference = clip.timeline or legacy_reference(clip.source, clip.start, clip.ms)
+    duration = clip.ms / 1000
+    if (
+        reference.start_sample is not None
+        and reference.end_sample is not None
+        and reference.segmentation_version >= 2
+    ):
+        duration = (reference.end_sample - reference.start_sample) / reference.sample_rate
     with db(True) as d:
         existing = d.execute(
             "select sid,sha from assets where id=?", (clip.aid,)
@@ -85,6 +118,7 @@ def register(clip: Clip):
         if existing:
             if existing["sha"] != clip.sha:
                 raise ValueError("SPOOL.CONFLICT")
+            persist_reference(d, clip.aid, reference)
             return existing["sid"]
         sid = clip.sid
         preview = d.execute(
@@ -94,7 +128,7 @@ def register(clip: Clip):
             sid = preview[0] if preview else conversation(d, clip.start)
             d.execute(
                 "update sessions set active=max(coalesce(active,?),?) where id=?",
-                (clip.start, clip.start + clip.ms / 1000, sid),
+                (clip.start, clip.start + duration, sid),
             )
         duplicate = d.execute(
             "select 1 from assets where sid=? and sha=? and abs(start-?)<1",
@@ -104,6 +138,7 @@ def register(clip: Clip):
             "insert into assets(id,sid,source,start,ms,sha) values(?,?,?,?,?,?)",
             (clip.aid, sid, clip.source, clip.start, clip.ms, clip.sha),
         )
+        persist_reference(d, clip.aid, reference)
         if duplicate and not preview:
             d.execute("update assets set done=? where id=?", (time.time(), clip.aid))
         else:
@@ -141,6 +176,22 @@ def publish(folder: Path, clip: Clip, parent: int):
     sid = register(clip)
     acknowledge(folder, parent)
     return sid
+
+
+def recovery_key(item) -> tuple:
+    clip = item[1]
+    reference = clip.timeline or legacy_reference(clip.source, clip.start, clip.ms)
+    position = (
+        reference.start_sample
+        if reference.start_sample is not None
+        else reference.legacy_start
+    )
+    return (
+        reference.clock_domain,
+        position is None,
+        position if position is not None else 0,
+        clip.aid,
+    )
 
 
 def recover():
@@ -184,7 +235,7 @@ def recover():
                         pending.append((folder, clip))
             except (ValueError, OSError, sqlite3.Error):
                 continue
-        for folder, clip in sorted(pending, key=lambda item: item[1].start):
+        for folder, clip in sorted(pending, key=recovery_key):
             try:
                 with directory(folder, True):
                     publish(folder, clip, parent)
