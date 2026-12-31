@@ -31,6 +31,81 @@
         "title": "Body_upload_attachment_api_v1_attachments_post",
         "type": "object"
       },
+      "CanonicalSpan": {
+        "additionalProperties": false,
+        "properties": {
+          "hypothesis_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Hypothesis Ids",
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/ReferenceInterval"
+          },
+          "proposal_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Proposal Ids",
+            "type": "array"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "validated",
+              "contested",
+              "corrected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "sid",
+          "interval",
+          "text",
+          "status",
+          "provenance"
+        ],
+        "title": "CanonicalSpan",
+        "type": "object"
+      },
       "CaptureToggle": {
         "properties": {
           "enabled": {
@@ -79,6 +154,198 @@
         "title": "ConfirmSpeakerRequest",
         "type": "object"
       },
+      "ConsolidationProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "after_sha256": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "After Sha256",
+            "type": "object"
+          },
+          "before_sha256": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Before Sha256",
+            "type": "object"
+          },
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "input_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Input Sha256",
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "operations": {
+            "items": {
+              "$ref": "#/components/schemas/TextOperation"
+            },
+            "title": "Operations",
+            "type": "array"
+          },
+          "prompt_version": {
+            "minLength": 1,
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "reviewed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By"
+          },
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "status": {
+            "default": "proposed",
+            "enum": [
+              "proposed",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uncertainties": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncertainties",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "sid",
+          "operations",
+          "input_sha256",
+          "before_sha256",
+          "after_sha256",
+          "model",
+          "prompt_version",
+          "confidence",
+          "provenance"
+        ],
+        "title": "ConsolidationProposal",
+        "type": "object"
+      },
+      "ConsolidationRun": {
+        "additionalProperties": false,
+        "properties": {
+          "hypothesis_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hypothesis Ids",
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "input_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Input Sha256",
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_version": {
+            "minLength": 1,
+            "title": "Prompt Version",
+            "type": "string"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "status": {
+            "default": "completed",
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sid",
+          "model",
+          "version",
+          "prompt_version",
+          "input_sha256",
+          "hypothesis_ids",
+          "provenance"
+        ],
+        "title": "ConsolidationRun",
+        "type": "object"
+      },
       "Edit": {
         "properties": {
           "base": {
@@ -114,6 +381,38 @@
           "insert"
         ],
         "title": "Edit",
+        "type": "object"
+      },
+      "EngineCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "default": false,
+            "title": "Confidence",
+            "type": "boolean"
+          },
+          "streaming": {
+            "default": false,
+            "title": "Streaming",
+            "type": "boolean"
+          },
+          "text": {
+            "default": true,
+            "title": "Text",
+            "type": "boolean"
+          },
+          "timestamps": {
+            "default": false,
+            "title": "Timestamps",
+            "type": "boolean"
+          },
+          "words": {
+            "default": false,
+            "title": "Words",
+            "type": "boolean"
+          }
+        },
+        "title": "EngineCapabilities",
         "type": "object"
       },
       "ErrorDetail": {
@@ -158,6 +457,155 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "EscalationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "budget": {
+            "minimum": 1.0,
+            "title": "Budget",
+            "type": "integer"
+          },
+          "consent": {
+            "default": false,
+            "title": "Consent",
+            "type": "boolean"
+          },
+          "cooldown_until": {
+            "title": "Cooldown Until",
+            "type": "number"
+          },
+          "depth": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Depth",
+            "type": "integer"
+          },
+          "engine": {
+            "minLength": 1,
+            "title": "Engine",
+            "type": "string"
+          },
+          "hypothesis_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hypothesis Ids",
+            "type": "array"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "input_assets": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Input Assets",
+            "type": "array"
+          },
+          "input_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Input Sha256",
+            "type": "string"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/ReferenceInterval"
+          },
+          "max_depth": {
+            "default": 2,
+            "minimum": 1.0,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "motif": {
+            "minLength": 1,
+            "title": "Motif",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "remote": {
+            "default": false,
+            "title": "Remote",
+            "type": "boolean"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "status": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "completed",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sid",
+          "interval",
+          "motif",
+          "hypothesis_ids",
+          "input_assets",
+          "engine",
+          "model",
+          "input_sha256",
+          "idempotency_key",
+          "cooldown_until",
+          "budget",
+          "provenance"
+        ],
+        "title": "EscalationRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -169,6 +617,57 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HypothesisWord": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "end_sample": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Sample"
+          },
+          "start_sample": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Sample"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "HypothesisWord",
         "type": "object"
       },
       "JobListResponse": {
@@ -282,6 +781,267 @@
         "title": "ReassignSpeakerRequest",
         "type": "object"
       },
+      "RecognitionRun": {
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/EngineCapabilities"
+          },
+          "engine": {
+            "minLength": 1,
+            "title": "Engine",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "input_assets": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Input Assets",
+            "type": "array"
+          },
+          "input_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Input Sha256",
+            "type": "string"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/ReferenceInterval"
+          },
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "segmentation": {
+            "$ref": "#/components/schemas/Segmentation"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "status": {
+            "default": "completed",
+            "enum": [
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sid",
+          "engine",
+          "model",
+          "version",
+          "capabilities",
+          "input_assets",
+          "interval",
+          "segmentation",
+          "input_sha256",
+          "provenance"
+        ],
+        "title": "RecognitionRun",
+        "type": "object"
+      },
+      "ReconciliationState": {
+        "additionalProperties": false,
+        "properties": {
+          "assets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ReferenceInterval"
+            },
+            "default": {},
+            "title": "Assets",
+            "type": "object"
+          },
+          "consolidation_runs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ConsolidationRun"
+            },
+            "title": "Consolidation Runs",
+            "type": "array"
+          },
+          "escalations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/EscalationRequest"
+            },
+            "title": "Escalations",
+            "type": "array"
+          },
+          "hypotheses": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TranscriptHypothesis"
+            },
+            "title": "Hypotheses",
+            "type": "array"
+          },
+          "proposals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ConsolidationProposal"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "recoveries": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RecoveryMarker"
+            },
+            "title": "Recoveries",
+            "type": "array"
+          },
+          "runs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RecognitionRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "spans": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CanonicalSpan"
+            },
+            "title": "Spans",
+            "type": "array"
+          },
+          "time_maps": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TimeMap"
+            },
+            "title": "Time Maps",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sid"
+        ],
+        "title": "ReconciliationState",
+        "type": "object"
+      },
+      "RecoveryMarker": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "engine": {
+            "minLength": 1,
+            "title": "Engine",
+            "type": "string"
+          },
+          "hypothesis_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hypothesis Ids",
+            "type": "array"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/ReferenceInterval"
+          },
+          "sequence": {
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "engine",
+          "interval",
+          "confidence",
+          "hypothesis_ids",
+          "sequence"
+        ],
+        "title": "RecoveryMarker",
+        "type": "object"
+      },
+      "ReferenceInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "end_sample": {
+            "minimum": 0.0,
+            "title": "End Sample",
+            "type": "integer"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "start_sample": {
+            "minimum": 0.0,
+            "title": "Start Sample",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_sample",
+          "end_sample",
+          "confidence",
+          "provenance"
+        ],
+        "title": "ReferenceInterval",
+        "type": "object"
+      },
       "ReprocessRequest": {
         "properties": {
           "profile": {
@@ -301,6 +1061,62 @@
           "profile"
         ],
         "title": "ReprocessRequest",
+        "type": "object"
+      },
+      "SampleRange": {
+        "additionalProperties": false,
+        "properties": {
+          "end_sample": {
+            "minimum": 0.0,
+            "title": "End Sample",
+            "type": "integer"
+          },
+          "start_sample": {
+            "minimum": 0.0,
+            "title": "Start Sample",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_sample",
+          "end_sample"
+        ],
+        "title": "SampleRange",
+        "type": "object"
+      },
+      "Segmentation": {
+        "additionalProperties": false,
+        "properties": {
+          "fresh": {
+            "$ref": "#/components/schemas/SampleRange"
+          },
+          "input": {
+            "$ref": "#/components/schemas/SampleRange"
+          },
+          "leading_overlap_samples": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Leading Overlap Samples",
+            "type": "integer"
+          },
+          "trailing_overlap_samples": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Trailing Overlap Samples",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "input",
+          "fresh"
+        ],
+        "title": "Segmentation",
         "type": "object"
       },
       "Settings": {
@@ -423,6 +1239,169 @@
           "pos"
         ],
         "title": "SplitRequest",
+        "type": "object"
+      },
+      "TextOperation": {
+        "additionalProperties": false,
+        "properties": {
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "end": {
+            "minimum": 0.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "insert": {
+            "title": "Insert",
+            "type": "string"
+          },
+          "span_id": {
+            "minLength": 1,
+            "title": "Span Id",
+            "type": "string"
+          },
+          "start": {
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "span_id",
+          "start",
+          "end",
+          "before",
+          "insert"
+        ],
+        "title": "TextOperation",
+        "type": "object"
+      },
+      "TimeMap": {
+        "additionalProperties": false,
+        "properties": {
+          "clock_domain": {
+            "minLength": 1,
+            "title": "Clock Domain",
+            "type": "string"
+          },
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "drift_ppm": {
+            "default": 0,
+            "maximum": 100000.0,
+            "minimum": -100000.0,
+            "title": "Drift Ppm",
+            "type": "number"
+          },
+          "offset_samples": {
+            "title": "Offset Samples",
+            "type": "integer"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "source": {
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "clock_domain",
+          "offset_samples",
+          "confidence",
+          "provenance"
+        ],
+        "title": "TimeMap",
+        "type": "object"
+      },
+      "TranscriptHypothesis": {
+        "additionalProperties": false,
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "interval": {
+            "$ref": "#/components/schemas/ReferenceInterval"
+          },
+          "provenance": {
+            "minLength": 1,
+            "title": "Provenance",
+            "type": "string"
+          },
+          "run_id": {
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          },
+          "sequence": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "sid": {
+            "exclusiveMinimum": 0.0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "status": {
+            "default": "proposed",
+            "enum": [
+              "proposed",
+              "contested",
+              "validated",
+              "corrected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "words": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HypothesisWord"
+            },
+            "title": "Words",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "sid",
+          "text",
+          "interval",
+          "provenance"
+        ],
+        "title": "TranscriptHypothesis",
         "type": "object"
       },
       "ValidationError": {
@@ -2962,6 +3941,95 @@
           }
         },
         "summary": "Raw"
+      }
+    },
+    "/api/v1/sessions/{sid}/reconciliation": {
+      "get": {
+        "operationId": "reconciliation_state_api_v1_sessions__sid__reconciliation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Reconciliation State"
       }
     },
     "/api/v1/sessions/{sid}/speakers": {

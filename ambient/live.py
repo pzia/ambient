@@ -15,7 +15,13 @@ PREVIEW_TIMEOUT = 12.0
 slot = threading.BoundedSemaphore(1)
 
 
-def conversation(d, start):
+def conversation(d, start, reference=None):
+    if reference is not None:
+        from .reconciliation import find_conversation
+
+        sid, handled = find_conversation(d, reference)
+        if handled:
+            return sid or create(d, active=start)
     r = d.execute(
         "select id from sessions where active>? and active<? order by active desc limit 1",
         (start - 300, start + 300),

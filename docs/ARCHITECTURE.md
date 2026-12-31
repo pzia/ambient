@@ -66,6 +66,8 @@ Python asyncio pour I/O, timers, IPC et HTTP ; thread/process dédié pour opér
 
 La capture ne dépend ni de l'état d'un provider ni de l'UI. Tout chunk durable référencé par un job est protégé jusqu'à résolution selon politique de stockage; audio via identifiants immuables et temps relatifs en échantillons ou ms avec référence de source.
 
+Le prototype de timeline multi-sources et de réconciliation #108 est spécifié dans [ADR-0108](ADR-0108-timeline-reconciliation.md). Il étend `AudioReference` par des TimeMaps et conserve les Runs, hypothèses et propositions dans un schéma JSON versionné, sans changer le schéma SQL de l'updater.
+
 Interface STT commune : capabilities (streaming, horodatage mot, langues, confiance, contraintes audio, temps max, runtime, révision), start/append/end stream lorsque supporté, transcribe_file, health, cancel/release. Normaliser vers une structure avec identifiants de job/session/source, offset, mots/segments, heures et qualité d'alignement. Ne pas inventer de timestamps ou de scores absents. Tests de contrat sur fichiers audio synthétiques/librement utilisables et fixtures déterministes. VAD et réassemblage avec offset/déduplication vérifiés.
 
 Profils : tinyasr-fr-int4, cohere-nano, cohere-2b, whisper-turbo-reference. Candidats à valider :

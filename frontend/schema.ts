@@ -404,6 +404,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sid}/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reconciliation State */
+        get: operations["reconciliation_state_api_v1_sessions__sid__reconciliation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sid}/speakers": {
         parameters: {
             query?: never;
@@ -598,6 +615,43 @@ export interface components {
              */
             file: string;
         };
+        /** CanonicalSpan */
+        CanonicalSpan: {
+            /**
+             * Hypothesis Ids
+             * @default []
+             */
+            hypothesis_ids: string[];
+            /** Id */
+            id: string;
+            interval: components["schemas"]["ReferenceInterval"];
+            /**
+             * Proposal Ids
+             * @default []
+             */
+            proposal_ids: string[];
+            /** Provenance */
+            provenance: string;
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+            /** Sid */
+            sid: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "proposed" | "validated" | "contested" | "corrected";
+            /** Text */
+            text: string;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+        };
         /** CaptureToggle */
         CaptureToggle: {
             /** Enabled */
@@ -612,6 +666,83 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /** ConsolidationProposal */
+        ConsolidationProposal: {
+            /** After Sha256 */
+            after_sha256: {
+                [key: string]: string;
+            };
+            /** Before Sha256 */
+            before_sha256: {
+                [key: string]: string;
+            };
+            /** Confidence */
+            confidence: number;
+            /** Id */
+            id: string;
+            /** Input Sha256 */
+            input_sha256: string;
+            /** Model */
+            model: string;
+            /** Operations */
+            operations: components["schemas"]["TextOperation"][];
+            /** Prompt Version */
+            prompt_version: string;
+            /** Provenance */
+            provenance: string;
+            /** Reviewed By */
+            reviewed_by?: string | null;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+            /** Sid */
+            sid: number;
+            /**
+             * Status
+             * @default proposed
+             * @enum {string}
+             */
+            status: "proposed" | "accepted" | "rejected";
+            /**
+             * Uncertainties
+             * @default []
+             */
+            uncertainties: string[];
+        };
+        /** ConsolidationRun */
+        ConsolidationRun: {
+            /** Hypothesis Ids */
+            hypothesis_ids: string[];
+            /** Id */
+            id: string;
+            /** Input Sha256 */
+            input_sha256: string;
+            /** Model */
+            model: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Provenance */
+            provenance: string;
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+            /** Sid */
+            sid: number;
+            /**
+             * Status
+             * @default completed
+             * @enum {string}
+             */
+            status: "running" | "completed" | "failed";
+            /** Version */
+            version: string;
+        };
         /** Edit */
         Edit: {
             /** Base */
@@ -624,6 +755,34 @@ export interface components {
             oid: string;
             /** Pos */
             pos: number;
+        };
+        /** EngineCapabilities */
+        EngineCapabilities: {
+            /**
+             * Confidence
+             * @default false
+             */
+            confidence: boolean;
+            /**
+             * Streaming
+             * @default false
+             */
+            streaming: boolean;
+            /**
+             * Text
+             * @default true
+             */
+            text: boolean;
+            /**
+             * Timestamps
+             * @default false
+             */
+            timestamps: boolean;
+            /**
+             * Words
+             * @default false
+             */
+            words: boolean;
         };
         /** ErrorDetail */
         ErrorDetail: {
@@ -641,10 +800,84 @@ export interface components {
         ErrorResponse: {
             error: components["schemas"]["ErrorDetail"];
         };
+        /** EscalationRequest */
+        EscalationRequest: {
+            /** Budget */
+            budget: number;
+            /**
+             * Consent
+             * @default false
+             */
+            consent: boolean;
+            /** Cooldown Until */
+            cooldown_until: number;
+            /**
+             * Depth
+             * @default 0
+             */
+            depth: number;
+            /** Engine */
+            engine: string;
+            /** Hypothesis Ids */
+            hypothesis_ids: string[];
+            /** Id */
+            id: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Input Assets */
+            input_assets: string[];
+            /** Input Sha256 */
+            input_sha256: string;
+            interval: components["schemas"]["ReferenceInterval"];
+            /**
+             * Max Depth
+             * @default 2
+             */
+            max_depth: number;
+            /** Model */
+            model: string;
+            /** Motif */
+            motif: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Provenance */
+            provenance: string;
+            /**
+             * Remote
+             * @default false
+             */
+            remote: boolean;
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+            /** Sid */
+            sid: number;
+            /**
+             * Status
+             * @default pending
+             * @enum {string}
+             */
+            status: "pending" | "completed" | "rejected";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HypothesisWord */
+        HypothesisWord: {
+            /** Confidence */
+            confidence?: number | null;
+            /** End Sample */
+            end_sample?: number | null;
+            /** Start Sample */
+            start_sample?: number | null;
+            /** Text */
+            text: string;
         };
         /** JobListResponse */
         JobListResponse: {
@@ -686,6 +919,125 @@ export interface components {
             /** New Alias */
             new_alias: string;
         };
+        /** RecognitionRun */
+        RecognitionRun: {
+            capabilities: components["schemas"]["EngineCapabilities"];
+            /** Engine */
+            engine: string;
+            /** Id */
+            id: string;
+            /** Input Assets */
+            input_assets: string[];
+            /** Input Sha256 */
+            input_sha256: string;
+            interval: components["schemas"]["ReferenceInterval"];
+            /** Model */
+            model: string;
+            /** Provenance */
+            provenance: string;
+            segmentation: components["schemas"]["Segmentation"];
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+            /** Sid */
+            sid: number;
+            /**
+             * Status
+             * @default completed
+             * @enum {string}
+             */
+            status: "running" | "completed" | "failed";
+            /** Version */
+            version: string;
+        };
+        /** ReconciliationState */
+        ReconciliationState: {
+            /**
+             * Assets
+             * @default {}
+             */
+            assets: {
+                [key: string]: components["schemas"]["ReferenceInterval"];
+            };
+            /**
+             * Consolidation Runs
+             * @default []
+             */
+            consolidation_runs: components["schemas"]["ConsolidationRun"][];
+            /**
+             * Escalations
+             * @default []
+             */
+            escalations: components["schemas"]["EscalationRequest"][];
+            /**
+             * Hypotheses
+             * @default []
+             */
+            hypotheses: components["schemas"]["TranscriptHypothesis"][];
+            /**
+             * Proposals
+             * @default []
+             */
+            proposals: components["schemas"]["ConsolidationProposal"][];
+            /**
+             * Recoveries
+             * @default []
+             */
+            recoveries: components["schemas"]["RecoveryMarker"][];
+            /**
+             * Runs
+             * @default []
+             */
+            runs: components["schemas"]["RecognitionRun"][];
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+            /** Sid */
+            sid: number;
+            /**
+             * Spans
+             * @default []
+             */
+            spans: components["schemas"]["CanonicalSpan"][];
+            /**
+             * Time Maps
+             * @default []
+             */
+            time_maps: components["schemas"]["TimeMap"][];
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+        };
+        /** RecoveryMarker */
+        RecoveryMarker: {
+            /** Confidence */
+            confidence: number;
+            /** Engine */
+            engine: string;
+            /** Hypothesis Ids */
+            hypothesis_ids: string[];
+            interval: components["schemas"]["ReferenceInterval"];
+            /** Sequence */
+            sequence: number;
+        };
+        /** ReferenceInterval */
+        ReferenceInterval: {
+            /** Confidence */
+            confidence: number;
+            /** End Sample */
+            end_sample: number;
+            /** Provenance */
+            provenance: string;
+            /** Start Sample */
+            start_sample: number;
+        };
         /** ReprocessRequest */
         ReprocessRequest: {
             /**
@@ -693,6 +1045,30 @@ export interface components {
              * @enum {string}
              */
             profile: "tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet";
+        };
+        /** SampleRange */
+        SampleRange: {
+            /** End Sample */
+            end_sample: number;
+            /** Start Sample */
+            start_sample: number;
+        };
+        /** Segmentation */
+        Segmentation: {
+            fresh: components["schemas"]["SampleRange"];
+            input: components["schemas"]["SampleRange"];
+            /**
+             * Leading Overlap Samples
+             * @default 0
+             */
+            leading_overlap_samples: number;
+            /**
+             * Trailing Overlap Samples
+             * @default 0
+             */
+            trailing_overlap_samples: number;
+            /** Version */
+            version: number;
         };
         /** Settings */
         Settings: {
@@ -779,6 +1155,69 @@ export interface components {
         SplitRequest: {
             /** Pos */
             pos: number;
+        };
+        /** TextOperation */
+        TextOperation: {
+            /** Before */
+            before: string;
+            /** End */
+            end: number;
+            /** Insert */
+            insert: string;
+            /** Span Id */
+            span_id: string;
+            /** Start */
+            start: number;
+        };
+        /** TimeMap */
+        TimeMap: {
+            /** Clock Domain */
+            clock_domain: string;
+            /** Confidence */
+            confidence: number;
+            /**
+             * Drift Ppm
+             * @default 0
+             */
+            drift_ppm: number;
+            /** Offset Samples */
+            offset_samples: number;
+            /** Provenance */
+            provenance: string;
+            /** Source */
+            source: string;
+        };
+        /** TranscriptHypothesis */
+        TranscriptHypothesis: {
+            /** Confidence */
+            confidence?: number | null;
+            /** Id */
+            id: string;
+            interval: components["schemas"]["ReferenceInterval"];
+            /** Provenance */
+            provenance: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Sequence
+             * @default 0
+             */
+            sequence: number;
+            /** Sid */
+            sid: number;
+            /**
+             * Status
+             * @default proposed
+             * @enum {string}
+             */
+            status: "proposed" | "contested" | "validated" | "corrected";
+            /** Text */
+            text: string;
+            /**
+             * Words
+             * @default []
+             */
+            words: components["schemas"]["HypothesisWord"][];
         };
         /** ValidationError */
         ValidationError: {
@@ -2786,6 +3225,82 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Accès refusé */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ressource introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Paramètres invalides */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reconciliation_state_api_v1_sessions__sid__reconciliation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationState"];
                 };
             };
             /** @description Non authentifié */

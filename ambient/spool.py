@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config import SAMPLE_RATE, STTProfile
 from .live import conversation
+from .reconciliation import register_audio_reference
 from .store import db, root, settings
 from .timeline import AudioReference, legacy_reference, persist_reference
 
@@ -125,11 +126,12 @@ def register(clip: Clip):
             "select sid from ops where oid=?", ("audio:" + clip.aid,)
         ).fetchone()
         if sid is None:
-            sid = preview[0] if preview else conversation(d, clip.start)
+            sid = preview[0] if preview else conversation(d, clip.start, reference)
             d.execute(
                 "update sessions set active=max(coalesce(active,?),?) where id=?",
                 (clip.start, clip.start + duration, sid),
             )
+        register_audio_reference(d, sid, clip.aid, reference)
         duplicate = d.execute(
             "select 1 from assets where sid=? and sha=? and abs(start-?)<1",
             (sid, clip.sha, clip.start),
