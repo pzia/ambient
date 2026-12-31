@@ -5,6 +5,7 @@ import time
 
 from pydantic import BaseModel, Field
 
+from .config import PROFILE_PRIORITY
 from .store import rows
 from .timeline import get_reference
 
@@ -122,23 +123,20 @@ def reconcile(d, sid, asset, profile, text):
         return
     prior = d.execute("select rev,payload from ops where oid=?", (oid,)).fetchone()
     if prior:
+        # #104 : politique de priorité explicite (config.PROFILE_PRIORITY),
+        # indépendante de l'ordre d'arrivée. Un profil ne remplace une
+        # transcription existante que s'il est strictement plus prioritaire ;
+        # sinon la substitution est refusée (ex. Nano ne peut pas écraser
+        # Turbo ou 2B).
+        others = d.execute(
+            "select profile from jobs where asset=? and state='completed' and profile!=?",
+            (asset, profile),
+        ).fetchall()
+        if others:
+            current = PROFILE_PRIORITY.get(profile, 0)
+            if any(current <= PROFILE_PRIORITY.get(r["profile"], 0) for r in others):
+                return
         # Narrow substitution: only a complete untouched asset, same source and interval.
-        if (
-            profile == "tiny"
-            and d.execute(
-                "select 1 from jobs where asset=? and profile!='tiny' and state='completed'",
-                (asset,),
-            ).fetchone()
-        ):
-            return
-        if (
-            profile == "nano"
-            and d.execute(
-                "select 1 from jobs where asset=? and profile='2b' and state='completed'",
-                (asset,),
-            ).fetchone()
-        ):
-            return
         anchor = Edit.model_validate_json(prior["payload"])
         start = anchor.pos
         expected = anchor.insert

@@ -64,6 +64,7 @@ def available(profile, deep=False):
     )
     return os.access(m / ("tiny" if tiny else "crispasr"), os.X_OK) and all(
         f.name in HASH
+        and HASH[f.name] != "0" * 64  # #104 : aucun placeholder ne valide un profil
         and f.is_file()
         and (not deep or verified(f, f.stat().st_mtime_ns))
         for f in files

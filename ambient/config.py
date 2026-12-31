@@ -5,6 +5,29 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
 STTProfile = Literal["tiny", "nano", "2b", "small", "turbo", "parakeet"]
 PROFILES: tuple[STTProfile, ...] = ("tiny", "nano", "2b", "small", "turbo", "parakeet")
+
+# #104 : politique de priorité de réconciliation explicite, indépendante de
+# l'ordre d'arrivée. Un profil ne remplace une transcription existante que s'il
+# est strictement plus prioritaire. Turbo est la référence qualité (#90).
+PROFILE_PRIORITY: dict[str, int] = {
+    "tiny": 1,  # live rapide, hypothèse de base
+    "parakeet": 2,
+    "small": 3,
+    "nano": 4,
+    "2b": 5,
+    "turbo": 6,  # référence qualité Whisper large-v3-turbo
+}
+
+# #104 : capacités déclarées de chaque profil. Les capacités absentes ne sont
+# jamais présentées comme des timestamps ou scores exacts.
+PROFILE_CAPABILITIES: dict[str, dict] = {
+    "tiny": {"text": True, "words": True, "timestamps": True, "streaming": True},
+    "nano": {"text": True, "words": True, "timestamps": True, "streaming": False},
+    "2b": {"text": True, "words": True, "timestamps": True, "streaming": False},
+    "small": {"text": True, "words": False, "timestamps": False, "streaming": False},
+    "turbo": {"text": True, "words": False, "timestamps": False, "streaming": False},
+    "parakeet": {"text": True, "words": False, "timestamps": False, "streaming": False},
+}
 SAMPLE_RATE = 16000
 
 
