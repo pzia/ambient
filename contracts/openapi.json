@@ -353,6 +353,26 @@
       "CaptureStats": {
         "additionalProperties": true,
         "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stopped",
+                  "no_space",
+                  "enum_error",
+                  "no_source",
+                  "write_error",
+                  "frame_loss",
+                  "restart"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
           "frames_lost": {
             "title": "Frames Lost",
             "type": "integer"
@@ -763,7 +783,9 @@
               "capture_ok",
               "capture_stale",
               "capture_starting",
-              "capture_blocked"
+              "capture_blocked",
+              "capture_no_space",
+              "capture_enum_error"
             ],
             "title": "Capture Assessment",
             "type": "string"

@@ -168,6 +168,15 @@ class CaptureTrack(ResponseModel):
 
 class CaptureStats(ResponseModel):
     state: Literal["stopped", "no_source", "degraded", "ok"]
+    cause: Literal[
+        "stopped",
+        "no_space",
+        "enum_error",
+        "no_source",
+        "write_error",
+        "frame_loss",
+        "restart",
+    ] | None = None
     frames_read: int
     frames_lost: int
     track_restarts: int
@@ -242,6 +251,8 @@ class DoctorResponse(ResponseModel):
         "capture_stale",
         "capture_starting",
         "capture_blocked",
+        "capture_no_space",
+        "capture_enum_error",
     ]
     backlog_seconds: float
     suggested_profiles: list[STTProfile]

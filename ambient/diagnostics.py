@@ -56,6 +56,10 @@ def doctor(deep=False):
         assessment = "capture_stale"
     elif capture_stats["state"] == "stopped":
         assessment = "capture_starting"  # record redemandé, bascule en cours
+    elif capture_stats.get("cause") == "no_space":
+        assessment = "capture_no_space"  # #156 : libérer de l'espace disque
+    elif capture_stats.get("cause") == "enum_error":
+        assessment = "capture_enum_error"  # #156 : vérifier PipeWire / pactl
     elif capture_stats["state"] == "no_source":
         assessment = "no_source"
     elif capture_stats["state"] == "degraded":
