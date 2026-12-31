@@ -1,9 +1,11 @@
-"""Adaptateur Parakeet TDT 0.6B v3 via sherpa-onnx (#87).
+"""Adaptateur Parakeet TDT 0.6B v3 via un worker dédié (#87, isolement #107).
 
-Runtime CPU local : l'API Python sherpa_onnx charge le recognizer **une seule
-fois** et le garde en mémoire entre deux extraits (worker persistant), sans
-rechargement à chaque transcription. Le recognizer est déchargé après une
-période d'inactivité pour libérer la RAM (~600 Mo en INT8).
+Le runtime natif sherpa-onnx est chargé dans un **processus séparé**
+(`python -m ambient.parakeet_worker`) : un crash natif ne peut pas arrêter le
+core ni la capture. Le worker est persistant (recognizer chargé une fois),
+enveloppé de prlimit/nice, lancé dans sa propre session (groupe de processus
+tuable), et arrêté après inactivité. IPC JSON framé, borné et versionné sur
+stdin/stdout, avec timeout de réponse borné.
 
 Installation (sur activation explicite, TinyASR reste le défaut) :
 - `pip install sherpa-onnx` dans le venv Ambient
@@ -14,18 +16,34 @@ Installation (sur activation explicite, TinyASR reste le défaut) :
 Licence du modèle : CC-BY-4.0 (NVIDIA). Aucun audio n'est envoyé à l'extérieur.
 """
 
-import array
+import base64
+import importlib.util
+import json
+import os
+import select
+import signal
+import struct
+import subprocess as sp
+import sys
 import threading
 import time
+from pathlib import Path
+
+import ambient
 
 from .store import root
 
-IDLE_UNLOAD_S = 300.0  # déchargement du recognizer après 5 min d'inactivité
+IDLE_UNLOAD_S = 300.0  # arrêt du worker après 5 min d'inactivité
 SAMPLE_RATE = 16000
+MAX_MESSAGE = 16 * 1024 * 1024  # borne des messages IPC
+PROTOCOL_VERSION = 1
+REQUEST_TIMEOUT_S = 180.0  # borné pour une annulation réactive
+STOP_TIMEOUT_S = 10.0
 
-_lock = threading.Lock()
-_recognizer = None
+_lock = threading.RLock()
+_proc: sp.Popen | None = None
 _last_used = 0.0
+_request_id = 0
 
 
 def model_dir():
@@ -33,72 +51,163 @@ def model_dir():
 
 
 def available() -> bool:
-    """Le modèle INT8 est présent et sherpa_onnx est importable."""
+    """Le modèle INT8 est présent et sherpa_onnx est installable.
+
+    ``find_spec`` localise le package sans l'importer : le runtime natif
+    n'est jamais chargé dans le processus core.
+    """
     d = model_dir()
-    required = ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt")
+    required = (
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt",
+    )
     if not all((d / name).is_file() for name in required):
         return False
+    return importlib.util.find_spec("sherpa_onnx") is not None
+
+
+def _read_exact(stream, n: int) -> bytes:
+    data = b""
+    while len(data) < n:
+        chunk = stream.read(n - len(data))
+        if not chunk:
+            raise EOFError("Parakeet worker stdout closed")
+        data += chunk
+    return data
+
+
+def _stop_locked() -> None:
+    """Tue le groupe de processus du worker (session dédiée)."""
+    global _proc
+    proc, _proc = _proc, None
+    if proc is None:
+        return
     try:
-        import sherpa_onnx  # noqa: F401  # type: ignore[import-not-found]
-    except ImportError:
-        return False
-    return True
+        if proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                proc.terminate()
+            try:
+                proc.wait(timeout=STOP_TIMEOUT_S)
+            except sp.TimeoutExpired:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    proc.kill()
+                proc.wait(timeout=5)
+    except OSError:
+        pass
 
 
-def _load():
-    """Charge le recognizer une seule fois (worker persistant)."""
-    global _recognizer, _last_used
-    if _recognizer is not None:
+def _ensure_running() -> sp.Popen:
+    """Lance le worker dédié si nécessaire et retourne le processus."""
+    global _proc, _last_used
+    if _proc is not None and _proc.poll() is None:
         _last_used = time.monotonic()
-        return _recognizer
-    import sherpa_onnx  # type: ignore[import-not-found]
-
-    d = model_dir()
-    _recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-        encoder=str(d / "encoder.int8.onnx"),
-        decoder=str(d / "decoder.int8.onnx"),
-        joiner=str(d / "joiner.int8.onnx"),
-        tokens=str(d / "tokens.txt"),
-        num_threads=2,
-        debug=False,
+        return _proc
+    _stop_locked()
+    pkg_root = str(Path(ambient.__file__).resolve().parent.parent)
+    existing = os.environ.get("PYTHONPATH", "")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = pkg_root + (os.pathsep + existing if existing else "")
+    cmd = [
+        "prlimit",
+        "--as=8589934592",
+        "--cpu=300",
+        "--",
+        "nice",
+        "-n",
+        "10",
+        "--",
+        sys.executable,
+        "-m",
+        "ambient.parakeet_worker",
+    ]
+    _proc = sp.Popen(
+        cmd,
+        stdin=sp.PIPE,
+        stdout=sp.PIPE,
+        stderr=sp.DEVNULL,
+        env=env,
+        bufsize=0,  # non bufferisé : select() fiable sur stdout
+        start_new_session=True,  # groupe de processus dédié tuable
     )
     _last_used = time.monotonic()
-    return _recognizer
+    return _proc
+
+
+def _request(msg: dict) -> dict:
+    """Envoie une requête au worker et attend la réponse bornée."""
+    global _last_used
+    with _lock:
+        proc = _ensure_running()
+        assert proc.stdin is not None and proc.stdout is not None
+        payload = json.dumps(msg).encode()
+        if len(payload) > MAX_MESSAGE:
+            raise ValueError("IPC message too large")
+        try:
+            proc.stdin.write(struct.pack(">I", len(payload)) + payload)
+            proc.stdin.flush()
+            ready, _, _ = select.select([proc.stdout], [], [], REQUEST_TIMEOUT_S)
+            if not ready:
+                raise TimeoutError("PARAKEET.RESPONSE_TIMEOUT")
+            header = _read_exact(proc.stdout, 4)
+            (length,) = struct.unpack(">I", header)
+            if length > MAX_MESSAGE:
+                raise ValueError("IPC message too large")
+            response = json.loads(_read_exact(proc.stdout, length))
+        except (EOFError, BrokenPipeError, OSError) as exc:
+            # Le worker a crashé (crash natif) : on le nettoie, l'appelant
+            # pourra relancer. Le core et la capture survivent (#107).
+            _stop_locked()
+            raise RuntimeError(
+                "PARAKEET.WORKER_CRASH:" + type(exc).__name__
+            ) from None
+        _last_used = time.monotonic()
+        return response
+
+
+def transcribe(pcm: bytes, threads: int = 2) -> str:
+    """Transcrit du PCM 16 kHz mono s16le via le worker dédié."""
+    global _request_id
+    with _lock:
+        _request_id += 1
+        msg_id = _request_id
+    response = _request(
+        {
+            "v": PROTOCOL_VERSION,
+            "type": "transcribe",
+            "id": msg_id,
+            "pcm": base64.b64encode(pcm).decode(),
+            "threads": threads,
+        }
+    )
+    if response.get("type") == "error":
+        raise RuntimeError("PARAKEET." + str(response.get("code", "UNKNOWN")))
+    if response.get("id") != msg_id or response.get("type") != "result":
+        raise RuntimeError("PARAKEET.IPC_MISMATCH")
+    return response.get("text", "")
+
+
+def unload() -> None:
+    """Arrête immédiatement le worker (annulation, retour arrière)."""
+    with _lock:
+        _stop_locked()
 
 
 def unload_if_idle(now: float | None = None) -> bool:
-    """Décharge le recognizer s'il est inactif depuis IDLE_UNLOAD_S.
+    """Arrête le worker s'il est inactif depuis IDLE_UNLOAD_S.
 
-    Retourne True si un déchargement a eu lieu. Thread-safe.
+    Retourne True si un arrêt a eu lieu. Thread-safe.
     """
-    global _recognizer
     with _lock:
-        if _recognizer is None:
+        if _proc is None or _proc.poll() is not None:
             return False
         reference = time.monotonic() if now is None else now
         if reference - _last_used <= IDLE_UNLOAD_S:
             return False
-        _recognizer = None
+        _stop_locked()
         return True
-
-
-def unload() -> None:
-    """Décharge immédiatement le recognizer (annulation, retour arrière)."""
-    global _recognizer
-    with _lock:
-        _recognizer = None
-
-
-def transcribe(pcm: bytes, threads: int = 2) -> str:
-    """Transcrit du PCM 16 kHz mono s16le avec le recognizer persistant."""
-    global _last_used
-    samples = array.array("h")
-    samples.frombytes(pcm)
-    waveform = [s / 32768.0 for s in samples]
-    with _lock:
-        rec = _load()
-        _last_used = time.monotonic()
-        stream = rec.create_stream()
-        stream.accept_waveform(SAMPLE_RATE, waveform)
-        rec.decode_stream(stream)
-        return stream.result.text
