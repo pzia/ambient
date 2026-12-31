@@ -80,7 +80,16 @@ let view: EditorView,
   blocked = false,
   timer: number;
 type Edit = components["schemas"]["Edit"];
-let pending: Edit | undefined;
+type Flight = {
+  request: Edit;
+  viewVersion: number;
+  sending: boolean;
+  ack?: number;
+};
+let pending: Edit | undefined,
+  inFlight: Flight | undefined,
+  blockedOp: { edit: Edit; rev: number } | undefined,
+  localVersion = 0;
 function diff(a: string, b: string): Edit {
   const x = Array.from(a),
     y = Array.from(b);
@@ -100,82 +109,216 @@ function diff(a: string, b: string): Edit {
     insert: y.slice(i, y.length - j).join(""),
   };
 }
+function minimalChange(a: string, b: string) {
+  const x = Array.from(a),
+    y = Array.from(b);
+  let i = 0,
+    j = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  while (
+    j < Math.min(x.length, y.length) - i &&
+    x[x.length - j - 1] === y[y.length - j - 1]
+  )
+    j++;
+  return {
+    from: x.slice(0, i).join("").length,
+    to: x.slice(0, x.length - j).join("").length,
+    insert: y.slice(i, y.length - j).join(""),
+  };
+}
+function applyText(text: string, e: Edit) {
+  const a = Array.from(text);
+  if (
+    e.pos > a.length ||
+    a.slice(e.pos, e.pos + Array.from(e.before).length).join("") !== e.before
+  )
+    throw Error("conflict");
+  const from = a.slice(0, e.pos).join("").length;
+  return text.slice(0, from) + e.insert + text.slice(from + e.before.length);
+}
+function rebasePosition(pos: number, before: string, op: Edit) {
+  const end = pos + Array.from(before).length,
+    opEnd = op.pos + Array.from(op.before).length;
+  if (!before && op.before && op.pos === pos) throw Error("conflict");
+  if (opEnd <= pos)
+    return pos + Array.from(op.insert).length - Array.from(op.before).length;
+  if (op.pos < end) throw Error("conflict");
+  return pos;
+}
 function key() {
   return "draft-" + doc.value.id;
 }
-function draft() {
+function saved() {
+  if (inFlight) {
+    draft(true);
+    return;
+  }
+  state.value = "Enregistré";
+  sessionStorage.removeItem(key());
+}
+function draft(preserve = false) {
+  if (!view) return;
+  const text = view.state.doc.toString();
+  if (text === shadow) pending = undefined;
+  else if (!preserve || !pending) pending = diff(shadow, text);
   sessionStorage.setItem(
     key(),
-    JSON.stringify({ text: view.state.doc.toString(), rev, pending }),
+    JSON.stringify({
+      text,
+      rev,
+      shadow,
+      pending,
+      version: localVersion,
+      flight: inFlight
+        ? { request: inFlight.request, viewVersion: inFlight.viewVersion }
+        : undefined,
+    }),
   );
   state.value = blocked ? "Conflit · brouillon conservé" : "En attente";
   clearTimeout(timer);
   timer = window.setTimeout(save, 300);
 }
-function conflict() {
+function conflict(op?: { edit: Edit; rev: number }) {
+  if (op) blockedOp = op;
   blocked = true;
-  state.value = "Conflit · brouillon conservé";
+  state.value = "Conflit · résolution dans la session";
 }
-function apply(e: Edit, remote: boolean) {
-  const a = Array.from(shadow);
-  if (
-    a.slice(e.pos, e.pos + Array.from(e.before).length).join("") !== e.before ||
-    e.pos > a.length
-  )
-    return conflict();
-  const from = a.slice(0, e.pos).join("").length;
-  if (
-    remote &&
-    (pending || view.state.doc.toString() !== shadow) &&
-    (from !== shadow.length || e.before)
-  )
-    return conflict();
-  shadow =
-    shadow.slice(0, from) + e.insert + shadow.slice(from + e.before.length);
-  if (remote) {
-    const start =
-      from === shadow.length - e.insert.length && !e.before
-        ? view.state.doc.length
-        : from;
-    view.dispatch({
-      changes: { from: start, to: start + e.before.length, insert: e.insert },
-      annotations: [
-        Transaction.remote.of(true),
-        Transaction.addToHistory.of(false),
-      ],
-    });
+function dispatchTo(text: string) {
+  const current = view.state.doc.toString();
+  if (current === text) return;
+  view.dispatch({
+    changes: minimalChange(current, text),
+    annotations: [
+      Transaction.remote.of(true),
+      Transaction.addToHistory.of(false),
+    ],
+  });
+}
+function reconnect() {
+  if (!doc.value) return;
+  controller?.abort();
+  controller = new AbortController();
+  listen(doc.value.id, controller.signal);
+}
+function receive(op: any, signal: AbortSignal) {
+  const e = JSON.parse(op.payload) as Edit;
+  if (op.rev <= rev || signal.aborted) return;
+  if (op.rev !== rev + 1) {
+    state.value = "Synchronisation…";
+    throw Error("gap");
+  }
+  const flight = inFlight?.request.oid === e.oid ? inFlight : undefined,
+    own = flight || pending?.oid === e.oid,
+    nextShadow = applyText(shadow, e),
+    current = view.state.doc.toString();
+  if (own) {
+    shadow = nextShadow;
+    rev = op.rev;
+    if (flight) inFlight = undefined;
+    if (flight && localVersion === flight.viewVersion) {
+      pending = undefined;
+      dispatchTo(shadow);
+      saved();
+    } else if (current === shadow) {
+      pending = undefined;
+      saved();
+    } else {
+      pending = diff(shadow, current);
+      draft(true);
+    }
+    return;
+  }
+  const local =
+    current === shadow ? undefined : (pending ?? diff(shadow, current));
+  if (!local) {
+    shadow = nextShadow;
+    rev = op.rev;
+    if (op.origin === "human") inFlight = undefined;
+    dispatchTo(shadow);
+    saved();
+    return;
+  }
+  try {
+    const rebased = {
+        ...local,
+        base: op.rev,
+        pos: rebasePosition(local.pos, local.before, e),
+      },
+      nextView = applyText(nextShadow, rebased);
+    shadow = nextShadow;
+    rev = op.rev;
+    pending = rebased;
+    if (op.origin === "human") inFlight = undefined;
+    dispatchTo(nextView);
+    draft(true);
+  } catch {
+    if (op.origin === "human") {
+      conflict({ edit: e, rev: op.rev });
+      return;
+    }
+    shadow = nextShadow;
+    rev = op.rev;
+    inFlight = undefined;
+    pending = current === shadow ? undefined : diff(shadow, current);
+    if (pending) draft(true);
+    else saved();
   }
 }
 async function save() {
   if (busy || blocked || !view) return;
-  busy = true;
-  try {
-    while (!blocked && (pending || view.state.doc.toString() !== shadow)) {
-      pending ??= diff(shadow, view.state.doc.toString());
-      draft();
-      const ack = await request(
-        "/sessions/" + doc.value.id + "/operations",
-        "POST",
-        pending,
-      );
-      // A concurrent tail append precedes our acknowledgement. Wait for ordered replay.
-      if (ack !== rev + 1) return;
-      apply(pending, false);
-      rev = ack;
+  let flight = inFlight;
+  if (flight?.sending || flight?.ack !== undefined) return;
+  if (!flight) {
+    const text = view.state.doc.toString();
+    if (text === shadow) {
       pending = undefined;
+      saved();
+      return;
     }
-    if (!blocked) {
-      state.value = "Enregistré";
-      sessionStorage.removeItem(key());
-    }
+    pending ??= diff(shadow, text);
+    flight = {
+      request: pending,
+      viewVersion: localVersion,
+      sending: false,
+    };
+    inFlight = flight;
+  }
+  const current = flight;
+  current.sending = true;
+  busy = true;
+  draft(true);
+  try {
+    const ack = await request(
+      "/sessions/" + doc.value.id + "/operations",
+      "POST",
+      current.request,
+    );
+    if (inFlight !== current) return;
+    current.sending = false;
+    current.ack = ack;
+    state.value = "Accusé reçu · synchronisation";
+    if (ack !== rev + 1) reconnect();
+    window.setTimeout(() => {
+      if (inFlight === current && !blocked) reconnect();
+    }, 450);
   } catch (e) {
-    if (String(e).includes("409")) conflict();
-    else {
-      draft();
+    if (inFlight !== current) return;
+    current.sending = false;
+    if (blocked) return;
+    if (String(e).includes("409")) {
+      draft(true);
+      state.value = "Synchronisation…";
+      reconnect();
+    } else {
+      draft(true);
       state.value = "Hors ligne · nouvelle tentative";
     }
   } finally {
     busy = false;
+    if (!blocked && !inFlight && view.state.doc.toString() !== shadow) {
+      clearTimeout(timer);
+      timer = window.setTimeout(save, 300);
+    }
   }
 }
 async function listen(id: number, signal: AbortSignal) {
@@ -185,6 +328,7 @@ async function listen(id: number, signal: AbortSignal) {
         baseUrl + "/sessions/" + id + "/events?after=" + rev,
         { headers, signal },
       );
+      if (!r.ok) throw Error(String(r.status));
       const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
       while (!signal.aborted) {
@@ -199,29 +343,54 @@ async function listen(id: number, signal: AbortSignal) {
             .find((l) => l.startsWith("data: "));
           buf = buf.slice(end + 2);
           if (!data) continue;
-          const op = JSON.parse(data.slice(6)),
-            e = JSON.parse(op.payload);
-          if (op.rev <= rev || signal.aborted) continue;
-          if (op.rev !== rev + 1) return conflict();
-          if (busy) {
-            await reader.cancel();
-            throw Error();
-          }
-          const own = pending?.oid === e.oid;
-          apply(e, !own);
-          if (blocked) return;
-          rev = op.rev;
-          if (own) pending = undefined;
-          if (pending || view.state.doc.toString() !== shadow) draft();
-          else {
-            state.value = "Enregistré";
-            sessionStorage.removeItem(key());
-          }
+          receive(JSON.parse(data.slice(6)), signal);
+          if (blocked || signal.aborted) return;
         }
       }
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 450));
   }
+}
+async function resolveKeep() {
+  if (!view) return;
+  if (blockedOp) {
+    shadow = applyText(shadow, blockedOp.edit);
+    rev = blockedOp.rev;
+  } else {
+    const current = await request("/sessions/" + doc.value.id);
+    shadow = current.body;
+    rev = current.rev;
+    doc.value = current;
+  }
+  inFlight = undefined;
+  blocked = false;
+  blockedOp = undefined;
+  pending =
+    view.state.doc.toString() === shadow
+      ? undefined
+      : diff(shadow, view.state.doc.toString());
+  if (pending) draft(true);
+  else saved();
+  reconnect();
+}
+async function resolveRemote() {
+  if (!view) return;
+  if (blockedOp) {
+    shadow = applyText(shadow, blockedOp.edit);
+    rev = blockedOp.rev;
+  } else {
+    const current = await request("/sessions/" + doc.value.id);
+    shadow = current.body;
+    rev = current.rev;
+    doc.value = current;
+  }
+  inFlight = undefined;
+  blocked = false;
+  blockedOp = undefined;
+  pending = undefined;
+  dispatchTo(shadow);
+  saved();
+  reconnect();
 }
 async function refresh() {
   list.value = await request("/sessions?q=" + encodeURIComponent(query.value));
@@ -246,6 +415,11 @@ async function select(id: number) {
   doc.value = s;
   rev = s.rev;
   shadow = s.body;
+  pending = undefined;
+  inFlight = undefined;
+  blocked = false;
+  blockedOp = undefined;
+  localVersion = 0;
   raw.value = [];
   documents.value = [];
   message.value = "";
@@ -273,8 +447,10 @@ async function select(id: number) {
         if (
           u.docChanged &&
           !u.transactions.some((t) => t.annotation(Transaction.remote))
-        )
+        ) {
+          localVersion++;
           draft();
+        }
       }),
     ],
   });
@@ -282,11 +458,14 @@ async function select(id: number) {
   if (s.decorations && showDecorations.value) {
     setDecorations(view, s.decorations, true);
   }
-  if (local && local.text !== shadow) {
+  if (local && (local.text !== shadow || local.pending || local.flight)) {
     if (local.rev !== rev) conflict();
     else {
       pending = local.pending;
-      draft();
+      localVersion = local.version ?? 0;
+      if (local.flight)
+        inFlight = { ...local.flight, sending: false, ack: undefined };
+      draft(true);
     }
   }
   listen(id, controller.signal);
@@ -304,6 +483,8 @@ async function forkDraft() {
   if (text !== view.state.doc.toString()) return;
   sessionStorage.removeItem(key());
   pending = undefined;
+  inFlight = undefined;
+  blockedOp = undefined;
   shadow = text;
   blocked = false;
   await select(id);
@@ -577,11 +758,10 @@ onMounted(async () => {
         >
           {{ doc.pin ? "★ Épinglée" : "☆ Épingler" }}
         </button>
-        <span aria-live="polite">{{ state }}</span><button
-          v-if="state.includes('Conflit')"
-          @click="forkDraft"
-        >
-          Sauver dans une copie</button
+        <span aria-live="polite">{{ state }}</span><template v-if="blocked"
+          ><button @click="resolveKeep">Garder ma correction</button
+          ><button @click="resolveRemote">Utiliser le texte distant</button
+          ><button @click="forkDraft">Sauver dans une copie</button></template
         ><button @click="details" aria-label="Afficher l’audio et les versions">
           Audio et versions</button
         ><button
