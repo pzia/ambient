@@ -109,6 +109,9 @@ def step():
 
 
 def run():
+    from . import workers
+
     while True:
+        workers.heartbeat("providers")
         step()
         time.sleep(5)

@@ -47,6 +47,37 @@ class ErrorResponse(BaseModel):
     error: ErrorDetail
 
 
+# #96 : réponses typées des nouveaux endpoints de supervision.
+class JobState(BaseModel):
+    id: int
+    asset: str
+    sid: int | None = None
+    profile: str
+    state: str
+    tries: int
+    due: float
+
+
+class JobListResponse(BaseModel):
+    items: list[JobState]
+    total: int
+    offset: int
+    limit: int
+
+
+class WorkerState(BaseModel):
+    worker: str
+    state: str
+    heartbeat: float | None = None
+    retry_count: int = 0
+    next_retry_at: float | None = None
+    last_error_code: str | None = None
+
+
+class WorkerListResponse(BaseModel):
+    items: list[WorkerState]
+
+
 def error_response(request: Request, status: int, message: str) -> JSONResponse:
     """Réponse d'erreur uniforme ; jamais de secret dans le message."""
     rid = getattr(request.state, "request_id", None)
@@ -399,6 +430,60 @@ def raw(sid: int) -> list[dict]:
             " where sid=? and assets.id not like 'tech-%' order by jobs.id",  # #102 : pas les assets techniques
             sid,
         )
+
+
+@app.get(P + "/jobs")
+def list_jobs(
+    state: str = "", profile: str = "", offset: int = 0, limit: int = 100
+) -> JobListResponse:
+    """#96 : liste paginée et typée des jobs (filtres state/profile)."""
+    where, params = ["1=1"], []
+    if state:
+        where.append("jobs.state=?")
+        params.append(state)
+    if profile:
+        where.append("jobs.profile=?")
+        params.append(profile)
+    clause = " and ".join(where)
+    with db() as d:
+        total = d.execute(
+            f"select count(*) from jobs where {clause}", params
+        ).fetchone()[0]
+        items = rows(
+            d,
+            f"select jobs.id,asset,profile,state,tries,due,assets.sid from jobs"
+            f" left join assets on assets.id=asset where {clause}"
+            " order by jobs.id desc limit ? offset ?",
+            *params,
+            max(1, min(limit, 200)),
+            max(offset, 0),
+        )
+    return JobListResponse(
+        items=[JobState(**i) for i in items], total=total, offset=offset, limit=limit
+    )
+
+
+@app.get(P + "/jobs/{jid}")
+def get_job(jid: int) -> JobState:
+    """#96 : état typé d'un job."""
+    with db() as d:
+        row = d.execute(
+            "select jobs.id,asset,profile,state,tries,due,assets.sid from jobs"
+            " left join assets on assets.id=asset where jobs.id=?", (jid,)
+        ).fetchone()
+    if not row:
+        raise KeyError
+    return JobState(**dict(row))
+
+
+@app.get(P + "/workers")
+def list_workers() -> WorkerListResponse:
+    """#96 : état observable (heartbeat/retry) des workers."""
+    from . import workers
+
+    return WorkerListResponse(
+        items=[WorkerState(**w) for w in workers.list_workers()]
+    )
 
 
 @app.post(P + "/jobs/{jid}/{action}")

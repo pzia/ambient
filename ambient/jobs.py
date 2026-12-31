@@ -661,7 +661,10 @@ def recover_jobs():
 
 
 def run():
+    from . import workers
+
     recover_jobs()
     while True:
+        workers.heartbeat("jobs")
         if not step():
             time.sleep(0.6)
