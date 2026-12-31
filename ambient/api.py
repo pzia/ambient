@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
-from . import archive, audio, core, providers
+from . import archive, audio, core, observability, providers
 from .access import authorize
 from .config import Settings, STTProfile
 from .diagnostics import doctor
@@ -60,8 +60,18 @@ async def guard(req: Request, next_call):
             return JSONResponse({}, code)
     try:
         r = await next_call(req)
-    except Exception:
-        print(json.dumps(dict(id=rid, error="API.INTERNAL")), flush=True)
+    except Exception as exc:
+        # Ne ni le query string (recherches privées) ni str(exc) (secrets).
+        observability.log_event(
+            "API.INTERNAL",
+            level="error",
+            component="api",
+            error_code="API.INTERNAL",
+            ids={"request": rid},
+            kind=type(exc).__name__,
+            method=req.method,
+            route=req.url.path,
+        )
         return JSONResponse({"id": rid}, 500)
     r.headers.update(
         {

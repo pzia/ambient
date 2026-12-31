@@ -18,6 +18,8 @@ from .vad import EnergyVADSegmenter, SpeechSegment
 
 
 def sources():
+    from . import observability
+
     try:
         data = json.loads(
             sp.check_output(
@@ -25,7 +27,15 @@ def sources():
             )
         )
         return [r["name"] for r in data if "ambient" not in r["name"].lower()]
-    except (OSError, ValueError, sp.SubprocessError):
+    except (OSError, ValueError, sp.SubprocessError) as exc:
+        # Ne jamais journaliser str(exc) : il peut contenir un chemin privé.
+        observability.log_event(
+            "CAPTURE.SOURCES_ERROR",
+            level="warning",
+            component="audio",
+            error_code="CAPTURE.PATCTL_ERROR",
+            kind=type(exc).__name__,
+        )
         return []
 
 
@@ -275,6 +285,20 @@ class Track:
                         )
                         sent += 10
             emit(vad.flush())
+        except Exception as exc:
+            # Un thread Track qui meurt silencieusement passe pour un silence
+            # réel (#96) : journaliser l'échec sans le message d'exception.
+            from . import observability
+
+            observability.log_event(
+                "CAPTURE.TRACK_ERROR",
+                level="error",
+                component="audio",
+                error_code="CAPTURE.TRACK_ERROR",
+                ids={"track": self.name},
+                kind=type(exc).__name__,
+            )
+            raise
         finally:
             self.p.kill()
 
