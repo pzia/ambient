@@ -118,6 +118,63 @@ def clear_transfer_state(asset_id):
         d.execute("delete from runtime where key=?", ("transfer:" + asset_id,))
 
 
+def _set_runtime(key: str, value: str):
+    with db(True) as d:
+        d.execute(
+            "insert into runtime(key,value) values(?,?)"
+            " on conflict(key) do update set value=excluded.value",
+            (key, value),
+        )
+
+
+def _inc_runtime(key: str) -> int:
+    with db(True) as d:
+        row = d.execute("select value from runtime where key=?", (key,)).fetchone()
+        val = int(row[0]) + 1 if row else 1
+        d.execute(
+            "insert into runtime(key,value) values(?,?)"
+            " on conflict(key) do update set value=excluded.value",
+            (key, str(val)),
+        )
+        return val
+
+
+def archive_status() -> dict:
+    """Retourne l'état observable des transferts et échecs d'archivage (#158)."""
+    with db() as d:
+        c = settings(d)
+        rt = {
+            r["key"]: r["value"]
+            for r in rows(
+                d,
+                "select key,value from runtime where key like 'archive:%'",
+            )
+        }
+        pending_count = 0
+        oldest_age_s = None
+        if c.volume:
+            row = d.execute(
+                "select count(*), min(done) from assets"
+                " where done is not null and volume=''"
+                " and not exists(select 1 from jobs where asset=assets.id and state!='completed')"
+            ).fetchone()
+            pending_count = int(row[0] or 0)
+            if pending_count > 0 and row[1] is not None:
+                oldest_age_s = max(0.0, time.time() - float(row[1]))
+    return {
+        "pending_transfers": pending_count,
+        "pending_oldest_age_s": oldest_age_s,
+        "pending_volume": c.volume or None,
+        "last_success_at": (
+            float(rt["archive:last_success_at"])
+            if "archive:last_success_at" in rt
+            else None
+        ),
+        "last_error_code": rt.get("archive:last_error_code"),
+        "retries": int(rt.get("archive:retries", 0)),
+    }
+
+
 def reconcile_transfers():
     """Réconcilie les transferts interrpus au démarrage."""
     with db() as d:
@@ -235,6 +292,18 @@ def maintain():
         # Volume configuré mais démonté : on saute l'écriture USB,
         # on ne crée rien dans un mauvais point de montage.
         dest = None
+        if any(not a["volume"] for a in items):
+            from . import observability
+
+            _set_runtime("archive:last_error_code", "ARCHIVE.VOLUME_UNAVAILABLE")
+            _inc_runtime("archive:retries")
+            observability.log_event(
+                "ARCHIVE.VOLUME_UNAVAILABLE",
+                level="warning",
+                component="archive",
+                error_code="ARCHIVE.VOLUME_UNAVAILABLE",
+                ids={"volume": c.volume},
+            )
     else:
         try:
             dest = folder(c.volume) if c.volume else folder("")
@@ -266,19 +335,39 @@ def maintain():
                     state = "copying"
                 data = path.read_bytes()
                 if hashlib.sha256(data).hexdigest() != a["sha"]:
+                    from . import observability
+
                     clear_transfer_state(a["id"])
+                    _set_runtime("archive:last_error_code", "ARCHIVE.HASH_MISMATCH")
+                    _inc_runtime("archive:retries")
+                    observability.log_event(
+                        "ARCHIVE.TRANSFER_FAILED",
+                        level="error",
+                        component="archive",
+                        error_code="ARCHIVE.HASH_MISMATCH",
+                        ids={"asset": a["id"], "volume": c.volume},
+                    )
                     continue
                 target = folder(c.volume) / (a["id"] + ".wav")
                 if state == "copying":
                     publish(target, data, uuid=c.volume)
                     set_transfer_state(a["id"], "copied")
                 if state == "copied" or transfer_state(a["id"]) == "copied":
+                    from . import observability
+
                     with db(True) as d:
                         d.execute(
                             "update assets set volume=? where id=?", (c.volume, a["id"])
                         )
                     path.unlink()
                     clear_transfer_state(a["id"])
+                    _set_runtime("archive:last_success_at", str(time.time()))
+                    observability.log_event(
+                        "ARCHIVE.TRANSFER_COMPLETED",
+                        level="info",
+                        component="archive",
+                        ids={"asset": a["id"], "volume": c.volume},
+                    )
             elif a["done"] < time.time() - 86400 * c.days or not room():
                 # #103 : ne jamais purger silencieusement le seul exemplaire
                 # local. La purge exige soit une copie redondante sur un
@@ -317,6 +406,17 @@ def maintain():
                     )
                 finish_purge(a)
         except (KeyError, OSError):
+            from . import observability
+
+            _set_runtime("archive:last_error_code", "ARCHIVE.WRITE_FAILED")
+            _inc_runtime("archive:retries")
+            observability.log_event(
+                "ARCHIVE.TRANSFER_FAILED",
+                level="warning",
+                component="archive",
+                error_code="ARCHIVE.WRITE_FAILED",
+                ids={"asset": a["id"]},
+            )
             continue
 
 

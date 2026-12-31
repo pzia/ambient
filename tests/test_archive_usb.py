@@ -242,3 +242,55 @@ def test_disk_full_simulation(tmp_path, monkeypatch, usb_volume):
     with store.db() as d:
         asset = d.execute("select * from assets where id=?", (asset_id,)).fetchone()
         assert asset["volume"] == ""
+
+
+def test_archive_visibility_absent_write_error_and_remount(tmp_path, monkeypatch):
+    """#158 : visibilité des retards, volume absent, erreur d'écriture et remontage."""
+    from ambient import diagnostics
+
+    uuid = "USB-VIS-158"
+    usb = tmp_path / "usb_vis"
+    usb.mkdir()
+    with store.db(True) as d:
+        d.execute("update config set value=?", (json.dumps({"volume": uuid}),))
+
+    audio.save(b"f" * 32000, "mic", 100.0, aid="f" * 32)
+    with store.db(True) as d:
+        d.execute("update jobs set state='completed'")
+        d.execute("update assets set done=?", (time.time() - 30.0,))
+
+    # 1. Volume absent
+    monkeypatch.setattr(archive, "volumes", lambda: {})
+    archive.maintain()
+    st = diagnostics.doctor()["archive"]
+    assert st["pending_transfers"] == 1
+    assert st["pending_oldest_age_s"] >= 29.0
+    assert st["pending_volume"] == uuid
+    assert st["last_error_code"] == "ARCHIVE.VOLUME_UNAVAILABLE"
+    assert st["retries"] == 1
+    assert st["last_success_at"] is None
+    assert (store.root() / "hot" / ("f" * 32)).exists()
+
+    # 2. Volume remonté mais erreur d'écriture
+    monkeypatch.setattr(archive, "volumes", lambda: {uuid: usb})
+    orig_publish = archive.publish
+
+    def fail_publish(*args, **kwargs):
+        raise OSError("I/O error")
+
+    monkeypatch.setattr(archive, "publish", fail_publish)
+    archive.maintain()
+    st = diagnostics.doctor()["archive"]
+    assert st["pending_transfers"] == 1
+    assert st["last_error_code"] == "ARCHIVE.WRITE_FAILED"
+    assert st["retries"] == 2
+    assert (store.root() / "hot" / ("f" * 32)).exists()
+
+    # 3. Remontage sain : résorption de la file et mise à jour du diagnostic
+    monkeypatch.setattr(archive, "publish", orig_publish)
+    archive.maintain()
+    st = diagnostics.doctor()["archive"]
+    assert st["pending_transfers"] == 0
+    assert st["pending_oldest_age_s"] is None
+    assert st["last_success_at"] is not None
+    assert not (store.root() / "hot" / ("f" * 32)).exists()
