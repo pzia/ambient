@@ -552,6 +552,26 @@ def compare(aid: str) -> api_models.EngineComparison:
     return api_models.EngineComparison(**jobs.compare_engines(aid))
 
 
+class SelectVersionRequest(BaseModel):
+    profile: str
+    text: str | None = None
+    force: bool = False
+
+
+@app.post(P + "/sessions/{sid}/assets/{aid}/select-version")
+def select_version(sid: int, aid: str, req: SelectVersionRequest) -> dict:
+    """#80 : choisit explicitement une version STT de manière réversible."""
+    with db(True) as d:
+        try:
+            return core.select_asset_version(
+                d, sid, aid, req.profile, req.text, req.force
+            )
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+
+
 class RenameRequest(BaseModel):
     title: str
 
