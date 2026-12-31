@@ -269,6 +269,42 @@ class TinySpawnError(InferError):
     code = "TINY.SPAWN_ERROR"
 
 
+def _record_error(d, code, attempt, profile, job_id):
+    """Persiste un événement d'erreur de job dans runtime (#137, suite de #147).
+
+    Le journal JSONL est éphémère (rotation) : sans persistance, le diagnostic
+    ne peut plus classer les échecs après coup. Compteur cumulatif par code
+    stable (retries et échecs terminaux, comme les événements du journal) et
+    dernier événement borné. Aucune donnée sensible : code stable, numéro de
+    tentative, profil, identifiant de job et horodatage — jamais str(exc),
+    jamais de stderr natif, jamais de chemin.
+    """
+    key = "job-error-count:" + code
+    row = d.execute("select value from runtime where key=?", (key,)).fetchone()
+    try:
+        count = int(row[0]) if row else 0
+    except (TypeError, ValueError):
+        count = 0
+    d.execute(
+        "insert or replace into runtime(key,value) values(?,?)",
+        (key, str(count + 1)),
+    )
+    d.execute(
+        "insert or replace into runtime(key,value) values('job-last-error',?)",
+        (
+            json.dumps(
+                {
+                    "code": code,
+                    "attempt": attempt,
+                    "profile": profile,
+                    "job": job_id,
+                    "at": time.time(),
+                }
+            ),
+        ),
+    )
+
+
 def _has_speech(pcm: bytes) -> bool:
     """Détecte si le PCM contient au moins une trame voiced (RMS >= 180)."""
     size = 640 * 2  # 40 ms à 16 kHz
@@ -638,6 +674,7 @@ def step():
                 ).fetchone()
                 attempt = row["tries"]
                 failed = row["state"] == "failed"
+                _record_error(d, EmptyTranscript.code, attempt, j["profile"], j["id"])
             observability.log_event(
                 "JOB.FAILED" if failed else "JOB.EMPTY_TRANSCRIPT",
                 level="warning",
@@ -659,6 +696,7 @@ def step():
                 ).fetchone()
                 attempt = row["tries"]
                 failed = row["state"] == "failed"
+                _record_error(d, err.code, attempt, j["profile"], j["id"])
             extra = {"attempt": attempt}
             if isinstance(err, TinyNativeExit):
                 # Returncode natif non sensible (#137), jamais le stderr brut.
@@ -684,6 +722,7 @@ def step():
                 ).fetchone()
                 attempt = row["tries"]
                 failed = row["state"] == "failed"
+                _record_error(d, "JOB.INFER_ERROR", attempt, j["profile"], j["id"])
             # Ne jamais journaliser str(exc) : il peut contenir un secret.
             observability.log_event(
                 "JOB.FAILED" if failed else "JOB.RETRY",
