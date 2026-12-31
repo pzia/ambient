@@ -121,7 +121,7 @@ def test_job_failure_log_no_secret(tmp_path, monkeypatch, capsys):
     assert jobs.step()
     err = capsys.readouterr().err
     assert secret not in err
-    records = [json.loads(l) for l in err.splitlines() if l.strip()]
+    records = [json.loads(line) for line in err.splitlines() if line.strip()]
     retry = [r for r in records if r["event"] == "JOB.RETRY"]
     assert len(retry) == 1
     assert retry[0]["error_code"] == "JOB.INFER_ERROR"
@@ -143,7 +143,7 @@ def test_job_completed_log_no_transcript(tmp_path, monkeypatch, capsys):
     assert jobs.step()
     err = capsys.readouterr().err
     assert transcript not in err
-    records = [json.loads(l) for l in err.splitlines() if l.strip()]
+    records = [json.loads(line) for line in err.splitlines() if line.strip()]
     done = [r for r in records if r["event"] == "JOB.COMPLETED"]
     assert len(done) == 1
     assert done[0]["ids"]["asset"] == "a" * 32
