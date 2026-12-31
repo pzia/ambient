@@ -12,7 +12,7 @@ import wave
 
 import psutil
 
-from . import latency
+from . import latency, nano_group
 from .core import finish
 from .store import db, root, rows, settings
 
@@ -280,6 +280,43 @@ def infer(j, threads):
             return text, events
 
 
+def process_nano_group(group: list, threads: int) -> bool:
+    """Traite un groupe d'extraits Nano (#75) : asset groupé, inférence,
+    distribution des mots aux extraits originaux. Repli sur échec."""
+    from . import nano_group
+
+    with db(True) as d:
+        aid, job_id = nano_group.build_group_asset(d, group)
+        j = d.execute(
+            "select jobs.*,sid,sha from jobs join assets on assets.id=asset where jobs.id=?",
+            (job_id,),
+        ).fetchone()
+    try:
+        result = infer(j, threads)
+        if result is None:
+            with db(True) as d:
+                nano_group.discard_group_asset(d, aid, job_id)
+                for row in group:
+                    d.execute(
+                        "update jobs set state='pending' where id=?", (row["job_id"],)
+                    )
+            return True
+        text, events = result
+        if not text.strip() or not any(s.get("text", "").strip() for s in events):
+            raise ValueError("NANO.EMPTY_TRANSCRIPT")
+        with db(True) as d:
+            nano_group.distribute(d, group, j, text, events)
+    except Exception:
+        with db(True) as d:
+            nano_group.discard_group_asset(d, aid, job_id)
+            for row in group:
+                d.execute(
+                    "update jobs set state='pending',tries=tries+1,due=? where id=?",
+                    (time.time() + 10, row["job_id"]),
+                )
+    return True
+
+
 def step():
     with db() as d:
         c = settings(d)
@@ -297,6 +334,11 @@ def step():
             continue
         if profile != "tiny" and admission(c.idle_seconds) != "OK":
             return False
+        if profile == "nano":
+            with db() as d:
+                groups = nano_group.pending_groups(d)
+            if groups:
+                return process_nano_group(groups[0], c.threads)
         with db(True) as d:
             j = d.execute(
                 "select jobs.*,sid,sha from jobs join assets on assets.id=asset where state='pending' and due<=? and profile=? order by jobs.id limit 1",
