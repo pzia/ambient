@@ -1921,6 +1921,12 @@
             "title": "Name",
             "type": "string"
           },
+          "quota_per_day": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Quota Per Day",
+            "type": "integer"
+          },
           "stt_model": {
             "default": "",
             "title": "Stt Model",

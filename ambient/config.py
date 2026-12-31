@@ -59,6 +59,8 @@ class ProviderEntry(BaseModel):
     summary_model: str = ""
     stt_model: str = ""
     enabled: bool = True
+    # #20 phase 2 : quota journalier d'appels au provider (0 = illimité).
+    quota_per_day: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_url(self):

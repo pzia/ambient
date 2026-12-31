@@ -1363,6 +1363,11 @@ export interface components {
             /** Name */
             name: string;
             /**
+             * Quota Per Day
+             * @default 0
+             */
+            quota_per_day: number;
+            /**
              * Stt Model
              * @default
              */
