@@ -5,6 +5,7 @@ import time
 
 from pydantic import BaseModel, Field
 
+from . import observability
 from .config import PROFILE_PRIORITY
 from .store import rows
 from .timeline import get_reference
@@ -168,7 +169,73 @@ def propose(d, sid, asset, profile, text, rev):
     )
 
 
-def reconcile(d, sid, asset, profile, text):
+def known_start(d, asset, start=None):
+    """Début audio connu d'un asset (#140) : appelant, ligne assets, mémo runtime.
+
+    Le mémo ``asset-start:<aid>`` est écrit dès le premier partiel, avant que
+    la ligne ``assets`` n'existe : l'ordre canonique ne doit pas dépendre de
+    la visibilité temporaire de cette ligne.
+    """
+    if start is not None:
+        return float(start)
+    row = d.execute("select start from assets where id=?", (asset,)).fetchone()
+    if row:
+        return float(row["start"])
+    memo = d.execute(
+        "select value from runtime where key=?", ("asset-start:" + asset,)
+    ).fetchone()
+    return float(memo["value"]) if memo else None
+
+
+def following_anchor(d, sid, asset, start, spans):
+    """Ancre du clip suivant dans l'ordre audio parmi les ancres posées (#140).
+
+    Contrairement à la jointure SQL historique, le clip suivant n'a pas besoin
+    de sa ligne ``assets`` : son début mémorisé suffit. Retourne
+    ``(asset suivant, ligne assets visible)`` ; ``(None, None)`` si le début
+    courant est inconnu (repli historique : fin de document).
+    """
+    if start is None:
+        return None, None
+    starts = {
+        r["id"]: float(r["start"])
+        for r in d.execute("select id,start from assets where sid=?", (sid,))
+    }
+    for r in d.execute(
+        "select key,value from runtime where key like 'asset-start:%'"
+    ):
+        starts.setdefault(r["key"][len("asset-start:") :], float(r["value"]))
+    best = None
+    for aid in spans:
+        other = starts.get(aid)
+        if aid == asset or other is None:
+            continue
+        key = (other, aid)
+        if key > (start, asset) and (best is None or key < best):
+            best = key
+    if best is None:
+        return None, None
+    aid = best[1]
+    visible = (
+        d.execute("select 1 from assets where id=?", (aid,)).fetchone() is not None
+    )
+    return aid, visible
+
+
+def placement_event(sid, asset, profile, rev, origin, pos, following=None, visible=None):
+    observability.log_event(
+        "TRANSCRIPT.RECONCILE",
+        component="core",
+        ids={"sid": sid, "asset": asset, "profile": profile},
+        rev=rev,
+        origin=origin,
+        pos=pos,
+        following=following,
+        following_visible=visible,
+    )
+
+
+def reconcile(d, sid, asset, profile, text, start=None):
     s = session(d, sid)
     oid = "audio:" + asset
     if not text.strip():
@@ -196,7 +263,7 @@ def reconcile(d, sid, asset, profile, text):
             if any(current <= PROFILE_PRIORITY.get(r["profile"], 0) for r in others):
                 return
         anchor = Edit.model_validate_json(prior["payload"])
-        start = anchor.pos
+        pos = anchor.pos
         expected = anchor.insert
         overlap = False
         for r in rows(
@@ -209,13 +276,13 @@ def reconcile(d, sid, asset, profile, text):
             if (
                 r["origin"] == "upgrade"
                 and r["oid"].startswith(oid + ":")
-                and op.pos == start
+                and op.pos == pos
                 and op.before == expected
             ):
                 expected = op.insert
                 continue
             try:
-                start = rebase_position(start, expected, op)
+                pos = rebase_position(pos, expected, op)
             except Conflict:
                 overlap = True
                 break
@@ -225,11 +292,12 @@ def reconcile(d, sid, asset, profile, text):
             + ("\n" if expected.endswith("\n") else "")
         )
         if expected != replacement:
-            if overlap or s["body"][start : start + len(expected)] != expected:
+            if overlap or s["body"][pos : pos + len(expected)] != expected:
                 propose(d, sid, asset, profile, text, s["rev"])
+                placement_event(sid, asset, profile, s["rev"], "proposal", pos)
                 return
             try:
-                change(
+                rev = change(
                     d,
                     sid,
                     Edit(
@@ -237,7 +305,7 @@ def reconcile(d, sid, asset, profile, text):
                         if profile == "partial"
                         else f"{oid}:{profile}",
                         base=s["rev"],
-                        pos=start,
+                        pos=pos,
                         before=expected,
                         insert=replacement,
                     ),
@@ -245,16 +313,19 @@ def reconcile(d, sid, asset, profile, text):
                 )
             except Conflict:
                 propose(d, sid, asset, profile, text, s["rev"])
+                placement_event(sid, asset, profile, s["rev"], "proposal", pos)
+                return
+            placement_event(sid, asset, profile, rev, "upgrade", pos)
         return
-    pos = len(s["body"])
-    following = d.execute(
-        """select a.id from assets a join assets b on b.id=? and a.sid=b.sid
-        join ops o on o.oid='audio:'||a.id where (a.start,a.id)>(b.start,b.id)
-        order by a.start,a.id limit 1""",
-        (asset,),
-    ).fetchone()
-    if following:
-        pos = anchors(d, sid)[following[0]][0]
+    known = known_start(d, asset, start)
+    if known is not None:
+        d.execute(
+            "insert or replace into runtime(key,value) values(?,?)",
+            ("asset-start:" + asset, repr(known)),
+        )
+    spans = anchors(d, sid)
+    following, visible = following_anchor(d, sid, asset, known, spans)
+    pos = spans[following][0] if following else len(s["body"])
     middle = pos < len(s["body"])
     # Insert at a line boundary. Never split a replacement or an annotation.
     if middle and s["body"][pos] != "\n":
@@ -262,8 +333,9 @@ def reconcile(d, sid, asset, profile, text):
         insert = text.strip() + "\n"
     else:
         insert = ("\n" if s["body"] else "") + text.strip()
+    origin = "chronological" if middle else "append"
     try:
-        change(
+        rev = change(
             d,
             sid,
             Edit(
@@ -273,10 +345,13 @@ def reconcile(d, sid, asset, profile, text):
                 before="",
                 insert=insert,
             ),
-            "chronological" if middle else "append",
+            origin,
         )
     except Conflict:
         propose(d, sid, asset, profile, text, s["rev"])
+        placement_event(sid, asset, profile, s["rev"], "proposal", pos, following, visible)
+        return
+    placement_event(sid, asset, profile, rev, origin, pos, following, visible)
 
 
 def anchors(d, sid):

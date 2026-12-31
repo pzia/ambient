@@ -141,7 +141,7 @@ class Preview:
                                 return
                             if sid is None:
                                 sid = conversation(d, self.start)
-                            reconcile(d, sid, self.id, "partial", text)
+                            reconcile(d, sid, self.id, "partial", text, self.start)
                             if self.first_tick is not None:
                                 latency.observe(d, "first_partial", self.first_tick)
                                 self.first_tick = None
