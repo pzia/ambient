@@ -439,6 +439,22 @@ with db(True) as d:
   expect((await get(liveId)).body.match(/GAP2/g)).toHaveLength(1);
   await page.unroute(eventsPattern);
   expect(await activeId()).toBe(liveId);
+  // #115 : renommage manuel du titre au clavier (Entrée valide, Échap annule).
+  const currentId = await activeId();
+  await page.getByRole("button", { name: "Renommer la session" }).click();
+  const titleInput = page.getByRole("textbox", { name: "Titre de la session" });
+  await expect(titleInput).toBeVisible();
+  await titleInput.fill("Réunion weekly");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Titre renommé")).toBeVisible();
+  await expect
+    .poll(async () => (await get(currentId)).title)
+    .toBe("Réunion weekly");
+  await page.getByRole("button", { name: "Renommer la session" }).click();
+  await titleInput.fill("Brouillon annulé");
+  await page.keyboard.press("Escape");
+  await expect(titleInput).toBeHidden();
+  expect((await get(currentId)).title).toBe("Réunion weekly");
   // #85 : le clic sur un indicateur ouvre le diagnostic détaillé.
   await page.getByRole("button", { name: /Stockage accessible/ }).click();
   await expect(page.getByText("Diagnostic technique")).toBeVisible();

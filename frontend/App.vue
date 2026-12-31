@@ -409,6 +409,7 @@ async function refresh() {
   list.value = await request("/sessions?q=" + encodeURIComponent(query.value));
 }
 async function select(id: number) {
+  renaming.value = false; // #115 : annule un renommage en cours au changement
   if (
     view &&
     (busy || pending || blocked || view.state.doc.toString() !== shadow)
@@ -555,6 +556,39 @@ async function check() {
     health.value = null;
     apiConnected.value = false;
     throw e;
+  }
+}
+// #115 : renommage manuel du titre. Entrée valide, Échap annule, la perte de
+// focus valide (règle documentée). La session ciblée est figée au départ pour
+// ne jamais renommer la mauvaise session si l'utilisateur change de session.
+const renaming = ref(false);
+const titleDraft = ref("");
+let renamingSid = 0;
+function startRename() {
+  renamingSid = doc.value.id;
+  titleDraft.value = doc.value.title || "";
+  renaming.value = true;
+}
+function cancelRename() {
+  renaming.value = false;
+}
+async function saveTitle() {
+  if (!renaming.value) return;
+  renaming.value = false;
+  const title = titleDraft.value.trim();
+  if (!title) {
+    message.value = "Titre refusé (vide)";
+    return;
+  }
+  try {
+    const r = await request("/sessions/" + renamingSid + "/title", "PUT", {
+      title,
+    });
+    if (doc.value.id === renamingSid) doc.value.title = r.title;
+    await refresh();
+    message.value = "Titre renommé";
+  } catch {
+    message.value = "Titre refusé (vide ou trop long)";
   }
 }
 function toggleDecorations() {
@@ -1096,6 +1130,23 @@ onMounted(async () => {
         >
           {{ doc.pin ? "★ Épinglée" : "☆ Épingler" }}
         </button>
+        <input
+          v-if="renaming"
+          v-model="titleDraft"
+          class="title-input"
+          aria-label="Titre de la session"
+          @keydown.enter="saveTitle"
+          @keydown.esc="cancelRename"
+          @blur="saveTitle"
+        />
+        <button
+          v-else
+          @click="startRename"
+          aria-label="Renommer la session"
+          title="Renommer la session"
+        >
+          ✎
+        </button>
         <span aria-live="polite">{{ state }}</span><template v-if="blocked"
           ><button @click="resolveKeep">Garder ma correction</button
           ><button @click="resolveRemote">Utiliser le texte distant</button
@@ -1514,6 +1565,10 @@ select:focus-visible,
 .red {
   background: #aa2837;
   color: white;
+}
+.title-input {
+  max-width: 240px;
+  padding: 4px 8px;
 }
 main {
   display: flex;
