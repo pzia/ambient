@@ -175,6 +175,7 @@ class CaptureTrack(ResponseModel):
     frames_lost: int
     write_errors: int
     restarts: int
+    last: float | None = None  # #175 : tick de dernière trame (CLOCK_BOOTTIME)
 
 
 class CaptureStats(ResponseModel):
@@ -193,7 +194,15 @@ class CaptureStats(ResponseModel):
     track_restarts: int
     write_errors: int
     tracks: dict[str, CaptureTrack]
+    wanted: list[str] | None = None  # #175 : sources voulues à la publication
     updated: float
+
+
+class CaptureSource(ResponseModel):
+    """#175 : fraîcheur/présence d'une source (statut par source de doctor)."""
+
+    status: Literal["ok", "starting", "blocked", "lost"]
+    silent_s: float | None = None
 
 
 class LatencySummary(ResponseModel):
@@ -265,7 +274,10 @@ class DoctorResponse(ResponseModel):
         "capture_blocked",
         "capture_no_space",
         "capture_enum_error",
+        "capture_source_lost",
+        "capture_source_blocked",
     ]
+    capture_sources: dict[str, CaptureSource] | None = None
     backlog_seconds: float
     suggested_profiles: list[STTProfile]
     space: bool

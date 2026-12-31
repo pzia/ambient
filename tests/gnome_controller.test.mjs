@@ -57,6 +57,29 @@ test('changements externes et distinction entre demande et flux observés', asyn
     assert.doesNotMatch(JSON.stringify(views), /FAKE_PRIVATE_DATA/);
 });
 
+test('perte ou blocage partiel d’une source (#175) : alerte sans nom de source', async () => {
+    const {controller, view, backend, views} = setup();
+    Object.assign(backend, {record: true, streams: 2, capture_assessment: 'capture_ok'});
+    await controller.refresh();
+    assert.equal(view().icon, 'media-record-symbolic');
+    backend.capture_assessment = 'capture_source_lost';
+    await controller.refresh();
+    assert.equal(view().icon, 'dialog-warning-symbolic');
+    assert.match(view().title, /source audio perdue/);
+    backend.capture_assessment = 'capture_source_blocked';
+    await controller.refresh();
+    assert.equal(view().icon, 'dialog-warning-symbolic');
+    assert.match(view().title, /source audio muette/);
+    backend.capture_assessment = 'capture_ok';
+    await controller.refresh();
+    assert.equal(view().icon, 'media-record-symbolic');
+    // Les noms de sources ne fuient jamais dans les vues rendues.
+    backend.sources = ['alsa_input.pci-0000_00_1f.3.analog-stereo'];
+    backend.capture_assessment = 'capture_source_lost';
+    await controller.refresh();
+    assert.doesNotMatch(JSON.stringify(views), /alsa_input/);
+});
+
 test('hors ligne, statut invalide et reconnexion sans commande implicite', async () => {
     const {controller, view, backend, api, calls} = setup();
     Object.assign(backend, {record: true, streams: 1});

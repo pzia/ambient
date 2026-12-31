@@ -350,6 +350,38 @@
         "title": "CanonicalSpan",
         "type": "object"
       },
+      "CaptureSource": {
+        "additionalProperties": true,
+        "description": "#175 : fra\u00eecheur/pr\u00e9sence d'une source (statut par source de doctor).",
+        "properties": {
+          "silent_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Silent S"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "starting",
+              "blocked",
+              "lost"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "CaptureSource",
+        "type": "object"
+      },
       "CaptureStats": {
         "additionalProperties": true,
         "properties": {
@@ -406,6 +438,20 @@
             "title": "Updated",
             "type": "number"
           },
+          "wanted": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wanted"
+          },
           "write_errors": {
             "title": "Write Errors",
             "type": "integer"
@@ -446,6 +492,17 @@
           "frames_read": {
             "title": "Frames Read",
             "type": "integer"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last"
           },
           "restarts": {
             "title": "Restarts",
@@ -785,10 +842,26 @@
               "capture_starting",
               "capture_blocked",
               "capture_no_space",
-              "capture_enum_error"
+              "capture_enum_error",
+              "capture_source_lost",
+              "capture_source_blocked"
             ],
             "title": "Capture Assessment",
             "type": "string"
+          },
+          "capture_sources": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CaptureSource"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Sources"
           },
           "disk_free": {
             "title": "Disk Free",

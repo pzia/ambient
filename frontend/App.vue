@@ -658,6 +658,8 @@ const captureAlert = computed(() =>
     "capture_blocked",
     "capture_no_space",
     "capture_enum_error",
+    "capture_source_lost",
+    "capture_source_blocked",
   ].includes(health.value?.capture_assessment),
 );
 const samplesAlert = computed(
@@ -696,6 +698,8 @@ const captureLabel = computed(() => {
     capture_blocked: "bloquée",
     capture_no_space: "disque plein (libérer de l'espace)",
     capture_enum_error: "sources audio illisibles (vérifier PipeWire)",
+    capture_source_lost: "source perdue (vérifier les entrées audio)",
+    capture_source_blocked: "source muette (blocage partiel)",
     no_source: "aucune source",
     stt_failure: "échec STT",
     unknown: "indisponible",
