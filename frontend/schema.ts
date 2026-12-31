@@ -984,6 +984,11 @@ export interface components {
             /** Record */
             record: boolean;
             resource_budget?: components["schemas"]["ResourceBudget"] | null;
+            /**
+             * Revision
+             * @default unknown
+             */
+            revision: string;
             /** Sources */
             sources: number;
             /** Space */

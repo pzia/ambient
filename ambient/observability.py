@@ -17,7 +17,7 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
-VERSION = "2.0.0-alpha.3"
+from .version import VERSION
 
 # Clés jamais journalisées : contenus privés, transcripts ou secrets.
 SENSITIVE_KEYS = frozenset(

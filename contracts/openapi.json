@@ -867,6 +867,11 @@
               }
             ]
           },
+          "revision": {
+            "default": "unknown",
+            "title": "Revision",
+            "type": "string"
+          },
           "sources": {
             "title": "Sources",
             "type": "integer"
