@@ -119,24 +119,37 @@ def clear_transfer_state(asset_id):
 
 
 def _set_runtime(key: str, value: str):
-    with db(True) as d:
-        d.execute(
-            "insert into runtime(key,value) values(?,?)"
-            " on conflict(key) do update set value=excluded.value",
-            (key, value),
-        )
+    """Best-effort : l'observability ne doit jamais masquer l'erreur d'origine.
+
+    Ces helpers sont appelés y compris depuis des gestionnaires d'exception :
+    une panne de base y ne doit pas faire échapper une nouvelle exception
+    (régression #158, couverte par tests/test_backlog.py::test_duplicate_purge).
+    """
+    try:
+        with db(True) as d:
+            d.execute(
+                "insert into runtime(key,value) values(?,?)"
+                " on conflict(key) do update set value=excluded.value",
+                (key, value),
+            )
+    except Exception:
+        pass
 
 
 def _inc_runtime(key: str) -> int:
-    with db(True) as d:
-        row = d.execute("select value from runtime where key=?", (key,)).fetchone()
-        val = int(row[0]) + 1 if row else 1
-        d.execute(
-            "insert into runtime(key,value) values(?,?)"
-            " on conflict(key) do update set value=excluded.value",
-            (key, str(val)),
-        )
-        return val
+    """Best-effort, voir _set_runtime ; retourne 0 si la base est indisponible."""
+    try:
+        with db(True) as d:
+            row = d.execute("select value from runtime where key=?", (key,)).fetchone()
+            val = int(row[0]) + 1 if row else 1
+            d.execute(
+                "insert into runtime(key,value) values(?,?)"
+                " on conflict(key) do update set value=excluded.value",
+                (key, str(val)),
+            )
+            return val
+    except Exception:
+        return 0
 
 
 def archive_status() -> dict:
