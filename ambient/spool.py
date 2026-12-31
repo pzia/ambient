@@ -195,15 +195,17 @@ def recovery_key(item) -> tuple:
 
 
 def recover():
+    from . import observability
+
     hot = root() / "hot"
     pending = []
     with directory(hot) as parent:
         for folder in hot.glob("pending-*"):
             if not re.fullmatch("pending-[a-f0-9]{32}", folder.name):
                 continue
+            aid = folder.name[8:]
             try:
                 with directory(folder, True):
-                    aid = folder.name[8:]
                     with db() as d:
                         row = d.execute(
                             "select sha,volume from assets where id=?", (aid,)
@@ -229,17 +231,44 @@ def recover():
                         # pending inode. Never resurrect a purged or moved clip.
                         if row["volume"] == "":
                             publish(folder, clip, parent)
+                            observability.log_event(
+                                "SPOOL.RECOVERED",
+                                component="spool",
+                                ids={"asset": aid, "sid": clip.sid},
+                            )
                         else:
                             acknowledge(folder, parent)
                     else:
                         pending.append((folder, clip))
-            except (ValueError, OSError, sqlite3.Error):
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                # Ne jamais journaliser str(exc) ni le manifeste (contenu privé).
+                observability.log_event(
+                    "SPOOL.RECOVER_SKIP",
+                    level="warning",
+                    component="spool",
+                    error_code="SPOOL.RECOVER_ERROR",
+                    ids={"asset": aid},
+                    kind=type(exc).__name__,
+                )
                 continue
         for folder, clip in sorted(pending, key=recovery_key):
             try:
                 with directory(folder, True):
-                    publish(folder, clip, parent)
-            except (ValueError, OSError, sqlite3.Error):
+                    sid = publish(folder, clip, parent)
+                    observability.log_event(
+                        "SPOOL.RECOVERED",
+                        component="spool",
+                        ids={"asset": clip.aid, "sid": sid},
+                    )
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                observability.log_event(
+                    "SPOOL.RECOVER_SKIP",
+                    level="warning",
+                    component="spool",
+                    error_code="SPOOL.RECOVER_ERROR",
+                    ids={"asset": clip.aid},
+                    kind=type(exc).__name__,
+                )
                 continue
     return pending_count()
 

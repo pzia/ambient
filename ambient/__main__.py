@@ -17,6 +17,8 @@ units = ["ambient-api.service", "ambient-core.service"]
 
 
 def supervise(task):
+    from . import observability
+
     failures = 0
     while True:
         started = time.monotonic()
@@ -26,18 +28,16 @@ def supervise(task):
         except BaseException as exc:
             failures = 1 if time.monotonic() - started >= 60 else failures + 1
             delay = min(30, 2 ** min(5, failures - 1))
-            print(
-                json.dumps(
-                    dict(
-                        error="WORKER.EXIT",
-                        worker=task.__module__,
-                        kind=type(exc).__name__,
-                        attempt=failures,
-                        retry_seconds=delay,
-                    )
-                ),
-                file=sys.stderr,
-                flush=True,
+            # Ne jamais journaliser str(exc) : il peut contenir un secret.
+            observability.log_event(
+                "WORKER.EXIT",
+                level="error",
+                component=task.__module__,
+                error_code="WORKER.EXIT",
+                ids={"worker": task.__module__, "attempt": failures},
+                duration_ms=(time.monotonic() - started) * 1000,
+                kind=type(exc).__name__,
+                retry_seconds=delay,
             )
             if failures >= 6:
                 # systemd restarts the entire core, including capture and recovery.

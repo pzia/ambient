@@ -13,7 +13,7 @@ from pathlib import Path
 
 import psutil
 
-from . import crisp_server, latency, nano_group, parakeet
+from . import crisp_server, latency, nano_group, observability, parakeet
 from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings
@@ -452,11 +452,28 @@ def step():
             if cur.rowcount != 1:
                 continue
         try:
+            started = time.monotonic()
+            observability.log_event(
+                "JOB.STARTED",
+                component="jobs",
+                ids={
+                    "job": j["id"],
+                    "asset": j["asset"],
+                    "sid": j["sid"],
+                    "profile": j["profile"],
+                },
+            )
             result = infer(j, c.threads)
             with db(True) as d:
                 if acknowledge_cancel(d, j["id"]):
                     return True
                 if result is None:
+                    observability.log_event(
+                        "JOB.YIELDED",
+                        component="jobs",
+                        ids={"job": j["id"], "profile": j["profile"]},
+                        duration_ms=(time.monotonic() - started) * 1000,
+                    )
                     d.execute(
                         "update jobs set state='pending' where id=? and state='running'",
                         (j["id"],),
@@ -476,6 +493,17 @@ def step():
                         "update jobs set events=? where id=?",
                         (json.dumps(result[1]), j["id"]),
                     )
+                    observability.log_event(
+                        "JOB.COMPLETED",
+                        component="jobs",
+                        ids={
+                            "job": j["id"],
+                            "asset": j["asset"],
+                            "sid": j["sid"],
+                            "profile": j["profile"],
+                        },
+                        duration_ms=(time.monotonic() - started) * 1000,
+                    )
         except EmptyTranscript as err:
             with db(True) as d:
                 if acknowledge_cancel(d, j["id"]):
@@ -490,7 +518,14 @@ def step():
                     "update jobs set tries=tries+1,due=?,state=case when tries>=2 then 'failed' else 'pending' end where id=?",
                     (time.time() + 10, j["id"]),
                 )
-        except Exception:
+            observability.log_event(
+                "JOB.EMPTY_TRANSCRIPT",
+                level="warning",
+                component="jobs",
+                error_code="TINY.EMPTY_TRANSCRIPT",
+                ids={"job": j["id"], "asset": j["asset"], "profile": j["profile"]},
+            )
+        except Exception as exc:
             with db(True) as d:
                 if acknowledge_cancel(d, j["id"]):
                     return True
@@ -498,6 +533,15 @@ def step():
                     "update jobs set tries=tries+1,due=?,state=case when tries>=2 then 'failed' else 'pending' end where id=?",
                     (time.time() + 10, j["id"]),
                 )
+            # Ne jamais journaliser str(exc) : il peut contenir un secret.
+            observability.log_event(
+                "JOB.RETRY",
+                level="warning",
+                component="jobs",
+                error_code="JOB.INFER_ERROR",
+                ids={"job": j["id"], "asset": j["asset"], "profile": j["profile"]},
+                kind=type(exc).__name__,
+            )
         return True
     return False
 
