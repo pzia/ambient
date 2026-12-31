@@ -275,3 +275,16 @@ def recover():
 
 def pending_count():
     return sum(1 for _ in (root() / "hot").glob("pending-*"))
+
+
+def pending_oldest_age() -> float | None:
+    """#96 : âge en secondes du plus ancien clip en attente (None si vide)."""
+    oldest = None
+    for folder in (root() / "hot").glob("pending-*"):
+        try:
+            age = time.time() - folder.stat().st_mtime
+        except OSError:
+            continue
+        if oldest is None or age > oldest:
+            oldest = age
+    return oldest
