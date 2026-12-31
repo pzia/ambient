@@ -3,8 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
-STTProfile = Literal["tiny", "nano", "2b", "small", "turbo"]
-PROFILES: tuple[STTProfile, ...] = ("tiny", "nano", "2b", "small", "turbo")
+STTProfile = Literal["tiny", "nano", "2b", "small", "turbo", "parakeet"]
+PROFILES: tuple[STTProfile, ...] = ("tiny", "nano", "2b", "small", "turbo", "parakeet")
 
 
 @dataclass

@@ -168,7 +168,8 @@
               "nano",
               "2b",
               "small",
-              "turbo"
+              "turbo",
+              "parakeet"
             ],
             "title": "Profile",
             "type": "string"
@@ -231,7 +232,8 @@
                 "nano",
                 "2b",
                 "small",
-                "turbo"
+                "turbo",
+                "parakeet"
               ],
               "type": "string"
             },
