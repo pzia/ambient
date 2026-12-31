@@ -6,16 +6,20 @@ destructive ni une évolution de `user_version`.
 ## 1. Contexte
 
 Les tables `job_versions`, `speaker_profiles` et `speaker_assignments` ont été
-ajoutées sans changer `user_version=1`. L'updater comparait la base live à une
-base neuve et refusait toute différence. Une installation existante ne pouvait
-donc plus déployer `main`, et le nouvel updater ne pouvait pas être activé par
-l'ancien puisque le refus précède la bascule.
+ajoutées sans changer `user_version=1`. La table `workers` (#122) était ensuite
+créée paresseusement hors de `store.py` : elle existait sur les installations
+actives mais pas dans la base neuve de référence. L'updater comparait la base
+live à cette base neuve et refusait toute différence. Une installation existante
+ne pouvait donc plus déployer `main`, et le nouvel updater ne pouvait pas être
+activé par l'ancien puisque le refus précède la bascule.
 
 ## 2. Décision
 
 L'updater automatise uniquement les ajouts de tables ordinaires et d'index :
 
 - tout objet live doit exister dans la source avec un SQL strictement identique ;
+- le DDL de `workers` est centralisé dans `store.py` et réutilisé par
+  `workers.py`, sans exception permissive dans la comparaison ;
 - les vues, triggers, tables virtuelles, modifications et suppressions sont refusés ;
 - un snapshot SQLite cohérent précède l'écriture ;
 - les DDL sont exécutés dans `begin immediate`, puis le schéma et `integrity_check`
@@ -29,9 +33,12 @@ diagnostic ou une restauration manuelle.
 
 ## 3. Bootstrap des installations déjà bloquées
 
-Le correctif ne peut pas être activé par l'ancien updater tant que les trois
-tables manquent. `deploy/bootstrap_schema_2026_12_31.py` fournit une migration
-one-shot limitée à ces ajouts et au schéma de référence de la révision 7f537db.
+Le correctif ne peut pas être activé par l'ancien updater tant que les tables
+additives manquent. `deploy/bootstrap_schema_2026_12_31.py` fournit une migration
+one-shot limitée à `job_versions`, `speaker_profiles`, `speaker_assignments` et
+`workers`, avec le schéma de référence embarqué dans le script. Il accepte une
+table `workers` déjà créée par l'ancienne version uniquement si son SQL est
+strictement identique à la référence.
 
 Le dry-run est le défaut. `--apply` exige des services arrêtés, crée une
 sauvegarde SQLite neuve et refuse tout écart inattendu. Après succès, le même SHA

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Bootstrap unique du schéma pour #142, révision 7f537db.
+"""Bootstrap unique du schéma pour #142, référence #144 avec workers (#122).
 
-Cet utilitaire débloque un ancien updater qui refuse les trois tables additives
-``job_versions``, ``speaker_profiles`` et ``speaker_assignments``. Le dry-run est
-le défaut. ``--apply`` exige les services arrêtés et une sauvegarde SQLite neuve.
-Toute différence autre que ces ajouts est refusée. Ne pas réutiliser ce script
-pour une autre révision de schéma.
+Cet utilitaire débloque un ancien updater qui refuse les tables additives
+``job_versions``, ``speaker_profiles``, ``speaker_assignments`` et ``workers``.
+Le dry-run est le défaut. ``--apply`` exige les services arrêtés et une
+sauvegarde SQLite neuve. Toute différence autre que ces ajouts est refusée.
+Ne pas réutiliser ce script pour une autre révision de schéma.
 """
 
 import argparse
@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 ALLOWED_ADDITIONS = frozenset(
-    {"job_versions", "speaker_profiles", "speaker_assignments"}
+    {"job_versions", "speaker_profiles", "speaker_assignments", "workers"}
 )
 UNITS = ("ambient-api", "ambient-core")
 SCHEMA_SQL = """
@@ -33,6 +33,10 @@ create table if not exists requests(sid integer references sessions,rev integer,
 create table if not exists speakers(id integer primary key,alias text unique,name text);
 create table if not exists speaker_profiles(id integer primary key,alias text unique,name text,embedding blob,embedding_model text,created real,updated real);
 create table if not exists speaker_assignments(id integer primary key,sid integer references sessions,asset text references assets,alias text,profile_id integer references speaker_profiles,origin text,provenance text,created real);
+create table if not exists workers(
+        worker text primary key, state text, heartbeat real,
+        retry_count integer default 0, next_retry_at real,
+        last_error_code text, updated real);
 create index if not exists ready on jobs(profile,state,due);
 create index if not exists tracks on assets(sid,start);
 """

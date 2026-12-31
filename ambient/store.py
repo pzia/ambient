@@ -7,6 +7,12 @@ from .config import Settings
 from .timeline import migrate_legacy
 
 
+WORKERS_DDL = """create table if not exists workers(
+        worker text primary key, state text, heartbeat real,
+        retry_count integer default 0, next_retry_at real,
+        last_error_code text, updated real)"""
+
+
 def root():
     return Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "ambient"
 
@@ -47,6 +53,10 @@ def init():
   create table if not exists speakers(id integer primary key,alias text unique,name text);
   create table if not exists speaker_profiles(id integer primary key,alias text unique,name text,embedding blob,embedding_model text,created real,updated real);
   create table if not exists speaker_assignments(id integer primary key,sid integer references sessions,asset text references assets,alias text,profile_id integer references speaker_profiles,origin text,provenance text,created real);
+  create table if not exists workers(
+        worker text primary key, state text, heartbeat real,
+        retry_count integer default 0, next_retry_at real,
+        last_error_code text, updated real);
   create index if not exists ready on jobs(profile,state,due);
   create index if not exists tracks on assets(sid,start);
   pragma user_version=1;

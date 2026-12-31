@@ -1,24 +1,20 @@
 """État observable des workers (#96) : heartbeats, retries bornés, liveness.
 
-La table ``workers`` est créée paresseusement (données d'observability,
-perte acceptables au redémarrage). Les heartbeats sont throttlés pour ne
-pas écrire à chaque itération de boucle.
+La table ``workers`` est initialisée par ``store.init()``. ``_ensure`` la
+crée aussi paresseusement sur les bases anciennes, avec le DDL centralisé
+dans ``store.py`` afin que les schémas restent strictement identiques.
+Les heartbeats sont throttlés pour ne pas écrire à chaque itération de boucle.
 """
 
 import time
 
-from .store import db, rows
+from .store import WORKERS_DDL, db, rows
 
 HEARTBEAT_INTERVAL = 5.0
 
 
 def _ensure(d):
-    d.execute(
-        """create table if not exists workers(
-        worker text primary key, state text, heartbeat real,
-        retry_count integer default 0, next_retry_at real,
-        last_error_code text, updated real)"""
-    )
+    d.execute(WORKERS_DDL)
 
 
 def heartbeat(worker: str):

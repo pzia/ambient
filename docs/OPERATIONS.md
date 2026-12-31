@@ -81,9 +81,12 @@ ambient update --channel release [--prerelease]
 
 ### Bootstrap exceptionnel du 2026-12-31 (#142)
 
-Une installation antérieure aux tables `job_versions`, `speaker_profiles` et
-`speaker_assignments` peut être bloquée par l'ancien updater avant qu'il puisse
-activer le correctif. Ne pas supprimer `hot/db`. Utiliser le script one-shot
+Une installation antérieure aux tables `job_versions`, `speaker_profiles`,
+`speaker_assignments` et `workers` peut être bloquée par l'ancien updater avant
+qu'il puisse activer le correctif. La table `workers` (#122) était créée
+paresseusement : le correctif centralise son DDL dans `store.py`, partagé avec
+`workers.py` et le bootstrap, sans assouplir la comparaison des schémas.
+Ne pas supprimer `hot/db`. Utiliser le script one-shot
 `deploy/bootstrap_schema_2026_12_31.py` uniquement avec le SHA de fusion du
 correctif, dont le schéma de référence est embarqué dans le script.
 
