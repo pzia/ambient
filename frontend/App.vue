@@ -1143,9 +1143,9 @@ onMounted(async () => {
           v-else
           @click="startRename"
           aria-label="Renommer la session"
-          :title="doc.title"
+          title="Renommer la session"
         >
-          {{ doc.title }} ✎
+          ✎
         </button>
         <span aria-live="polite">{{ state }}</span><template v-if="blocked"
           ><button @click="resolveKeep">Garder ma correction</button
