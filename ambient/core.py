@@ -1,7 +1,7 @@
 import importlib.util
-import json
 import re
 import time
+import uuid
 
 from pydantic import BaseModel, Field
 
@@ -21,6 +21,20 @@ class Edit(BaseModel):
     pos: int = Field(ge=0)
     before: str
     insert: str
+
+
+class Layout(BaseModel):
+    """Audio and provenance after a structural edit, in Unicode offsets."""
+
+    anchors: dict[str, list[int]] = {}
+    protected: set[str] = set()
+    chosen: set[str] = set()
+    provenance: list[dict] = []
+
+
+class JournalEdit(Edit):
+    # Only the server can attach a layout. The public Edit model ignores extras.
+    layout: Layout | None = None
 
 
 def parse(body):
@@ -156,8 +170,9 @@ def finish(d, j, text):
         (text, j["id"]),
     ).rowcount:
         return
-    sid = j["sid"]
     asset = j["asset"]
+    # A worker may have claimed this clip before a split or a merge.
+    sid = d.execute("select sid from assets where id=?", (asset,)).fetchone()[0]
     d.execute("update assets set done=? where id=?", (time.time(), asset))
     reconcile(d, sid, asset, j["profile"], text)
 
@@ -175,8 +190,8 @@ def select_asset_version(
     """#80 : choix explicite et réversible d'une version STT sans écraser les éditions humaines."""
     s = session(d, sid)
     oid = "audio:" + asset
-    prior = d.execute("select rev,payload from ops where oid=?", (oid,)).fetchone()
-    if not prior:
+    spans, protected, _ = audio_layout(d, sid)
+    if asset not in spans:
         raise KeyError("Asset sans ancre dans cette session")
     if text is None:
         row = d.execute(
@@ -186,31 +201,9 @@ def select_asset_version(
         if not row or not (row["result"] or "").strip():
             raise KeyError("Version introuvable pour ce profil")
         text = row["result"]
-    anchor = Edit.model_validate_json(prior["payload"])
-    pos = anchor.pos
-    expected = anchor.insert
-    overlap = False
-    for r in rows(
-        d,
-        "select origin,payload,oid from ops where sid=? and rev>? order by rev",
-        sid,
-        prior["rev"],
-    ):
-        op = Edit.model_validate_json(r["payload"])
-        if (
-            r["origin"] in ("upgrade", "version_choice")
-            and r["oid"].startswith(oid + ":")
-            and op.pos == pos
-            and op.before == expected
-        ):
-            expected = op.insert
-            continue
-        try:
-            pos = rebase_position(pos, expected, op)
-        except Conflict:
-            overlap = True
-            break
-    if (overlap or s["body"][pos : pos + len(expected)] != expected) and not force:
+    pos, end = spans[asset]
+    expected = s["body"][pos:end]
+    if asset in protected and not force:
         raise ValueError("HUMAN_EDIT_CONFLICT")
     replacement = (
         ("\n" if expected.startswith("\n") else "")
@@ -223,7 +216,7 @@ def select_asset_version(
         d,
         sid,
         Edit(
-            oid=f"{oid}:choice:{profile}:{s['rev']}",
+            oid=f"{oid}:choice:{profile}:{sid}:{s['rev']}",
             base=s["rev"],
             pos=pos,
             before=expected,
@@ -312,8 +305,17 @@ def reconcile(d, sid, asset, profile, text, start=None):
         ).fetchone()
     ):
         return
-    prior = d.execute("select rev,payload from ops where oid=?", (oid,)).fetchone()
-    if prior:
+    owner = d.execute("select sid from assets where id=?", (asset,)).fetchone()
+    if owner and owner[0] != sid:
+        return
+    # For successive partials, replay only from this clip's local anchor.
+    # An imported anchor lives in a structural edit, not in the original session.
+    prior = d.execute(
+        "select rev from ops where sid=? and oid=? and origin in ('append','chronological')",
+        (sid, oid),
+    ).fetchone()
+    spans, protected, chosen = audio_layout(d, sid, prior[0] if prior else 1)
+    if asset in spans:
         # #104 : politique de priorité explicite (config.PROFILE_PRIORITY),
         # indépendante de l'ordre d'arrivée. Un profil ne remplace une
         # transcription existante que s'il est strictement plus prioritaire ;
@@ -327,37 +329,15 @@ def reconcile(d, sid, asset, profile, text, start=None):
             current = PROFILE_PRIORITY.get(profile, 0)
             if any(current <= PROFILE_PRIORITY.get(r["profile"], 0) for r in others):
                 return
-        anchor = Edit.model_validate_json(prior["payload"])
-        pos = anchor.pos
-        expected = anchor.insert
-        overlap = False
-        for r in rows(
-            d,
-            "select origin,payload,oid from ops where sid=? and rev>? order by rev",
-            sid,
-            prior["rev"],
-        ):
-            op = Edit.model_validate_json(r["payload"])
-            if (
-                r["origin"] == "upgrade"
-                and r["oid"].startswith(oid + ":")
-                and op.pos == pos
-                and op.before == expected
-            ):
-                expected = op.insert
-                continue
-            try:
-                pos = rebase_position(pos, expected, op)
-            except Conflict:
-                overlap = True
-                break
+        pos, end = spans[asset]
+        expected = s["body"][pos:end]
         replacement = (
             ("\n" if expected.startswith("\n") else "")
             + text.strip()
             + ("\n" if expected.endswith("\n") else "")
         )
         if expected != replacement:
-            if overlap or s["body"][pos : pos + len(expected)] != expected:
+            if asset in protected or asset in chosen:
                 propose(d, sid, asset, profile, text, s["rev"])
                 placement_event(sid, asset, profile, s["rev"], "proposal", pos)
                 return
@@ -366,9 +346,7 @@ def reconcile(d, sid, asset, profile, text, start=None):
                     d,
                     sid,
                     Edit(
-                        oid=f"{oid}:{profile}:{s['rev']}"
-                        if profile == "partial"
-                        else f"{oid}:{profile}",
+                        oid=f"{oid}:{profile}:{sid}:{s['rev']}",
                         base=s["rev"],
                         pos=pos,
                         before=expected,
@@ -388,7 +366,6 @@ def reconcile(d, sid, asset, profile, text, start=None):
             "insert or replace into runtime(key,value) values(?,?)",
             ("asset-start:" + asset, repr(known)),
         )
-    spans = anchors(d, sid)
     following, visible = following_anchor(d, sid, asset, known, spans)
     pos = spans[following][0] if following else len(s["body"])
     middle = pos < len(s["body"])
@@ -419,28 +396,45 @@ def reconcile(d, sid, asset, profile, text, start=None):
     placement_event(sid, asset, profile, rev, origin, pos, following, visible)
 
 
-def anchors(d, sid):
-    """Map original asset ranges through edits. Ambiguous overlaps remain approximate."""
-    spans = {}
+def audio_layout(d, sid, from_rev=1):
+    """Track clip ranges and edits that forbid automatic replacement."""
+    spans: dict[str, list[int]] = {}
+    protected: set[str] = set()
+    chosen: set[str] = set()
     for row in d.execute(
-        "select origin,payload from ops where sid=? order by rev", (sid,)
+        "select origin,payload from ops where sid=? and rev>=? order by rev",
+        (sid, from_rev),
     ):
-        op = Edit.model_validate_json(row["payload"])
-        if row["origin"] == "append":
-            spans[op.oid.removeprefix("audio:")] = [op.pos, op.pos + len(op.insert)]
+        op = JournalEdit.model_validate_json(row["payload"])
+        if op.layout is not None:
+            spans = op.layout.anchors
+            protected = op.layout.protected
+            chosen = op.layout.chosen
             continue
-        end = op.pos + len(op.before)
-        delta = len(op.insert) - len(op.before)
-        for span in spans.values():
-            if end <= span[0]:
-                span[0] += delta
-                span[1] += delta
-            elif op.pos < span[1]:
-                span[0] = min(span[0], op.pos)
-                span[1] = max(op.pos + len(op.insert), span[1] + delta)
-        if row["origin"] == "chronological":
+        origin = row["origin"]
+        if origin != "append":
+            end = op.pos + len(op.before)
+            delta = len(op.insert) - len(op.before)
+            for aid, span in spans.items():
+                if end <= span[0]:
+                    span[0] += delta
+                    span[1] += delta
+                elif op.pos < span[1]:
+                    own = op.oid.startswith(f"audio:{aid}:") and [op.pos, end] == span
+                    if own and origin == "version_choice":
+                        chosen.add(aid)
+                        protected.discard(aid)
+                    elif not own or origin != "upgrade":
+                        protected.add(aid)
+                    span[0] = min(span[0], op.pos)
+                    span[1] = max(op.pos + len(op.insert), span[1] + delta)
+        if origin in ("append", "chronological"):
             spans[op.oid.removeprefix("audio:")] = [op.pos, op.pos + len(op.insert)]
-    return spans
+    return spans, protected, chosen
+
+
+def anchors(d, sid):
+    return audio_layout(d, sid)[0]
 
 
 # --- Décorations éditeur (provenance visuelle, sans marquage textuel) ---
@@ -487,11 +481,15 @@ def provenance_spans(d, sid) -> list[dict]:
     for row in d.execute(
         "select origin,payload,oid from ops where sid=? order by rev", (sid,)
     ):
-        op = Edit.model_validate_json(row["payload"])
+        op = JournalEdit.model_validate_json(row["payload"])
+        if op.layout is not None:
+            spans = [
+                [r["start"], r["end"], r["origin"], r["oid"]]
+                for r in op.layout.provenance
+            ]
+            continue
         origin = row["origin"]
         oid = row["oid"]
-        if not op.insert:
-            continue
         if origin == "append":
             spans.append([op.pos, op.pos + len(op.insert), origin, oid])
             continue
@@ -509,7 +507,7 @@ def provenance_spans(d, sid) -> list[dict]:
                 if start < op.pos:
                     new_spans.append([start, op.pos, s_origin, s_oid])
                 if span_end > end:
-                    new_spans.append([end, span_end + delta, s_origin, s_oid])
+                    new_spans.append([end + delta, span_end + delta, s_origin, s_oid])
         spans = new_spans
         spans.append([op.pos, op.pos + len(op.insert), origin, oid])
     return [
@@ -689,56 +687,86 @@ def control_job(d, jid: int, action: str) -> str:
 # --- Sessions : fusion, découpage, continuation (#28) ---
 
 
-def merge(d, target_sid, source_sid):
-    """Fusionne source_sid dans target_sid.
+def editable_session(d, sid):
+    s = session(d, sid)
+    if s["active"] is not None and s["active"] > time.time() - 300:
+        raise Conflict("Session en cours de capture")
+    if d.execute("select 1 from runtime where key=?", (f"merged:{sid}",)).fetchone():
+        raise Conflict(f"Session {sid} déjà fusionnée")
+    return s
 
-    Concatène le texte de source à target, réassigne les assets et copie les ops
-    avec de nouveaux oid (préfixés par le sid source) pour préserver les ancrages.
-    Marque source comme fusionnée dans runtime pour l'audit.
-    Retourne le rev de target après fusion.
-    """
-    target = session(d, target_sid)
-    source = session(d, source_sid)
+
+def layout_slice(d, sid, start, end, offset=0):
+    """Clip the provenance to [start, end) and translate it into the new body."""
+    return [
+        {
+            **span,
+            "start": max(start, span["start"]) - start + offset,
+            "end": min(end, span["end"]) - start + offset,
+        }
+        for span in provenance_spans(d, sid)
+        if span["start"] < end and span["end"] > start
+    ]
+
+
+def structural_change(d, s, pos, before, insert, layout):
+    # Like any manual edit this must conflict with overlapping drafts in SSE.
+    return change(
+        d,
+        s["id"],
+        JournalEdit(
+            oid=uuid.uuid4().hex,
+            base=s["rev"],
+            pos=pos,
+            before=before,
+            insert=insert,
+            layout=layout,
+        ),
+    )
+
+
+def move_assets(d, source, target, aids):
+    # Jobs, versions, WAV and timeline references are keyed by immutable asset ID.
+    d.executemany(
+        "update assets set sid=? where id=? and sid=?",
+        [(target, aid, source) for aid in aids],
+    )
+    d.execute(
+        """update speaker_assignments set sid=?
+           where sid=? and asset in (select id from assets where sid=?)""",
+        (target, source, target),
+    )
+
+
+def merge(d, target_sid, source_sid):
+    """Append one manual edit to the target, preserving both original journals."""
+    target = editable_session(d, target_sid)
+    source = editable_session(d, source_sid)
     if target_sid == source_sid:
         raise Conflict("Impossible de fusionner une session avec elle-même")
-    # Vérifie que source n'a pas déjà été fusionnée
-    existing = d.execute(
-        "select value from runtime where key=?", (f"merged:{source_sid}",)
-    ).fetchone()
-    if existing:
-        raise Conflict(f"Session {source_sid} déjà fusionnée")
-    # Concatène les textes (source après target, sur une nouvelle ligne)
     sep = "\n" if target["body"] and source["body"] else ""
-    new_body = target["body"] + sep + source["body"]
-    # Réassigne les assets de source vers target
-    d.execute("update assets set sid=? where sid=?", (target_sid, source_sid))
-    # Copie les ops de source vers target avec de nouveaux oid uniques
-    offset = len(target["body"]) + len(sep)
-    source_ops = rows(d, "select origin,payload,oid from ops where sid=? order by rev", source_sid)
-    rev = target["rev"]
-    for op in source_ops:
-        rev += 1
-        payload = json.loads(op["payload"])
-        payload["pos"] += offset
-        payload["base"] += target["rev"]
-        new_oid = f"merged:{source_sid}:{op['oid']}"
-        d.execute(
-            "insert into ops(sid,rev,origin,payload,oid) values(?,?,?,?,?)",
-            (target_sid, rev, op["origin"], json.dumps(payload), new_oid),
-        )
-    # Met à jour target avec le texte concaténé
-    d.execute(
-        "update sessions set body=?,rev=? where id=?",
-        (new_body, rev, target_sid),
+    pos = len(target["body"])
+    offset = pos + len(sep)
+    ranges, protected, chosen = audio_layout(d, target_sid)
+    incoming, corrections, choices = audio_layout(d, source_sid)
+    ranges.update({a: [i + offset, j + offset] for a, (i, j) in incoming.items()})
+    provenance = provenance_spans(d, target_sid)
+    provenance.extend(layout_slice(d, source_sid, 0, len(source["body"]), offset))
+    rev = structural_change(
+        d, target, pos, "", sep + source["body"],
+        Layout(anchors=ranges, protected=protected | corrections, chosen=chosen | choices, provenance=provenance),
     )
-    d.execute("delete from search where rowid=?", (target_sid,))
-    d.execute("insert into search(rowid,body) values(?,?)", (target_sid, new_body))
-    # Marque source comme fusionnée (audit) — les ops originales restent dans source
+    aids = [r[0] for r in d.execute("select id from assets where sid=?", (source_sid,))]
+    move_assets(d, source_sid, target_sid, aids)
+    if incoming:
+        # Keep the source text for audit, but its clips now belong to the target.
+        structural_change(
+            d, source, 0, "", "", Layout(provenance=provenance_spans(d, source_sid))
+        )
     d.execute(
         "insert into runtime values(?,?)",
         (f"merged:{source_sid}", str(target_sid)),
     )
-    # Met à jour le titre de source pour l'audit
     d.execute(
         "update sessions set title=? where id=?",
         (f"[fusionnée dans {target_sid}] {source['title']}", source_sid),
@@ -747,52 +775,35 @@ def merge(d, target_sid, source_sid):
 
 
 def split(d, sid, pos):
-    """Divise une session en deux à la position de caractère pos.
-
-    Crée une nouvelle session avec le texte après pos.
-    Réassigne les assets dont l'ancre est après pos vers la nouvelle session.
-    Retourne le nouvel id de session.
-    """
-    s = session(d, sid)
-    if pos <= 0 or pos >= len(s["body"]):
+    """Move a suffix and its anchors without ever reassigning a job to another clip."""
+    s = editable_session(d, sid)
+    body = s["body"]
+    if pos <= 0 or pos >= len(body):
         raise Conflict(f"Position de split invalide : {pos}")
-    # Vérifie que la session n'a pas déjà été split
-    existing = d.execute(
-        "select value from runtime where key like ?", (f"split:{sid}:%",)
-    ).fetchone()
-    if existing:
+    if d.execute("select 1 from runtime where key like ?", (f"split:{sid}:%",)).fetchone():
         raise Conflict(f"Session {sid} déjà divisée")
-    body_before = s["body"][:pos]
-    body_after = s["body"][pos:]
-    # Crée la nouvelle session avec le texte après pos
-    new_sid = create(d, title=f"{s['title']} (suite)", active=None)
-    d.execute(
-        "update sessions set body=?,rev=? where id=?",
-        (body_after, 1, new_sid),
-    )
-    d.execute("insert into search(rowid,body) values(?,?)", (new_sid, body_after))
-    # Met à jour la session originale
-    d.execute(
-        "update sessions set body=?,rev=? where id=?",
-        (body_before, s["rev"] + 1, sid),
-    )
-    d.execute("delete from search where rowid=?", (sid,))
-    d.execute("insert into search(rowid,body) values(?,?)", (sid, body_before))
-    # Réassigne les assets dont l'ancre est après pos
-    spans = anchors(d, sid)
-    for asset_id, span in spans.items():
-        if span and span[0] >= pos:
-            d.execute("update assets set sid=? where id=?", (new_sid, asset_id))
-    # #150 : les jobs restent liés à leur asset par identifiant ; la session
-    # d'un job est dérivée de assets.sid. Tout réassigner les jobs vers le
-    # premier asset de la nouvelle session corromprait leur liaison
-    # (unicité asset,profile violée ou travaux sur le mauvais extrait).
-    # Les assignments locuteurs lient sid ET asset : leur sid suit l'asset.
-    d.execute(
-        "update speaker_assignments set sid=? where asset in (select id from assets where sid=?)",
-        (new_sid, new_sid),
-    )
-    # Marque le split dans runtime (audit)
+    ranges, protected, chosen = audio_layout(d, sid)
+    left = Layout(provenance=layout_slice(d, sid, 0, pos))
+    right = Layout(provenance=layout_slice(d, sid, pos, len(body)))
+    for aid, (start, end) in ranges.items():
+        # An append includes its leading newline. A cut immediately after that
+        # newline must carry the WAV with the words, not the separator.
+        if start < pos < end and body[start:pos].strip() and body[pos:end].strip():
+            raise Conflict("Couper entre deux extraits audio")
+        if start >= pos or (end > pos and not body[start:pos].strip()):
+            layout = right
+            right.anchors[aid] = [max(start - pos, 0), end - pos]
+        else:
+            layout = left
+            left.anchors[aid] = [start, min(end, pos)]
+        if aid in protected:
+            layout.protected.add(aid)
+        if aid in chosen:
+            layout.chosen.add(aid)
+    new_sid = create(d, title=f"{s['title']} (suite)")
+    structural_change(d, s, pos, body[pos:], "", left)
+    structural_change(d, session(d, new_sid), 0, "", body[pos:], right)
+    move_assets(d, sid, new_sid, right.anchors)
     d.execute(
         "insert into runtime values(?,?)",
         (f"split:{sid}:{new_sid}", str(pos)),
