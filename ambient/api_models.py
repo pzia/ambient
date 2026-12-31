@@ -33,6 +33,16 @@ class SessionTitleResponse(ResponseModel):
     title: str
 
 
+class SelectVersionResponse(ResponseModel):
+    """#80 : résultat du choix explicite et réversible d'une version STT."""
+
+    rev: int
+    asset: str
+    profile: str
+    before: str
+    after: str
+
+
 class Passage(ResponseModel):
     id: str
     source: str | None

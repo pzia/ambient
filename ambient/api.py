@@ -559,12 +559,14 @@ class SelectVersionRequest(BaseModel):
 
 
 @app.post(P + "/sessions/{sid}/assets/{aid}/select-version")
-def select_version(sid: int, aid: str, req: SelectVersionRequest) -> dict:
+def select_version(
+    sid: int, aid: str, req: SelectVersionRequest
+) -> api_models.SelectVersionResponse:
     """#80 : choisit explicitement une version STT de manière réversible."""
     with db(True) as d:
         try:
-            return core.select_asset_version(
-                d, sid, aid, req.profile, req.text, req.force
+            return api_models.SelectVersionResponse(
+                **core.select_asset_version(d, sid, aid, req.profile, req.text, req.force)
             )
         except KeyError as e:
             raise HTTPException(404, str(e)) from None
