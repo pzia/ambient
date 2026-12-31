@@ -13,7 +13,7 @@ from pydantic import BaseModel, StrictBool
 
 from . import archive, audio, core, providers
 from .access import authorize
-from .config import Settings
+from .config import Settings, STTProfile
 from .diagnostics import doctor
 from .store import db, rows, settings
 
@@ -355,7 +355,7 @@ def control_job(jid: int, action: Literal["cancel", "retry"]) -> str:
 
 
 class ReprocessRequest(BaseModel):
-    profile: Literal["tiny", "nano", "2b"]
+    profile: STTProfile
 
 
 @app.post(P + "/assets/{aid}/reprocess")

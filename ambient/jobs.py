@@ -9,10 +9,12 @@ import subprocess as sp
 import tempfile
 import time
 import wave
+from pathlib import Path
 
 import psutil
 
 from . import latency, nano_group
+from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings
 
@@ -21,6 +23,9 @@ HASH = {
     "silero_vad.onnx": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
     "nano.gguf": "8371a9b6f043166d2775094de78bf070f949959abb5739be247c5300b8deb3b6",
     "2b.gguf": "1d20179c4e6a1025b88be8b688e0fd3889064d81e78ba035c5dc9d1e1a722960",
+    "turbo.bin": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    # TODO(#98) : renseigner l'empreinte du fichier small.bin réel.
+    "small.bin": "0" * 64,
 }
 
 
@@ -28,6 +33,13 @@ HASH = {
 def verified(path, mtime):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest() == HASH[path.name]
+
+
+def model_file(profile: str) -> str:
+    """Nom du fichier modèle pour un profil crispasr (#98)."""
+    if profile in ("small", "turbo"):
+        return profile + ".bin"
+    return profile + ".gguf"
 
 
 def available(profile, deep=False):
@@ -42,7 +54,9 @@ def available(profile, deep=False):
         except OSError:
             return False
     files = (
-        [m / "fr-de.tzf", m / "silero_vad.onnx"] if tiny else [m / (profile + ".gguf")]
+        [m / "fr-de.tzf", m / "silero_vad.onnx"]
+        if tiny
+        else [m / model_file(profile)]
     )
     return os.access(m / ("tiny" if tiny else "crispasr"), os.X_OK) and all(
         f.name in HASH
@@ -208,10 +222,11 @@ def infer(j, threads):
             cmd = [m / "tiny", m / "fr-de.tzf", m / "silero_vad.onnx", str(threads)]
         else:
             inp = tempfile.TemporaryFile()
+            whisper = profile in ("small", "turbo")
             cmd = [
                 m / "crispasr",
                 "-m",
-                m / (profile + ".gguf"),
+                m / model_file(profile),
                 "-l",
                 "fr",
                 "-t",
@@ -219,7 +234,8 @@ def infer(j, threads):
                 "-f",
                 audio,
                 "-otxt",
-                "-ojf" if profile == "nano" else "-oj",
+                # Les modèles Whisper (.bin) ne produisent que du texte (#98).
+                *([] if whisper else ["-ojf" if profile == "nano" else "-oj"]),
                 *nano_options,
                 "-of",
                 tmp + "/out",
@@ -271,13 +287,17 @@ def infer(j, threads):
                 # (_has_speech faux) reste une finale vide valide.
                 raise EmptyTranscript(events)
             return text, events
-        with open(tmp + "/out.txt") as result, open(tmp + "/out.json") as meta:
-            text = result.read().strip()
-            events = json.load(meta)["transcription"]
-            if profile == "nano":
-                for segment in events:
-                    segment["nano_mode"] = mode
+        text = Path(tmp + "/out.txt").read_text().strip()
+        if profile in ("small", "turbo"):
+            # Whisper (.bin) : texte seul, pas d.events word-level (#98).
+            events = [{"text": text, "words": []}] if text.strip() else []
             return text, events
+        with open(tmp + "/out.json") as meta:
+            events = json.load(meta)["transcription"]
+        if profile == "nano":
+            for segment in events:
+                segment["nano_mode"] = mode
+        return text, events
 
 
 def process_nano_group(group: list, threads: int) -> bool:
@@ -329,7 +349,7 @@ def step():
         }
     if not c.live:
         return False
-    for profile in ("tiny", "nano", "2b"):
+    for profile in PROFILES:
         if profile not in ready or profile not in c.profiles or not available(profile):
             continue
         if profile != "tiny" and admission(c.idle_seconds) != "OK":
@@ -478,7 +498,7 @@ def compare_engines(asset: str) -> dict:
     """
     with db() as d:
         results = {}
-        for profile in ("tiny", "nano", "2b"):
+        for profile in PROFILES:
             job = d.execute(
                 "select result,state from jobs where asset=? and profile=?",
                 (asset, profile),

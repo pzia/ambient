@@ -3,6 +3,7 @@ import shutil
 import sqlite3
 
 from . import archive, audio, jobs, latency, spool
+from .config import PROFILES
 from .store import db, rows, settings
 
 
@@ -33,7 +34,7 @@ def doctor(deep=False):
         record=c.record,
         live=c.live,
         streams=sum(0 <= audio.elapsed() - t < 4 for t in json.loads(r[0])) if r else 0,
-        models={p: jobs.available(p, deep) for p in ("tiny", "nano", "2b")},
+        models={p: jobs.available(p, deep) for p in PROFILES},
         tiny_empty=empty,
         latency_ms=timings,
         jobs=stats,

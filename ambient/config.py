@@ -3,6 +3,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 
+STTProfile = Literal["tiny", "nano", "2b", "small", "turbo"]
+PROFILES: tuple[STTProfile, ...] = ("tiny", "nano", "2b", "small", "turbo")
+
 
 @dataclass
 class AudioConfig:
@@ -23,7 +26,7 @@ class Settings(BaseModel):
     record: bool = False
     live: bool = True
     sources: list[str] = []
-    profiles: list[Literal["tiny", "nano", "2b"]] = ["tiny"]
+    profiles: list[STTProfile] = ["tiny"]
     nano_mode: Literal["verbatim", "clean"] = "verbatim"
     days: int = Field(default=7, ge=1, le=3650)
     idle_seconds: int = Field(default=15, ge=0, le=3600)

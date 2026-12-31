@@ -166,7 +166,9 @@
             "enum": [
               "tiny",
               "nano",
-              "2b"
+              "2b",
+              "small",
+              "turbo"
             ],
             "title": "Profile",
             "type": "string"
@@ -227,7 +229,9 @@
               "enum": [
                 "tiny",
                 "nano",
-                "2b"
+                "2b",
+                "small",
+                "turbo"
               ],
               "type": "string"
             },
