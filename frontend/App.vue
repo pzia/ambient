@@ -174,7 +174,9 @@ function draft(preserve = false) {
         : undefined,
     }),
   );
-  state.value = blocked ? "Conflit · brouillon conservé" : "En attente";
+  if (blocked) state.value = "Conflit · brouillon conservé";
+  else if (!navigator.onLine) state.value = "Hors ligne · nouvelle tentative";
+  else state.value = "En attente";
   clearTimeout(timer);
   timer = window.setTimeout(save, 300);
 }
