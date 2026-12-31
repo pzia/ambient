@@ -279,6 +279,67 @@ def collect_recent_logs(
     return [record for _, _, record in kept], manifest
 
 
+def device_aliases(parts, extra_names=()):
+    """Associe chaque nom de périphérique connu à un alias cohérent (#157).
+
+    Les noms sont collectés dans les pistes du diagnostic, les identifiants
+    ``track`` des journaux et les sources configurées ; l'alias est déterministe
+    (tri par nom) donc cohérent dans tout le rapport et entre exports.
+    """
+    names = set(extra_names)
+    for part in parts:
+        content = part.get("content")
+        if not isinstance(content, str):
+            continue
+        if part["name"] == "doctor.json":
+            try:
+                report = json.loads(content)
+            except ValueError:
+                continue
+            tracks = (report.get("capture") or {}).get("tracks") or {}
+            if isinstance(tracks, dict):
+                names.update(tracks)
+        elif part["name"] == "logs.jsonl":
+            for line in content.splitlines():
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                message = record.get("message")
+                if isinstance(message, dict):
+                    ids = message.get("ids")
+                    if isinstance(ids, dict) and isinstance(ids.get("track"), str):
+                        names.add(ids["track"])
+    return {name: f"piste-{i + 1}" for i, name in enumerate(sorted(names))}
+
+
+def anonymize_parts(parts, extra_names=()):
+    """Remplace les noms de périphériques par des alias dans les exports (#157).
+
+    Le diagnostic local (API, CLI doctor, base) conserve les vrais noms : seule
+    la frontière d'export est anonymisée. Le remplacement porte sur des jetons
+    JSON quotés exacts (clés et valeurs, y compris imbriquées) : le formatage
+    est préservé à l'octet près et un nom préfixe d'un autre ne corrompt rien.
+    """
+    aliases = device_aliases(parts, extra_names)
+    if not aliases:
+        return parts
+    anonymized = []
+    for part in parts:
+        part = dict(part)
+        content = part.get("content")
+        if isinstance(content, str):
+            for name, alias in aliases.items():
+                for quoted in {
+                    json.dumps(name, ensure_ascii=True),
+                    json.dumps(name, ensure_ascii=False),
+                }:
+                    content = content.replace(quoted, json.dumps(alias))
+            part["content"] = content
+        anonymized.append(part)
+    return anonymized
+
+
 def bundle_parts(deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
     """Collecte unique du bundle, partagée par les formats ZIP et texte (#136).
 
@@ -356,7 +417,9 @@ def bundle_parts(deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
             "error": logs_error,
         },
     ]
-    return parts, logs_manifest
+    with db() as d:
+        configured = list(settings(d).sources)
+    return anonymize_parts(parts, configured), logs_manifest
 
 
 def support_bundle(path, deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
