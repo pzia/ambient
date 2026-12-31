@@ -538,6 +538,51 @@ async function configure() {
 async function check() {
   health.value = await request("/status");
 }
+// #85 : indicateurs synthétiques de l'en-tête. Une métrique absente est
+// « indisponible », jamais zéro ou OK. Aucun texte privé n'est affiché.
+const statusBadges = computed(() => {
+  const h = health.value;
+  if (!h) return [{ key: "api", label: "API : indisponible", alert: true }];
+  const badges: { key: string; label: string; alert: boolean }[] = [];
+  const queue = (h.jobs || [])
+    .filter((j: any) => ["pending", "running"].includes(j.state))
+    .reduce((s: number, j: any) => s + j.count, 0);
+  badges.push({
+    key: "queue",
+    label: `File STT : ${queue} en cours`,
+    alert: queue > 0,
+  });
+  const lat = h.latency_ms || {};
+  const p95 = [lat.first_partial?.p95, lat.tiny_final?.p95].filter(
+    (v: any) => typeof v === "number",
+  );
+  badges.push({
+    key: "latency",
+    label: p95.length
+      ? `Retard STT p95 : ${Math.round(Math.max(...p95))} ms`
+      : "Retard STT : indisponible",
+    alert: false,
+  });
+  const pending = h.pending_clips ?? 0;
+  const tinyEmpty = h.tiny_empty ?? 0;
+  if (pending > 0 || tinyEmpty > 0) {
+    badges.push({
+      key: "alerts",
+      label: `Alertes : ${pending} extraits en attente, ${tinyEmpty} finales Tiny vides`,
+      alert: true,
+    });
+  }
+  badges.push({
+    key: "storage",
+    label: h.mounted ? "Stockage accessible" : "Volume déconnecté",
+    alert: !h.mounted,
+  });
+  return badges;
+});
+function openDiagnostics() {
+  panel.value = true;
+  advanced.value = true;
+}
 function toggleDecorations() {
   if (view && doc.value?.decorations) {
     setDecorations(view, doc.value.decorations, showDecorations.value);
@@ -698,6 +743,16 @@ onMounted(async () => {
       <span aria-live="polite">{{
         health ? health.streams + " flux actifs" : "Déconnecté"
       }}</span>
+      <button
+        v-for="b in statusBadges"
+        :key="b.key"
+        class="badge"
+        :class="{ alert: b.alert }"
+        :aria-label="b.label + ' — ouvrir le diagnostic détaillé'"
+        @click="openDiagnostics"
+      >
+        {{ b.label }}
+      </button>
       <label
         ><input
           type="checkbox"
@@ -1123,6 +1178,16 @@ select:focus-visible,
 .red {
   background: #aa2837;
   color: white;
+}
+.badge {
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 12px;
+}
+.badge.alert {
+  border-color: #aa2837;
+  color: #aa2837;
+  font-weight: 600;
 }
 main {
   display: flex;
