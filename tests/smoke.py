@@ -102,7 +102,12 @@ def main():
                     )
                     texts.append(Path(tmp, "result.txt").read_text())
                     continue
-                result = jobs.infer(j, 2)
+                try:
+                    result = jobs.infer(j, 2)
+                except jobs.EmptyTranscript:
+                    # Finale vide sur parole (#76) : compte comme clip vide,
+                    # ne fait pas planter le smoke.
+                    result = ("", [])
                 if result is None:
                     sys.exit("Préemption")
                 with store.db(True) as d:

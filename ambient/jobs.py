@@ -148,6 +148,31 @@ def add_decoder_noise(pcm: bytes, rms: float = DECODER_NOISE_RMS) -> bytes:
     return samples.tobytes()
 
 
+class EmptyTranscript(ValueError):
+    """Finale Tiny vide sur un extrait qui contient de la parole (#76).
+
+    Porte les événements partiels pour que l'appelant les préserve.
+    """
+
+    def __init__(self, events):
+        super().__init__("TINY.EMPTY_TRANSCRIPT")
+        self.events = events
+
+
+def _has_speech(pcm: bytes) -> bool:
+    """Détecte si le PCM contient au moins une trame voiced (RMS >= 180)."""
+    size = 640 * 2  # 40 ms à 16 kHz
+    for i in range(0, len(pcm) - size + 1, size):
+        samples = array.array("h")
+        samples.frombytes(pcm[i : i + size])
+        if not samples:
+            continue
+        rms = (sum(x * x for x in samples) / len(samples)) ** 0.5
+        if rms >= 180.0:
+            return True
+    return False
+
+
 def infer(j, threads):
     m = root() / "models"
     profile = j["profile"]
@@ -235,9 +260,17 @@ def infer(j, threads):
         if tiny:
             output.seek(0)
             events = [event for line in output for event in json.loads(line)]
-            return " ".join(
+            text = " ".join(
                 w["text"] for e in events if e["type"] == "commit" for w in e["words"]
-            ), events
+            )
+            if not text.strip() and _has_speech(pcm):
+                # Finale vide alors que l'extrait contient de la parole (#76) :
+                # ne pas valider comme un succès. Les partiels sont portés par
+                # l'exception pour être préservés ; la reprise est bornée par
+                # le compteur tries de step(). Un extrait réellement silencieux
+                # (_has_speech faux) reste une finale vide valide.
+                raise EmptyTranscript(events)
+            return text, events
         with open(tmp + "/out.txt") as result, open(tmp + "/out.json") as meta:
             text = result.read().strip()
             events = json.load(meta)["transcription"]
@@ -297,6 +330,20 @@ def step():
                         "update jobs set events=? where id=?",
                         (json.dumps(result[1]), j["id"]),
                     )
+        except EmptyTranscript as err:
+            with db(True) as d:
+                if acknowledge_cancel(d, j["id"]):
+                    return True
+                # Préserver les partiels pour diagnostic (#76), puis borner
+                # la reprise : failed après 2 tries comme les autres erreurs.
+                d.execute(
+                    "update jobs set events=? where id=?",
+                    (json.dumps(err.events), j["id"]),
+                )
+                d.execute(
+                    "update jobs set tries=tries+1,due=?,state=case when tries>=2 then 'failed' else 'pending' end where id=?",
+                    (time.time() + 10, j["id"]),
+                )
         except Exception:
             with db(True) as d:
                 if acknowledge_cancel(d, j["id"]):
