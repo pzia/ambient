@@ -175,6 +175,31 @@ def main():
         else:
             support_bundle(args[0], "--deep" in args, logs_window=window)
         return
+    if cmd == "compact":
+        from .compact import format_report, run
+
+        sid = None
+        apply = False
+        json_out = False
+        for arg in args:
+            if arg == "--apply":
+                apply = True
+            elif arg == "--json":
+                json_out = True
+            elif arg.isdigit():
+                sid = int(arg)
+            else:
+                sys.exit(f"Argument inconnu pour compact : {arg}")
+        report = run(sid=sid, apply=apply)
+        if json_out:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(format_report(report), end="")
+        if report.get("apply") == "refused":
+            sys.exit(2)
+        if report.get("aborted"):
+            sys.exit(3)
+        return
     if cmd == "mcp":
         from .agent import server
 
