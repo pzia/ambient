@@ -28,6 +28,11 @@ class SessionSummary(ResponseModel):
     created: float
 
 
+class SessionTitleResponse(ResponseModel):
+    id: int
+    title: str
+
+
 class Passage(ResponseModel):
     id: str
     source: str | None
