@@ -93,6 +93,13 @@ def make_sqlite_db(path: Path, schema_version: int = 1, with_table: bool = True)
         d.commit()
 
 
+def store_schema_sql() -> str:
+    text = (Path(__file__).parents[1] / "ambient" / "store.py").read_text()
+    start = text.index('d.executescript("""') + len('d.executescript("""')
+    end = text.index('""")', start)
+    return text[start:end]
+
+
 # ---------------------------------------------------------------------------
 # Tests : résolution de revision Git
 # ---------------------------------------------------------------------------
@@ -361,16 +368,15 @@ def test_get_user_version(tmp_path):
     assert update.get_user_version(db_path) == 2
 
 
-def test_run_schema_migrations_compatible(tmp_path):
-    """run_schema_migrations accepte des schémas identiques (user_version=1)."""
+def test_run_schema_migrations_identical(tmp_path):
+    """Un schéma identique ne déclenche aucune écriture de migration."""
     live_db = root() / "hot/db"
     make_sqlite_db(live_db, schema_version=1)
     source_db = tmp_path / "source.db"
     make_sqlite_db(source_db, schema_version=1)
     snapshot = tmp_path / "snapshot.db"
 
-    # Ne doit pas lever d'exception
-    update.run_schema_migrations(live_db, source_db, snapshot)
+    assert update.run_schema_migrations(live_db, source_db, snapshot) is False
     assert snapshot.is_file()
 
 
@@ -386,16 +392,125 @@ def test_run_schema_migrations_incompatible_version(tmp_path):
         update.run_schema_migrations(live_db, source_db, snapshot)
 
 
-def test_run_schema_migrations_different_schema(tmp_path):
-    """run_schema_migrations refuse les schémas différents."""
+def test_run_schema_migrations_additive_table_preserves_data(tmp_path):
+    """Une table additive est migrée sans toucher aux données existantes."""
+    live_db = root() / "hot/db"
+    make_sqlite_db(live_db, schema_version=1)
+    source_db = tmp_path / "source.db"
+    make_sqlite_db(source_db, schema_version=1)
+    with sqlite3.connect(source_db) as d:
+        d.execute("create table job_versions(id integer primary key,result text)")
+    snapshot = tmp_path / "snapshot.db"
+
+    assert update.run_schema_migrations(live_db, source_db, snapshot) is True
+    assert update.compare_schemas(live_db, source_db)
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select count(*) from sessions").fetchone()[0] == 1
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+    with sqlite3.connect(snapshot) as d:
+        assert d.execute(
+            "select count(*) from sqlite_master where name='job_versions'"
+        ).fetchone()[0] == 0
+
+
+def test_run_schema_migrations_current_store_additions(tmp_path):
+    """Le cas #142 migre les trois tables réelles et reste idempotent."""
+    additions = {"job_versions", "speaker_profiles", "speaker_assignments"}
+    old_schema = "\n".join(
+        line
+        for line in store_schema_sql().splitlines()
+        if not any(name in line for name in additions)
+    )
+    live_db = tmp_path / "live.db"
+    source_db = tmp_path / "source.db"
+    with sqlite3.connect(live_db) as d:
+        d.executescript(old_schema)
+        d.execute("insert into sessions(id,title) values(1,'Test')")
+    with sqlite3.connect(source_db) as d:
+        d.executescript(store_schema_sql())
+
+    snapshot = tmp_path / "snapshot.db"
+    assert update.run_schema_migrations(live_db, source_db, snapshot) is True
+    assert update.compare_schemas(live_db, source_db)
+    assert update.run_schema_migrations(
+        live_db, source_db, tmp_path / "snapshot-2.db"
+    ) is False
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+
+
+def test_run_schema_migrations_additive_index(tmp_path):
+    """Un index additif est créé après les tables manquantes."""
+    live_db = root() / "hot/db"
+    make_sqlite_db(live_db, schema_version=1)
+    source_db = tmp_path / "source.db"
+    make_sqlite_db(source_db, schema_version=1)
+    with sqlite3.connect(source_db) as d:
+        d.execute("create index sessions_title on sessions(title)")
+
+    assert update.run_schema_migrations(
+        live_db, source_db, tmp_path / "snapshot.db"
+    ) is True
+    assert update.compare_schemas(live_db, source_db)
+
+
+def test_run_schema_migrations_modified_object_refused(tmp_path):
+    """Une modification d'une table existante est refusée sans écriture."""
+    live_db = root() / "hot/db"
+    make_sqlite_db(live_db, schema_version=1)
+    source_db = tmp_path / "source.db"
+    make_sqlite_db(source_db, schema_version=1)
+    with sqlite3.connect(source_db) as d:
+        d.execute("alter table sessions add column body text")
+    snapshot = tmp_path / "snapshot.db"
+
+    with pytest.raises(RuntimeError, match="Modification du schéma refusée"):
+        update.run_schema_migrations(live_db, source_db, snapshot)
+    assert update.compare_schemas(live_db, snapshot)
+
+
+def test_run_schema_migrations_removed_object_refused(tmp_path):
+    """La disparition d'un objet live dans la source est refusée."""
     live_db = root() / "hot/db"
     make_sqlite_db(live_db, schema_version=1, with_table=True)
     source_db = tmp_path / "source.db"
     make_sqlite_db(source_db, schema_version=1, with_table=False)
-    snapshot = tmp_path / "snapshot.db"
 
-    with pytest.raises(RuntimeError, match="Schéma différent"):
-        update.run_schema_migrations(live_db, source_db, snapshot)
+    with pytest.raises(RuntimeError, match="Objet live absent de la source"):
+        update.run_schema_migrations(live_db, source_db, tmp_path / "snapshot.db")
+
+
+def test_run_schema_migrations_unsupported_addition_refused(tmp_path):
+    """Les vues et autres objets non tables/index sont refusés."""
+    live_db = root() / "hot/db"
+    make_sqlite_db(live_db, schema_version=1)
+    source_db = tmp_path / "source.db"
+    make_sqlite_db(source_db, schema_version=1)
+    with sqlite3.connect(source_db) as d:
+        d.execute("create view session_titles as select title from sessions")
+
+    with pytest.raises(RuntimeError, match="Ajout de schéma non supporté"):
+        update.run_schema_migrations(live_db, source_db, tmp_path / "snapshot.db")
+
+
+def test_run_schema_migrations_rolls_back_on_error(tmp_path, monkeypatch):
+    """Une erreur pendant les DDL annule toute la transaction."""
+    live_db = root() / "hot/db"
+    make_sqlite_db(live_db, schema_version=1)
+    source_db = tmp_path / "source.db"
+    make_sqlite_db(source_db, schema_version=1)
+    monkeypatch.setattr(
+        update,
+        "additive_schema_statements",
+        lambda *_: ["create table added(id integer primary key)", "invalid sql"],
+    )
+
+    with pytest.raises(sqlite3.OperationalError):
+        update.run_schema_migrations(live_db, source_db, tmp_path / "snapshot.db")
+    with sqlite3.connect(live_db) as d:
+        assert d.execute(
+            "select count(*) from sqlite_master where name='added'"
+        ).fetchone()[0] == 0
 
 
 # ---------------------------------------------------------------------------

@@ -25,9 +25,10 @@ Tables principales :
 ## Contraintes critiques
 
 - **user_version doit rester à 1** : l'updater (`ambient/update.py`) refuse toute version différente
-- **Schéma identique** entre ancienne et nouvelle release : l'updater compare `sqlite_master`
+- **Schéma identique après migration** : l'updater compare `sqlite_master` et n'automatise que les ajouts de tables et d'index
+- Toute modification, suppression, vue, trigger ou table virtuelle nouvelle reste refusée sans migration explicite
 - Pour ajouter des données sans changer le schéma : utiliser la table `runtime` en JSON
-- Migrations transactionnelles, réversibles, testées
+- Migrations transactionnelles, rétrocompatibles, testées ; snapshot avant écriture
 - Connexions avec WAL, foreign keys, transactions courtes
 
 ## Repositories
