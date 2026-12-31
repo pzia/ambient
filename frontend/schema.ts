@@ -990,6 +990,7 @@ export interface components {
             heavy_admission: "POWER_OR_LOAD" | "IDLE_UNAVAILABLE" | "DESKTOP_ACTIVE" | "OK" | "RESOURCE_BUDGET";
             /** Integrity */
             integrity: string;
+            job_errors?: components["schemas"]["JobErrors"] | null;
             /** Jobs */
             jobs: components["schemas"]["JobCount"][];
             latency_ms: components["schemas"]["LatencySummaries"];
@@ -1238,6 +1239,45 @@ export interface components {
              * @enum {string}
              */
             state: "pending" | "running" | "completed" | "cancelling" | "cancelled" | "failed";
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * JobErrors
+         * @description #137 : compteurs par code stable, dernier événement, tries des échecs.
+         *
+         *     ``by_code`` compte les événements d'erreur (retries et échecs terminaux,
+         *     comme le journal) depuis l'activation de l'instrumentation ; ``failed_tries``
+         *     est la distribution des ``tries`` des jobs en état failed (base courante).
+         */
+        JobErrors: {
+            /** By Code */
+            by_code?: {
+                [key: string]: number;
+            };
+            /** Failed Tries */
+            failed_tries?: {
+                [key: string]: number;
+            };
+            last?: components["schemas"]["JobLastError"] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * JobLastError
+         * @description #137 : dernier événement d'erreur de job (borné, sans texte ni chemin).
+         */
+        JobLastError: {
+            /** At */
+            at: number;
+            /** Attempt */
+            attempt: number;
+            /** Code */
+            code: string;
+            /** Job */
+            job: number;
+            /** Profile */
+            profile: string;
         } & {
             [key: string]: unknown;
         };

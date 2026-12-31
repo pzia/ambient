@@ -30,6 +30,27 @@ def doctor(deep=False):
         failed = d.execute(
             "select count(*) from jobs where state='failed'"
         ).fetchone()[0]
+        # #137 (suite de #147) : codes d'erreur stables persistés dans runtime
+        # par jobs._record_error — le journal JSONL seul est éphémère.
+        error_counts = {}
+        for rec in rows(
+            d, "select key,value from runtime where key like 'job-error-count:%'"
+        ):
+            try:
+                error_counts[rec["key"][len("job-error-count:") :]] = int(rec["value"])
+            except (TypeError, ValueError):
+                continue
+        last_error_row = d.execute(
+            "select value from runtime where key='job-last-error'"
+        ).fetchone()
+        failed_tries = {
+            str(r["tries"]): r["n"]
+            for r in rows(
+                d,
+                "select tries,count(*) as n from jobs where state='failed'"
+                " group by tries",
+            )
+        }
         # #103 : purges bloquées par protection du seul exemplaire local.
         blocked = d.execute(
             "select value from runtime where key='purge:blocked'"
@@ -39,6 +60,10 @@ def doctor(deep=False):
             "pragma quick_check" if deep else "select 'unchecked'"
         ).fetchone()[0]
     now = time.time()
+    try:
+        last_error = json.loads(last_error_row[0]) if last_error_row else None
+    except ValueError:
+        last_error = None
     streams = (
         sum(
             0 <= audio.elapsed() - t < CAPTURE_FRAME_WINDOW_S
@@ -125,6 +150,11 @@ def doctor(deep=False):
         capture=capture_stats,  # #96 : compteurs frames/tracks/écritures
         capture_assessment=assessment,  # #96 : silence/dégradé/échec STT
         capture_sources=capture_sources or None,  # #175 : statut par source
+        job_errors={  # #137 : codes stables, dernier événement, tries des échecs
+            "by_code": error_counts,
+            "last": last_error,
+            "failed_tries": failed_tries,
+        },
         backlog_seconds=jobs.backlog_seconds(),  # #92 : file d'attente STT
         suggested_profiles=jobs.suggest_profiles(),  # #92 : profils bornés proposés
         space=audio.room(),
