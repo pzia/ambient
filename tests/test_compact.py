@@ -148,7 +148,8 @@ def test_apply_creates_verified_snapshot_and_refuses():
     make_chain(sid)
     before = ops_count(sid)
     report = compact.run(sid=sid, apply=True)
-    assert report["apply"] == "refused"
+    assert report["apply"] is True
+    assert report["apply_refused"] is True
     assert "preuve d'équivalence" in report["refusal"]
     snapshot = report["snapshot"]
     assert snapshot.endswith(".db")
@@ -156,6 +157,18 @@ def test_apply_creates_verified_snapshot_and_refuses():
         assert snap.execute("pragma quick_check").fetchone()[0] == "ok"
         assert snap.execute("select count(*) from ops").fetchone()[0] == before
     assert ops_count(sid) == before
+
+
+def test_snapshot_path_never_collides():
+    from datetime import datetime
+
+    now = datetime(2026, 1, 2, 3, 4, 5, 6)
+    first = compact._snapshot_path(now)
+    first.parent.mkdir(parents=True, exist_ok=True)
+    first.touch()
+    second = compact._snapshot_path(now)
+    assert second != first
+    assert second.name.endswith("-1.db")
 
 
 def test_format_report_and_json_shape():

@@ -179,23 +179,23 @@ def main():
         from .compact import format_report, run
 
         sid = None
-        apply = False
+        apply_requested = False
         json_out = False
         for arg in args:
             if arg == "--apply":
-                apply = True
+                apply_requested = True
             elif arg == "--json":
                 json_out = True
             elif arg.isdigit():
                 sid = int(arg)
             else:
                 sys.exit(f"Argument inconnu pour compact : {arg}")
-        report = run(sid=sid, apply=apply)
+        report = run(sid=sid, apply=apply_requested)
         if json_out:
             print(json.dumps(report, indent=2, ensure_ascii=False))
         else:
             print(format_report(report), end="")
-        if report.get("apply") == "refused":
+        if report.get("apply_refused"):
             sys.exit(2)
         if report.get("aborted"):
             sys.exit(3)

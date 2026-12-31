@@ -12,8 +12,10 @@ tant que la preuve d'équivalence n'existe pas.
 
 import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 
+from .core import Edit, anchors
 from .store import db, root, rows
 
 INTEGRITY_OK = "ok"
@@ -25,13 +27,31 @@ def _quick_check(d) -> str:
     return d.execute("pragma quick_check").fetchone()[0]
 
 
+def _snapshot_path(now=None) -> Path:
+    """Chemin de snapshot unique, même pour deux exécutions rapprochées."""
+    stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M%S-%f")
+    base = root() / "backups" / "compact"
+    dest = base / f"compact-{stamp}.db"
+    n = 1
+    while dest.exists():
+        dest = base / f"compact-{stamp}-{n}.db"
+        n += 1
+    return dest
+
+
 def snapshot_verified(dest: Path) -> Path:
     """Snapshot SQLite cohérent puis vérifié (intégrité + contenu) (#39)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     source = root() / "hot/db"
     with sqlite3.connect(source) as src, sqlite3.connect(dest) as snap:
         src.backup(snap)
-    tables = ("sessions", "ops", "assets", "jobs", "runtime")
+        tables = [
+            r[0]
+            for r in src.execute(
+                "select name from sqlite_master where type='table'"
+                " and name not like 'sqlite_%'"
+            )
+        ]
     with sqlite3.connect(dest) as snap:
         integrity = snap.execute("pragma quick_check").fetchone()[0]
         if integrity != INTEGRITY_OK:
@@ -99,7 +119,6 @@ def analyze_session(d, sid: int) -> dict:
         r["key"][len("edit-request:") :]
         for r in rows(d, "select key from runtime where key like 'edit-request:%'")
     }
-    from .core import Edit, anchors
 
     spans = anchors(d, sid)
     chains = []
@@ -148,7 +167,7 @@ def analyze_session(d, sid: int) -> dict:
     return {"sid": sid, "chains": chains}
 
 
-def run(sid=None, apply=False, json_out=False) -> dict:
+def run(sid=None, apply=False) -> dict:
     """Exécute la simulation (ou prépare --apply sans supprimer) (#39, phase 1)."""
     started = time.monotonic()
     report = {"phase": 1, "apply": bool(apply), "sid": sid}
@@ -185,10 +204,9 @@ def run(sid=None, apply=False, json_out=False) -> dict:
         "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
     }
     if apply:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        dest = root() / "backups" / "compact" / f"compact-{stamp}.db"
+        dest = _snapshot_path()
         report["snapshot"] = str(snapshot_verified(dest))
-        report["apply"] = "refused"
+        report["apply_refused"] = True
         report["refusal"] = (
             "Phase 2 requise : preuve d'équivalence du rejeu (ancres, rebase, "
             "idempotence par oid) avant toute suppression — voir ADR-0039. "
