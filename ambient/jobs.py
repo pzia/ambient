@@ -24,8 +24,7 @@ HASH = {
     "nano.gguf": "8371a9b6f043166d2775094de78bf070f949959abb5739be247c5300b8deb3b6",
     "2b.gguf": "1d20179c4e6a1025b88be8b688e0fd3889064d81e78ba035c5dc9d1e1a722960",
     "turbo.bin": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-    # TODO(#98) : renseigner l'empreinte du fichier small.bin réel.
-    "small.bin": "0" * 64,
+    "small.bin": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
 }
 
 
