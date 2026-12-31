@@ -7,6 +7,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
@@ -20,6 +21,41 @@ from .store import db, rows, settings
 app = FastAPI(version="2.0.0-alpha.3", title="Ambient")
 P = "/api/v1"
 URL = "http://127.0.0.1:8765"
+
+# #96 : schéma d'erreur REST uniforme et typé. Les codes sont stables.
+ERROR_CODES = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    409: "CONFLICT",
+    413: "PAYLOAD_TOO_LARGE",
+    415: "UNSUPPORTED_MEDIA_TYPE",
+    422: "VALIDATION_ERROR",
+    500: "INTERNAL",
+}
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    id: str | None = None
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorDetail
+
+
+def error_response(request: Request, status: int, message: str) -> JSONResponse:
+    """Réponse d'erreur uniforme ; jamais de secret dans le message."""
+    rid = getattr(request.state, "request_id", None)
+    body = ErrorResponse(
+        error=ErrorDetail(
+            code=ERROR_CODES.get(status, "HTTP_ERROR"), message=message, id=rid
+        )
+    )
+    return JSONResponse(body.model_dump(exclude_none=True), status)
 
 
 class ImportLimit:
@@ -50,14 +86,15 @@ app.add_middleware(ImportLimit)
 @app.middleware("http")
 async def guard(req: Request, next_call):
     rid = uuid.uuid4().hex
+    req.state.request_id = rid
     if req.headers.get("host") != URL[7:] or req.headers.get("origin", URL) != URL:
-        return JSONResponse({}, 403)
+        return error_response(req, 403, "Accès refusé")
     if req.url.path.startswith(P):
         code = authorize(
             req.method, req.url.path[len(P) :], req.headers.get("authorization", "")
         )
         if code != 200:
-            return JSONResponse({}, code)
+            return error_response(req, code, "Authentification refusée")
     try:
         r = await next_call(req)
     except Exception as exc:
@@ -72,7 +109,7 @@ async def guard(req: Request, next_call):
             method=req.method,
             route=req.url.path,
         )
-        return JSONResponse({"id": rid}, 500)
+        return error_response(req, 500, "Erreur interne")
     r.headers.update(
         {
             "Cache-Control": "no-store",
@@ -85,14 +122,22 @@ async def guard(req: Request, next_call):
     return r
 
 
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, exc: HTTPException):
+    detail = exc.detail if isinstance(exc.detail, str) else None
+    response = error_response(request, exc.status_code, detail or "Erreur HTTP")
+    response.headers.update(exc.headers or {})
+    return response
+
+
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
-    return JSONResponse({"error": "Paramètres invalides"}, 422)
+    return error_response(request, 422, "Paramètres invalides")
 
 
 @app.exception_handler(KeyError)
 async def missing(request, exc):
-    return JSONResponse({}, 404)
+    return error_response(request, 404, "Ressource introuvable")
 
 
 @app.get(P + "/status")
@@ -482,6 +527,44 @@ def external(sid: int, aid: str) -> bool:
         providers.enqueue(d, sid, aid)
     return True
 
+
+# #96 : documente les réponses d'erreur typées dans le contrat OpenAPI.
+# Aligne le contrat sur le runtime (handlers ci-dessus) ; les ajouts de codes
+# sont additifs et passent deploy/compare_contract.py.
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+    raw = ErrorResponse.model_json_schema(ref_template="#/components/schemas/{model}")
+    components = schema.setdefault("components", {}).setdefault("schemas", {})
+    for name, sub in raw.pop("$defs", {}).items():
+        components[name] = sub
+    components["ErrorResponse"] = raw
+    content = {
+        "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"}
+        }
+    }
+    labels = {
+        "401": "Non authentifié",
+        "403": "Accès refusé",
+        "404": "Ressource introuvable",
+        "409": "Conflit",
+        "422": "Paramètres invalides",
+        "500": "Erreur interne",
+    }
+    for path_item in schema["paths"].values():
+        for operation in path_item.values():
+            if not isinstance(operation, dict):
+                continue
+            responses = operation.setdefault("responses", {})
+            for code, label in labels.items():
+                responses[code] = {"description": label, "content": content}
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi  # type: ignore[method-assign]
 
 dist = Path(__file__).resolve().parents[1] / "frontend/dist"
 if dist.exists():
