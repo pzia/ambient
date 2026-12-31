@@ -783,10 +783,14 @@ def split(d, sid, pos):
     for asset_id, span in spans.items():
         if span and span[0] >= pos:
             d.execute("update assets set sid=? where id=?", (new_sid, asset_id))
-    # Réassigne les jobs
+    # #150 : les jobs restent liés à leur asset par identifiant ; la session
+    # d'un job est dérivée de assets.sid. Tout réassigner les jobs vers le
+    # premier asset de la nouvelle session corromprait leur liaison
+    # (unicité asset,profile violée ou travaux sur le mauvais extrait).
+    # Les assignments locuteurs lient sid ET asset : leur sid suit l'asset.
     d.execute(
-        "update jobs set asset=(select id from assets where sid=?) where asset in (select id from assets where sid=?)",
-        (new_sid, sid),
+        "update speaker_assignments set sid=? where asset in (select id from assets where sid=?)",
+        (new_sid, new_sid),
     )
     # Marque le split dans runtime (audit)
     d.execute(
