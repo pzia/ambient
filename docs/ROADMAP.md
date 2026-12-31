@@ -54,7 +54,7 @@ Les issues GitHub sont le backlog actif. Cette section est un index de lecture s
 
 - [#89](https://github.com/pzia/ambient/issues/89) : validation matérielle Ubuntu 26.04 et reprises après incidents (nécessite le poste cible)
 - [#92](https://github.com/pzia/ambient/issues/92) : calibration automatique des budgets CPU/RAM et de la préemption
-- [#96](https://github.com/pzia/ambient/issues/96) : supervision, journalisation et typage REST
+- [#96](https://github.com/pzia/ambient/issues/96) : supervision, journalisation et typage REST ([ADR et modèles de réponses](ADR-0096-rest-response-models.md))
 - [#107](https://github.com/pzia/ambient/issues/107) : isolation des moteurs STT et de leurs workers persistants (partiellement livré via #109 ; reste l'isolement Parakeet en processus dédié et le budget global)
 - [#108](https://github.com/pzia/ambient/issues/108) : timeline et réconciliation d'une conversation multi-sources ([ADR et prototype vertical](ADR-0108-timeline-reconciliation.md))
 - [#113](https://github.com/pzia/ambient/issues/113) : édition dans la même session pendant la transcription en direct

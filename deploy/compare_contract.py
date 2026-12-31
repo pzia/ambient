@@ -53,10 +53,82 @@ def get_response_codes(operation: dict) -> set:
     return set(responses.keys())
 
 
-def compare_schemas(old: Any, new: Any, path: str, changes: list) -> None:
+def resolve_schema(schema: Any, root: dict | None) -> Any:
+    seen = set()
+    while isinstance(schema, dict) and isinstance(root, dict):
+        ref = schema.get("$ref")
+        if (
+            not isinstance(ref, str)
+            or not ref.startswith("#/")
+            or ref in seen
+        ):
+            break
+        seen.add(ref)
+        target = root
+        for part in ref[2:].split("/"):
+            key = part.replace("~1", "/").replace("~0", "~")
+            if not isinstance(target, dict) or key not in target:
+                return schema
+            target = target[key]
+        schema = target
+    return schema
+
+
+def is_typed_object(schema: Any, root: dict | None) -> bool:
+    resolved = resolve_schema(schema, root)
+    return (
+        isinstance(resolved, dict)
+        and resolved.get("type") == "object"
+        and bool(resolved.get("properties"))
+    )
+
+
+def is_generic_response_refinement(old: Any, new: Any, root: dict | None) -> bool:
+    if (
+        not isinstance(old, dict)
+        or old.get("type") != "object"
+        or old.get("additionalProperties") is not True
+        or old.get("properties")
+    ):
+        return False
+    resolved = resolve_schema(new, root)
+    if is_typed_object(resolved, root):
+        return True
+    if not isinstance(resolved, dict):
+        return False
+    variants = resolved.get("oneOf", resolved.get("anyOf", []))
+    return bool(variants) and all(is_typed_object(v, root) for v in variants)
+
+
+def is_streaming_documentation_correction(old: dict, new: dict) -> bool:
+    old_content = old.get("content", {})
+    new_content = new.get("content", {})
+    if set(old_content) != {"application/json"}:
+        return False
+    if old_content["application/json"].get("schema") != {}:
+        return False
+    new_mimes = set(new_content)
+    return bool(new_mimes) and all(
+        mime == "text/event-stream" or mime.startswith("audio/")
+        for mime in new_mimes
+    )
+
+
+def compare_schemas(
+    old: Any,
+    new: Any,
+    path: str,
+    changes: list,
+    response: bool = False,
+    new_root: dict | None = None,
+) -> None:
     """Compare deux schemas et détecte les ruptures."""
     if old == new:
         return
+    if response and is_generic_response_refinement(old, new, new_root):
+        return
+    if response:
+        new = resolve_schema(new, new_root)
     if not isinstance(old, dict) or not isinstance(new, dict):
         # Type changé = rupture potentielle
         if old != new:
@@ -68,7 +140,12 @@ def compare_schemas(old: Any, new: Any, path: str, changes: list) -> None:
     for key in ("items", "additionalProperties"):
         if key in old or key in new:
             compare_schemas(
-                old.get(key, {}), new.get(key, {}), f"{path}.{key}", changes
+                old.get(key, {}),
+                new.get(key, {}),
+                f"{path}.{key}",
+                changes,
+                response,
+                new_root,
             )
     # Propriétés supprimées
     old_props = old.get("properties", {})
@@ -93,7 +170,12 @@ def compare_schemas(old: Any, new: Any, path: str, changes: list) -> None:
     for prop in old_props:
         if prop in new_props:
             compare_schemas(
-                old_props[prop], new_props[prop], f"{path}.{prop}", changes
+                old_props[prop],
+                new_props[prop],
+                f"{path}.{prop}",
+                changes,
+                response,
+                new_root,
             )
 
 
@@ -163,6 +245,10 @@ def compare_contracts(old_spec: dict, new_spec: dict) -> list[BreakingChange]:
                 new_resp = new_responses.get(code, {})
                 old_content = old_resp.get("content", {})
                 new_content = new_resp.get("content", {})
+                if code == "200" and is_streaming_documentation_correction(
+                    old_resp, new_resp
+                ):
+                    continue
                 for mime in old_content:
                     if mime not in new_content:
                         changes.append(
@@ -178,6 +264,8 @@ def compare_contracts(old_spec: dict, new_spec: dict) -> list[BreakingChange]:
                         new_content[mime].get("schema", {}),
                         f"{op_path} response {code} {mime}",
                         changes,
+                        response=True,
+                        new_root=new_spec,
                     )
 
     return changes
