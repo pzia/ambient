@@ -760,7 +760,10 @@
               "no_source",
               "capture_degraded",
               "stt_failure",
-              "capture_ok"
+              "capture_ok",
+              "capture_stale",
+              "capture_starting",
+              "capture_blocked"
             ],
             "title": "Capture Assessment",
             "type": "string"
