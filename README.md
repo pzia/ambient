@@ -32,7 +32,8 @@ Depuis les sources ou l’archive, installer explicitement les profils souhaité
 
 ```bash
 ./deploy/tiny.sh
-./deploy/cohere.sh --2b  # omettre --2b pour Nano seul
+# Facultatif, pour consolider les extraits sur secteur
+./deploy/cohere.sh  # ajouter --2b pour installer aussi le modèle 2B
 ambient doctor --deep --json
 ```
 
@@ -41,6 +42,14 @@ Dans **Réglages**, sélectionner une ou plusieurs entrées PipeWire, dont éven
 Dans **Audio et versions**, annuler un travail en attente ou en cours, ou relancer un échec ou une annulation. Le modèle doit être installé et activé. Un travail annulé conserve son audio et peut donc occuper du disque jusqu’à sa relance. Une version terminée reste immuable.
 
 Par défaut, Nano et 2B attendent 15 secondes d’inactivité GNOME. Si le compteur est inaccessible, le diagnostic indique `IDLE_UNAVAILABLE`. Régler le délai à zéro pour désactiver ce seul contrôle. Les conditions d’alimentation, de CPU et de mémoire restent applicables.
+
+#### Consolider avec Cohere Nano (facultatif, Linux x86-64)
+
+Tiny est le seul profil actif par défaut. Après installation de Nano, vérifier que `ambient doctor --deep --json` indique `models.nano` à `true`. Dans **Réglages → Modèles CPU**, conserver **tiny** pour les partiels en direct, cocher **Cohere Nano** puis choisir **Transcription Nano → Mot à mot** (`verbatim`, par défaut, conserve les hésitations) ou **Nettoyée** (`clean`, réduit les répétitions et hésitations). Laisser **Transcription en direct** activée et cliquer sur **Appliquer** avant l’import ou la capture.
+
+Nano traite les extraits finalisés localement sur CPU, sans envoyer l’audio à un service externe. Le mode choisi s’applique au démarrage du travail, sans relancer les travaux terminés. Les horodatages par mot sont des estimations relatives à chaque extrait. En cas de sortie vide, le travail est réessayé puis signalé en échec après trois tentatives. Vérifier l’extrait dans **Audio et versions** avant de le relancer. Pour revenir à Tiny seul, décocher Nano et 2B et appliquer. Les résultats existants sont conservés et les travaux Nano en attente restent suspendus.
+
+Le [script d’installation](deploy/cohere.sh) vérifie les empreintes SHA-256 du moteur [CrispASR v0.8.61](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.61) (MIT et notices tierces fournies) et des poids [Cohere Transcribe 2 Nano, conversion cstr GGUF Q4_K](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/tree/e6ea048e799a67d0d41085ccb48d72f34a6aaecb) (Apache-2.0). Seule l’installation nécessite de télécharger ces fichiers.
 
 ### Exploitation
 

@@ -335,6 +335,9 @@ async function configure() {
         ...(await request("/settings")),
         sources: cfg.value.sources,
         profiles: cfg.value.profiles,
+        ...(cfg.value.profiles.includes("nano")
+          ? { nano_mode: cfg.value.nano_mode }
+          : {}),
         live: cfg.value.live,
       };
   const { error } = await client.PUT("/api/v1/settings", { body });
@@ -731,9 +734,24 @@ onMounted(async () => {
         <p v-if="!devices.sources.length">Aucune source PipeWire</p>
         <h3>Modèles CPU</h3>
         <label v-for="p in ['tiny', 'nano', '2b']"
-          ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{ p }} ·
-          {{ health?.models[p] ? "détecté" : "indisponible" }}</label
+          ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{
+            p === "nano" ? "Cohere Nano" : p
+          }}
+          · {{ health?.models[p] ? "détecté" : "indisponible" }}</label
         >
+        <template v-if="cfg.profiles.includes('nano')">
+          <label
+            >Transcription Nano
+            <select v-model="cfg.nano_mode">
+              <option value="verbatim">Mot à mot</option>
+              <option value="clean">Nettoyée</option>
+            </select>
+          </label>
+          <small
+            >Le mode nettoyé réduit les hésitations et les répétitions. Nano
+            traite les extraits sur secteur.</small
+          >
+        </template>
       </div>
       <div id="advanced-options" class="options" v-show="advanced">
         <h3>Diagnostic</h3>
