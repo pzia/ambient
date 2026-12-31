@@ -132,6 +132,14 @@ def infer(j, threads):
     if hashlib.sha256(audio.read_bytes()).hexdigest() != j["sha"]:
         raise ValueError
     tiny = profile == "tiny"
+    env = None
+    nano_options = []
+    if profile == "nano":
+        with db() as d:
+            mode = settings(d).nano_mode
+        nano_options = ["--transcript-mode", mode]
+        # CrispASR also uses OpenBLAS, which otherwise creates its own pool.
+        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS=str(threads))
     # Hashing a large file may have taken seconds. Recheck before spawn.
     if should_yield(j):
         return None
@@ -160,7 +168,8 @@ def infer(j, threads):
                 "-f",
                 audio,
                 "-otxt",
-                "-oj",
+                "-ojf" if profile == "nano" else "-oj",
+                *nano_options,
                 "-of",
                 tmp + "/out",
                 "--no-gpu",
@@ -181,6 +190,7 @@ def infer(j, threads):
                 stdin=inp,
                 stdout=output,
                 stderr=sp.DEVNULL,
+                env=env,
             ) as p,
         ):
             deadline = time.monotonic() + 180
@@ -203,7 +213,12 @@ def infer(j, threads):
                 w["text"] for e in events if e["type"] == "commit" for w in e["words"]
             ), events
         with open(tmp + "/out.txt") as result, open(tmp + "/out.json") as meta:
-            return result.read().strip(), json.load(meta)["transcription"]
+            text = result.read().strip()
+            events = json.load(meta)["transcription"]
+            if profile == "nano":
+                for segment in events:
+                    segment["nano_mode"] = mode
+            return text, events
 
 
 def step():
@@ -242,6 +257,13 @@ def step():
                         (j["id"],),
                     )
                 else:
+                    # Keep empty outputs measurable in infer(), but never
+                    # publish one as a successful Nano consolidation.
+                    if profile == "nano" and (
+                        not result[0].strip()
+                        or not any(segment["text"].strip() for segment in result[1])
+                    ):
+                        raise ValueError("NANO.EMPTY_TRANSCRIPT")
                     finish(d, j, result[0])
                     if profile == "tiny":
                         latency.final(d, j["asset"], result[0])

@@ -210,6 +210,15 @@
             "title": "Live",
             "type": "boolean"
           },
+          "nano_mode": {
+            "default": "verbatim",
+            "enum": [
+              "verbatim",
+              "clean"
+            ],
+            "title": "Nano Mode",
+            "type": "string"
+          },
           "profiles": {
             "default": [
               "tiny"

@@ -332,7 +332,7 @@ def test_activity_preemption_and_resume(monkeypatch):
             0,
         )
         assert not core.session(d, sid)["body"]
-    monkeypatch.setattr(jobs, "infer", lambda *args: ("repris", []))
+    monkeypatch.setattr(jobs, "infer", lambda *args: ("repris", [{"text": "repris"}]))
     assert jobs.step()
     with store.db() as d:
         assert core.session(d, sid)["body"] == "repris"

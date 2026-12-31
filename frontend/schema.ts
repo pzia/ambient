@@ -618,6 +618,12 @@ export interface components {
              */
             live: boolean;
             /**
+             * Nano Mode
+             * @default verbatim
+             * @enum {string}
+             */
+            nano_mode: "verbatim" | "clean";
+            /**
              * Profiles
              * @default [
              *       "tiny"
