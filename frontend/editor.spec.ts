@@ -1,7 +1,7 @@
 import { test, expect, chromium } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 test("correction, concurrence, Unicode, undo et reprise", async () => {
-  test.setTimeout(60000);
+  test.setTimeout(120000);
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM || undefined,
   });
@@ -14,10 +14,16 @@ test("correction, concurrence, Unicode, undo et reprise", async () => {
   });
   const url = "http://127.0.0.1:8765";
   const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
-  const get = async () =>
+  const get = async (id = 1) =>
     await (
-      await page.request.get(url + "/api/v1/sessions/1", { headers: auth })
+      await page.request.get(url + "/api/v1/sessions/" + id, { headers: auth })
     ).json();
+  const activeId = async () =>
+    Number(
+      await page
+        .locator("aside button.active")
+        .evaluate((el) => el.firstChild?.textContent?.match(/·\s*(\d+)/)?.[1]),
+    );
   await page.goto(url + "/#" + process.env.TEST_TOKEN);
   await page.getByRole("button", { name: "Réglages" }).click();
   await expect(page.getByText("Modèles CPU")).toBeVisible();
@@ -106,26 +112,50 @@ with db(True) as d:
   });
   expect(res.ok()).toBeTruthy();
   await page.context().setOffline(false);
+  await expect.poll(async () => (await get()).body).toContain("brouillon");
+  await expect.poll(async () => (await get()).body).toContain("@Autre");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  expect(await activeId()).toBe(1);
+  await expect(page.getByText("Sauver dans une copie")).toHaveCount(0);
+  await page.context().setOffline(true);
+  await editor.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.insertText("Local");
+  const ambiguous = await get();
+  const overlap = await page.request.post(
+    url + "/api/v1/sessions/1/operations",
+    {
+      headers: auth,
+      data: {
+        oid: "ambiguous",
+        base: ambiguous.rev,
+        pos: 1,
+        before: "Autre",
+        insert: "Distant",
+      },
+    },
+  );
+  expect(overlap.ok()).toBeTruthy();
+  await page.context().setOffline(false);
+  await expect(
+    page.getByRole("button", { name: "Garder ma correction" }),
+  ).toBeVisible();
   await expect(page.getByText("Sauver dans une copie")).toBeVisible();
-  await page.getByText("Sauver dans une copie").click();
+  await page.getByRole("button", { name: "Garder ma correction" }).click();
   await expect
-    .poll(
-      async () =>
-        (
-          await (
-            await page.request.get(url + "/api/v1/sessions/2", {
-              headers: auth,
-            })
-          ).json()
-        ).body,
-    )
-    .toContain("brouillon");
-  expect((await get()).body).toContain("@Autre");
+    .poll(async () => (await get()).body)
+    .toContain("@Local nathalie");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  expect((await get()).body).not.toContain("Distant");
+  expect(await activeId()).toBe(1);
+  await expect(page.getByText("Sauver dans une copie")).toHaveCount(0);
   execFileSync(
     ".venv/bin/python",
     [
       "-c",
-      "from ambient.audio import save;save(bytes(32000),'synthetic',0,2);save(bytes(32000),'synthetic',2,2)",
+      "from ambient.audio import save;save(bytes(32000),'synthetic',0,1);save(bytes(32000),'synthetic',2,1)",
     ],
     { cwd: ".." },
   );
@@ -147,5 +177,249 @@ with db(True) as d:
   await expect(
     page.getByRole("button", { name: /^Annuler le job/ }),
   ).toBeVisible();
+  const previousId = await activeId();
+  await page.getByText("Nouvelle session").click();
+  await expect.poll(activeId).not.toBe(previousId);
+  const liveId = await activeId();
+  const lines = Array.from({ length: 40 }, (_, i) => "ligne " + i);
+  const initial = ["Intro 🐦", "phrase à corriger", "fin", ...lines].join("\n");
+  const expected = [
+    "Introduction 🚀 🐦",
+    "expression corrigée 🟠",
+    "fin",
+    ...lines,
+    "Tiny final 😀",
+  ].join("\n");
+  await editor.click();
+  await page.keyboard.insertText(initial);
+  await expect.poll(async () => (await get(liveId)).rev).toBe(1);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markArrived = () => {};
+  const arrived = new Promise<void>((resolve) => {
+    markArrived = resolve;
+  });
+  await page.route("**/api/v1/sessions/*/operations", async (route) => {
+    markArrived();
+    await gate;
+    await route.continue();
+  });
+  await editor.click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowDown");
+  for (let i = 0; i < 17; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.insertText("expression corrigée 🟠");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowDown");
+  for (let i = 0; i < 11; i++) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < 8; i++) await page.keyboard.press("Shift+ArrowRight");
+  const scroller = page.locator(".cm-scroller");
+  await scroller.evaluate((el) => {
+    el.scrollTop = 120;
+  });
+  await page.waitForTimeout(100);
+  const scroll = await scroller.evaluate((el) => el.scrollTop);
+  expect(scroll).toBeGreaterThan(0);
+  await arrived;
+  execFileSync(
+    ".venv/bin/python",
+    [
+      "-c",
+      `from ambient.store import db
+from ambient.core import *
+with db(True) as d:
+ s=session(d,${liveId})
+ change(d,${liveId},Edit(base=s['rev'],oid="audio:live-intro",pos=0,before="Intro",insert="Introduction 🚀"),"upgrade")
+ d.execute("insert into assets(id,sid,source,start) values('live-a',${liveId},'synthetic',0)")
+ reconcile(d,${liveId},"live-a","partial","Tiny")
+ reconcile(d,${liveId},"live-a","partial","Tiny début")
+ reconcile(d,${liveId},"live-a","partial","Tiny début 🐦")
+ reconcile(d,${liveId},"live-a","nano","Tiny final 😀")`,
+    ],
+    { cwd: "..", env: { ...process.env, PYTHONPATH: "." } },
+  );
+  await expect(editor).toContainText("Introduction 🚀");
+  await expect(editor).toContainText("expression corrigée 🟠");
+  await expect(editor).toContainText("Tiny final 😀");
+  expect((await get(liveId)).body).not.toContain("expression corrigée");
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(
+    "corrigée",
+  );
+  expect(
+    await page.evaluate(() =>
+      document.activeElement?.classList.contains("cm-content"),
+    ),
+  ).toBeTruthy();
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(scroll);
+  release();
+  await expect.poll(async () => (await get(liveId)).body).toBe(expected);
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await page.unroute("**/api/v1/sessions/*/operations");
+  expect(await activeId()).toBe(liveId);
+  await expect(page.getByText("Sauver dans une copie")).toHaveCount(0);
+  expect((await get(liveId)).body.match(/Tiny final 😀/g)).toHaveLength(1);
+  expect(
+    (await get(liveId)).body.match(/expression corrigée 🟠/g),
+  ).toHaveLength(1);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(
+    "corrigée",
+  );
+  await page.keyboard.press("Control+z");
+  await expect(editor).not.toContainText("expression corrigée");
+  await expect(editor).toContainText("Tiny final 😀");
+  await page.keyboard.press("Control+y");
+  await expect(editor).toContainText("expression corrigée 🟠");
+  await expect(editor).toContainText("Tiny final 😀");
+  await expect.poll(async () => (await get(liveId)).body).toBe(expected);
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  let releaseOverlap = () => {};
+  const overlapGate = new Promise<void>((resolve) => {
+    releaseOverlap = resolve;
+  });
+  let markOverlap = () => {};
+  const overlapArrived = new Promise<void>((resolve) => {
+    markOverlap = resolve;
+  });
+  await page.route("**/api/v1/sessions/*/operations", async (route) => {
+    markOverlap();
+    await overlapGate;
+    await route.continue();
+  });
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Shift+Home");
+  await page.keyboard.insertText("correction humaine 🟠");
+  await overlapArrived;
+  execFileSync(
+    ".venv/bin/python",
+    [
+      "-c",
+      `from ambient.store import db
+from ambient.core import reconcile
+with db(True) as d:
+ reconcile(d,${liveId},"live-a","2b","Proposition machine")`,
+    ],
+    { cwd: "..", env: { ...process.env, PYTHONPATH: "." } },
+  );
+  const machineRev = (await get(liveId)).rev;
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (id) => JSON.parse(sessionStorage.getItem("draft-" + id) || "{}").rev,
+        liveId,
+      ),
+    )
+    .toBe(machineRev);
+  await expect(editor).toContainText("correction humaine 🟠");
+  await expect(editor).not.toContainText("Proposition machine");
+  await expect(
+    page.getByRole("button", { name: "Garder ma correction" }),
+  ).toHaveCount(0);
+  releaseOverlap();
+  const corrected = expected.replace("Tiny final 😀", "correction humaine 🟠");
+  await expect.poll(async () => (await get(liveId)).body).toBe(corrected);
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await page.unroute("**/api/v1/sessions/*/operations");
+  execFileSync(
+    ".venv/bin/python",
+    [
+      "-c",
+      `from ambient.store import db
+from ambient.core import reconcile
+with db(True) as d:
+ reconcile(d,${liveId},"live-a","2b","Proposition ultérieure")`,
+    ],
+    { cwd: "..", env: { ...process.env, PYTHONPATH: "." } },
+  );
+  await expect.poll(async () => (await get(liveId)).body).toBe(corrected);
+  const proposals = await (
+    await page.request.get(url + "/api/v1/sessions/" + liveId + "/documents", {
+      headers: auth,
+    })
+  ).json();
+  expect(
+    proposals.some(
+      (p: any) =>
+        p.kind === "stt_proposal:2b" && p.value === "Proposition ultérieure",
+    ),
+  ).toBeTruthy();
+  expect(await activeId()).toBe(liveId);
+  const oids: string[] = [];
+  let loseAck = true;
+  await page.route("**/api/v1/sessions/*/operations", async (route) => {
+    oids.push(route.request().postDataJSON().oid);
+    if (loseAck) {
+      loseAck = false;
+      const response = await route.fetch();
+      await route.fulfill({ response, status: 503, body: "accusé perdu" });
+    } else await route.continue();
+  });
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(" ✅");
+  await expect
+    .poll(async () => (await get(liveId)).body)
+    .toBe(corrected + " ✅");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await page.unroute("**/api/v1/sessions/*/operations");
+  expect(oids.length).toBeGreaterThan(0);
+  expect(new Set(oids).size).toBe(1);
+  expect((await get(liveId)).body.match(/✅/g)).toHaveLength(1);
+  const beforeGap = await get(liveId);
+  let eventCalls = 0;
+  const eventsPattern = /\/api\/v1\/sessions\/\d+\/events\?after=\d+/;
+  await page.route(eventsPattern, async (route) => {
+    const target = route
+      .request()
+      .url()
+      .includes("/sessions/" + liveId + "/events");
+    if (!target) return route.continue();
+    eventCalls++;
+    if (eventCalls > 1) return route.continue();
+    const payload = JSON.stringify({
+      oid: "duplicate",
+      base: 0,
+      pos: 0,
+      before: "",
+      insert: "",
+    });
+    const event = (rev: number) =>
+      "data: " + JSON.stringify({ rev, origin: "append", payload }) + "\n\n";
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: event(beforeGap.rev) + event(beforeGap.rev + 2),
+    });
+  });
+  await page.locator("aside button.active").click();
+  await expect.poll(() => eventCalls).toBeGreaterThanOrEqual(2);
+  await editor.click();
+  await page.keyboard.press("Control+End");
+  execFileSync(
+    ".venv/bin/python",
+    [
+      "-c",
+      `from ambient.store import db
+from ambient.core import *
+with db(True) as d:
+ for oid,text in (("gap-a","GAP1"),("gap-b","GAP2")):
+  s=session(d,${liveId})
+  change(d,${liveId},Edit(base=s['rev'],oid=oid,pos=len(s['body']),before="",insert="\\n"+text),"append")`,
+    ],
+    { cwd: "..", env: { ...process.env, PYTHONPATH: "." } },
+  );
+  await expect
+    .poll(async () => (await get(liveId)).body)
+    .toBe(corrected + " ✅\nGAP1\nGAP2");
+  await expect(editor).toContainText("GAP1");
+  await expect(editor).toContainText("GAP2");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  expect((await editor.innerText()).match(/GAP1/g)).toHaveLength(1);
+  expect((await editor.innerText()).match(/GAP2/g)).toHaveLength(1);
+  expect((await get(liveId)).body.match(/GAP1/g)).toHaveLength(1);
+  expect((await get(liveId)).body.match(/GAP2/g)).toHaveLength(1);
+  await page.unroute(eventsPattern);
+  expect(await activeId()).toBe(liveId);
   await browser.close();
 });

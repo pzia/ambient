@@ -50,38 +50,65 @@ def session(d, sid):
     return dict(row)
 
 
-def change(d, sid, e, origin="human"):
-    data = e.model_dump_json()
-    prev = d.execute(
-        "select sid,rev,payload,origin from ops where oid=?", (e.oid,)
-    ).fetchone()
-    if prev:
-        if (sid, data, origin) != (prev[0], prev[2], prev[3]):
-            raise Conflict
-        return prev[1]
-    s = session(d, sid)
-    # Unicode scalar offsets, LF. Replay across pure tail appends only.
-    if e.base > s["rev"]:
+def rebase_position(pos: int, before: str, op: Edit) -> int:
+    end = pos + len(before)
+    op_end = op.pos + len(op.before)
+    if not before and op.before and op.pos == pos:
         raise Conflict
-    limit = len(s["body"])
-    for op in rows(
+    if op_end <= pos:
+        return pos + len(op.insert) - len(op.before)
+    if op.pos < end:
+        raise Conflict
+    return pos
+
+
+def rebase_edit(d, sid: int, e: Edit) -> int:
+    pos = e.pos
+    for row in rows(
         d,
         "select origin,payload from ops where sid=? and rev>? order by rev",
         sid,
         e.base,
     ):
-        if op["origin"] != "append":
+        if row["origin"] not in ("append", "chronological", "upgrade"):
             raise Conflict
-        limit = min(limit, json.loads(op["payload"])["pos"])
-    end = e.pos + len(e.before)
-    if end > limit or s["body"][e.pos : end] != e.before:
+        pos = rebase_position(pos, e.before, Edit.model_validate_json(row["payload"]))
+    return pos
+
+
+def change(d, sid, e, origin="human"):
+    original_data = e.model_dump_json()
+    prev = d.execute(
+        "select sid,rev,payload,origin from ops where oid=?", (e.oid,)
+    ).fetchone()
+    if prev:
+        original = d.execute(
+            "select value from runtime where key=?", ("edit-request:" + e.oid,)
+        ).fetchone()
+        expected = original[0] if original else prev[2]
+        if (sid, original_data, origin) != (prev[0], expected, prev[3]):
+            raise Conflict
+        return prev[1]
+    s = session(d, sid)
+    if e.base > s["rev"]:
         raise Conflict
-    body = s["body"][: e.pos] + e.insert + s["body"][end:]
+    pos = rebase_edit(d, sid, e)
+    end = pos + len(e.before)
+    if end > len(s["body"]) or s["body"][pos:end] != e.before:
+        raise Conflict
+    applied = e.model_copy(update={"base": s["rev"], "pos": pos})
+    data = applied.model_dump_json()
+    body = s["body"][:pos] + e.insert + s["body"][end:]
     rev = s["rev"] + 1
     d.execute(
         "insert into ops(sid,rev,origin,payload,oid) values(?,?,?,?,?)",
         (sid, rev, origin, data, e.oid),
     )
+    if data != original_data:
+        d.execute(
+            "insert into runtime(key,value) values(?,?)",
+            ("edit-request:" + e.oid, original_data),
+        )
     d.execute("update sessions set body=?,rev=? where id=?", (body, rev, sid))
     d.execute("delete from search where rowid=?", (sid,))
     d.execute("insert into search(rowid,body) values(?,?)", (sid, body))
@@ -107,6 +134,13 @@ def finish(d, j, text):
     asset = j["asset"]
     d.execute("update assets set done=? where id=?", (time.time(), asset))
     reconcile(d, sid, asset, j["profile"], text)
+
+
+def propose(d, sid, asset, profile, text, rev):
+    d.execute(
+        "insert or replace into documents(sid,rev,kind,source,value) values(?,?,?,?,?)",
+        (sid, rev, f"stt_proposal:{profile}", asset, text.strip()),
+    )
 
 
 def reconcile(d, sid, asset, profile, text):
@@ -136,52 +170,56 @@ def reconcile(d, sid, asset, profile, text):
             current = PROFILE_PRIORITY.get(profile, 0)
             if any(current <= PROFILE_PRIORITY.get(r["profile"], 0) for r in others):
                 return
-        # Narrow substitution: only a complete untouched asset, same source and interval.
         anchor = Edit.model_validate_json(prior["payload"])
         start = anchor.pos
         expected = anchor.insert
+        overlap = False
         for r in rows(
             d,
-            "select origin,payload from ops where sid=? and rev>? order by rev",
+            "select origin,payload,oid from ops where sid=? and rev>? order by rev",
             sid,
             prior["rev"],
         ):
             op = Edit.model_validate_json(r["payload"])
-            end = op.pos + len(op.before)
-            if r["origin"] == "append":
-                continue
-            if r["origin"] == "upgrade" and op.pos == start and op.before == expected:
-                expected = op.insert
-            elif end < start or (
-                end == start
-                and (
-                    r["origin"] == "chronological"
-                    or (op.before and expected.startswith("\n"))
-                )
+            if (
+                r["origin"] == "upgrade"
+                and r["oid"].startswith(oid + ":")
+                and op.pos == start
+                and op.before == expected
             ):
-                start += len(op.insert) - len(op.before)
-            elif op.pos <= start + len(expected):
-                return
+                expected = op.insert
+                continue
+            try:
+                start = rebase_position(start, expected, op)
+            except Conflict:
+                overlap = True
+                break
         replacement = (
             ("\n" if expected.startswith("\n") else "")
             + text.strip()
             + ("\n" if expected.endswith("\n") else "")
         )
         if expected != replacement:
-            change(
-                d,
-                sid,
-                Edit(
-                    oid=f"{oid}:{profile}:{s['rev']}"
-                    if profile == "partial"
-                    else f"{oid}:{profile}",
-                    base=s["rev"],
-                    pos=start,
-                    before=expected,
-                    insert=replacement,
-                ),
-                "upgrade",
-            )
+            if overlap or s["body"][start : start + len(expected)] != expected:
+                propose(d, sid, asset, profile, text, s["rev"])
+                return
+            try:
+                change(
+                    d,
+                    sid,
+                    Edit(
+                        oid=f"{oid}:{profile}:{s['rev']}"
+                        if profile == "partial"
+                        else f"{oid}:{profile}",
+                        base=s["rev"],
+                        pos=start,
+                        before=expected,
+                        insert=replacement,
+                    ),
+                    "upgrade",
+                )
+            except Conflict:
+                propose(d, sid, asset, profile, text, s["rev"])
         return
     pos = len(s["body"])
     following = d.execute(
@@ -199,18 +237,21 @@ def reconcile(d, sid, asset, profile, text):
         insert = text.strip() + "\n"
     else:
         insert = ("\n" if s["body"] else "") + text.strip()
-    change(
-        d,
-        sid,
-        Edit(
-            oid=oid,
-            base=s["rev"],
-            pos=pos,
-            before="",
-            insert=insert,
-        ),
-        "chronological" if middle else "append",
-    )
+    try:
+        change(
+            d,
+            sid,
+            Edit(
+                oid=oid,
+                base=s["rev"],
+                pos=pos,
+                before="",
+                insert=insert,
+            ),
+            "chronological" if middle else "append",
+        )
+    except Conflict:
+        propose(d, sid, asset, profile, text, s["rev"])
 
 
 def anchors(d, sid):
