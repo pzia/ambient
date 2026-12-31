@@ -595,24 +595,8 @@ def compare_engines(asset: str) -> dict:
 
 def recover_jobs():
     with db(True) as d:
+        nano_group.recover_technical(d)
         d.execute("update jobs set state='cancelled' where state='cancelling'")
-        # #102 : nettoie les assets techniques Nano interrompus (job non
-        # completed) AVANT de remettre les jobs originaux en pending, pour
-        # éviter un second grouping implicite et des assets orphelins.
-        # Les groupes terminés (job groupé completed) conservent leur trace
-        # technique, exclue des passages utilisateur par le préfixe "tech-".
-        tech = d.execute(
-            "select assets.id, jobs.state as jstate from assets"
-            " left join jobs on jobs.asset=assets.id where assets.id like 'tech-%'"
-        ).fetchall()
-        for row in tech:
-            if row["jstate"] != "completed":
-                d.execute("delete from jobs where asset=?", (row["id"],))
-                d.execute("delete from assets where id=?", (row["id"],))
-                d.execute(
-                    "delete from runtime where key=?", (f"timeline:{row['id']}",)
-                )
-                (root() / "hot" / row["id"]).unlink(missing_ok=True)
         d.execute("update jobs set state='pending' where state='running'")
 
 
