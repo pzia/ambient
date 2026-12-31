@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .config import STTProfile
 from .live import conversation
 from .store import db, root, settings
 
@@ -27,7 +28,7 @@ class Clip(BaseModel):
     start: float
     ms: int = Field(ge=0)
     sha: str = Field(pattern="^[0-9a-f]{64}$")
-    profiles: list[Literal["tiny", "nano", "2b"]]
+    profiles: list[STTProfile]
 
 
 @contextmanager
