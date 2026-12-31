@@ -8,13 +8,13 @@ Les heartbeats sont throttlés pour ne pas écrire à chaque itération de boucl
 
 import time
 
-from .store import WORKERS_DDL, db, rows
+from . import store
 
 HEARTBEAT_INTERVAL = 5.0
 
 
 def _ensure(d):
-    d.execute(WORKERS_DDL)
+    d.execute(store.WORKERS_DDL)
 
 
 def heartbeat(worker: str):
@@ -25,7 +25,7 @@ def heartbeat(worker: str):
     """
     try:
         now = time.time()
-        with db(True) as d:
+        with store.db(True) as d:
             _ensure(d)
             row = d.execute(
                 "select heartbeat from workers where worker=?", (worker,)
@@ -50,7 +50,7 @@ def record_retry(worker: str, attempt: int, delay: float, error_code: str):
     """Enregistre un retry borné avec backoff observable (best-effort)."""
     try:
         now = time.time()
-        with db(True) as d:
+        with store.db(True) as d:
             _ensure(d)
             d.execute(
                 "insert into workers(worker,state,heartbeat,retry_count,next_retry_at,"
@@ -68,7 +68,7 @@ def record_retry(worker: str, attempt: int, delay: float, error_code: str):
 def record_dead(worker: str, error_code: str):
     """Marque un worker comme définitivement arrêté (best-effort)."""
     try:
-        with db(True) as d:
+        with store.db(True) as d:
             _ensure(d)
             d.execute(
                 "insert into workers(worker,state,retry_count,last_error_code,updated)"
@@ -85,8 +85,8 @@ def list_workers() -> list[dict]:
     """État courant des workers ; liste vide si la table n'existe pas encore."""
     import sqlite3
 
-    with db() as d:
+    with store.db() as d:
         try:
-            return rows(d, "select * from workers order by worker")
+            return store.rows(d, "select * from workers order by worker")
         except sqlite3.OperationalError:
             return []

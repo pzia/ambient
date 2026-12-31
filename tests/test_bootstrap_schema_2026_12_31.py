@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from ambient.store import WORKERS_DDL
-
 SPEC = importlib.util.spec_from_file_location(
     "bootstrap_schema_2026_12_31",
     Path(__file__).parents[1] / "deploy" / "bootstrap_schema_2026_12_31.py",
@@ -57,6 +55,8 @@ def test_dry_run_detects_only_allowed_additions(tmp_path):
 
 def test_existing_workers_table_dry_run_and_apply(tmp_path, monkeypatch):
     """Reproduit le dry-run #142 avec la table paresseuse de la PR #122."""
+    from ambient.store import WORKERS_DDL
+
     db_path = tmp_path / "live.db"
     backup_path = tmp_path / "backup.db"
     make_old_db(db_path)
