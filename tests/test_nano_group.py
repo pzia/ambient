@@ -188,3 +188,69 @@ def test_single_asset_falls_back_to_individual(nano_env, monkeypatch):
         # Réponse individuelle du faux crispasr, sans grouping.
         assert job["result"] == "bonjour monde"
         assert d.execute("select count(*) from assets").fetchone()[0] == 1
+
+
+def test_technical_assets_are_typed_and_hidden(nano_env, monkeypatch):
+    """#102 : l'asset technique est typé 'tech-', exclu de pending_groups et
+    des listings utilisateur."""
+    sid = nano_env
+    monkeypatch.setenv("NANO_GROUP_TEST", "ok")
+    make_clip(sid, 0)
+    make_clip(sid, 5.5)
+    assert jobs.step()
+    with store.db() as d:
+        tech = d.execute("select id from assets where id like 'tech-%'").fetchall()
+        assert len(tech) == 1
+        tech_id = tech[0]["id"]
+        # Exclu de pending_groups même avec un job pending.
+        d.execute("update jobs set state='pending' where asset=?", (tech_id,))
+        assert nano_group.pending_groups(d) == []
+
+
+def test_wav_technical_written_atomically(nano_env, monkeypatch):
+    """#102 : le WAV technique est publié atomiquement, sans tmp résiduel."""
+    sid = nano_env
+    monkeypatch.setenv("NANO_GROUP_TEST", "ok")
+    make_clip(sid, 0)
+    make_clip(sid, 5.5)
+    assert jobs.step()
+    hot = store.root() / "hot"
+    assert not list(hot.glob("tmp-tech-*"))
+    tech = [p for p in hot.iterdir() if p.name.startswith("tech-")]
+    assert len(tech) == 1
+    with wave.open(str(tech[0]), "rb") as w:
+        assert w.getnframes() > 0
+
+
+def test_recover_jobs_cleans_orphan_technical_assets(nano_env, monkeypatch):
+    """#102 : après un crash pendant le grouping, recover_jobs supprime
+    l'asset technique orphelin sans second grouping implicite."""
+    sid = nano_env
+    monkeypatch.setenv("NANO_GROUP_TEST", "ok")
+    aid1 = make_clip(sid, 0)
+    aid2 = make_clip(sid, 5.5)
+    # Simule un crash : crée un groupe puis laisse les jobs en running.
+    with store.db(True) as d:
+        group = nano_group.pending_groups(d)[0]
+        aid, job_id = nano_group.build_group_asset(d, group)
+    assert aid.startswith("tech-")
+    with store.db() as d:
+        assert d.execute(
+            "select count(*) from assets where id like 'tech-%'"
+        ).fetchone()[0] == 1
+    jobs.recover_jobs()
+    with store.db() as d:
+        # L'asset technique orphelin est supprimé (WAV + ligne + runtime).
+        assert d.execute(
+            "select count(*) from assets where id like 'tech-%'"
+        ).fetchone()[0] == 0
+        assert not (store.root() / "hot" / aid).exists()
+        # Les jobs originaux sont de nouveau pending, WAV originaux intacts.
+        states = {
+            r["asset"]: r["state"]
+            for r in d.execute("select asset,state from jobs where profile='nano'")
+        }
+        assert states[aid1] == "pending"
+        assert states[aid2] == "pending"
+        for a in (aid1, aid2):
+            assert (store.root() / "hot" / a).exists()
