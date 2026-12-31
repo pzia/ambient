@@ -1,9 +1,12 @@
 import json
 import shutil
 import sqlite3
+import subprocess as sp
+import time
 import zipfile
+from datetime import UTC, datetime
 
-from . import archive, audio, jobs, latency, resources, spool, workers
+from . import archive, audio, jobs, latency, observability, resources, spool, workers
 from .config import PROFILES
 from .store import db, root, rows, settings
 
@@ -76,24 +79,224 @@ def doctor(deep=False):
     )
 
 
-def support_bundle(path, deep=False):
-    """#96 : archive ZIP expurgée pour le support.
+LOG_SERVICES = ("ambient-api.service", "ambient-core.service")
+DEFAULT_LOGS_WINDOW_MINUTES = 30
+MAX_LOGS_BYTES = 1024 * 1024
+MAX_LOGS_LINES = 5000
+MAX_LOG_MESSAGE_CHARS = 4096
 
-    Contient doctor.json (diagnostic), workers.json (état des workers) et un
-    README. Ne contient jamais de transcript, secret, audio ou chemin privé :
-    les rapports sont construits par expurgation par conception.
+
+def _iso(epoch):
+    return datetime.fromtimestamp(epoch, UTC).isoformat(timespec="milliseconds")
+
+
+def _normalize_entry(raw, unit):
+    """Normalise une entrée journald : UTC, unité, message expurgé (#135)."""
+    stamp = raw.get("__REALTIME_TIMESTAMP")
+    epoch: float | None
+    timestamp: str | None
+    try:
+        epoch = int(stamp) / 1_000_000
+        timestamp = _iso(epoch)
+    except (TypeError, ValueError, OSError):
+        epoch = None
+        timestamp = None
+    message = raw.get("MESSAGE", "")
+    if isinstance(message, list):
+        message = bytes(message).decode("utf-8", "replace")
+    if not isinstance(message, str):
+        message = str(message)
+    try:
+        parsed = json.loads(message)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, (dict, list)):
+        message = observability.redact_structure(parsed)
+    else:
+        message = observability.redact_text(message)
+    if isinstance(message, str) and len(message) > MAX_LOG_MESSAGE_CHARS:
+        message = message[:MAX_LOG_MESSAGE_CHARS] + "…[tronqué]"
+    return epoch, {"timestamp": timestamp, "unit": unit, "message": message}
+
+
+def _journalctl(args):
+    """Appel journalctl derrière une indirection pour les tests (#135)."""
+    return sp.run(args, capture_output=True, text=True, timeout=15)
+
+
+def _collect_unit_logs(unit, since):
+    """Collecte journald d'une unité : entrées normalisées + statut explicite."""
+    try:
+        r = _journalctl(
+            [
+                "journalctl",
+                "--user",
+                "-u",
+                unit,
+                "--since",
+                f"@{int(since)}",
+                "-o",
+                "json",
+                "--no-pager",
+            ]
+        )
+    except FileNotFoundError:
+        return [], {"status": "absent", "error": "journalctl introuvable"}
+    except sp.TimeoutExpired:
+        return [], {"status": "error", "error": "journalctl : délai dépassé"}
+    except OSError as err:
+        return [], {
+            "status": "error",
+            "error": observability.redact_text(str(err))[:200],
+        }
+    if r.returncode != 0:
+        if "No journal files" in r.stderr:
+            return [], {"status": "absent", "error": None}
+        detail = observability.redact_text(r.stderr.strip())[:200]
+        return [], {
+            "status": "error",
+            "error": detail or f"journalctl code {r.returncode}",
+        }
+    entries = []
+    skipped = 0
+    for line in r.stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            skipped += 1
+            continue
+        if isinstance(raw, dict):
+            entries.append(_normalize_entry(raw, unit))
+        else:
+            skipped += 1
+    info: dict[str, object] = {"status": "ok" if entries else "empty", "error": None}
+    if skipped:
+        info["skipped"] = skipped
+    return entries, info
+
+
+def collect_recent_logs(
+    window_minutes=DEFAULT_LOGS_WINDOW_MINUTES,
+    max_bytes=MAX_LOGS_BYTES,
+    max_lines=MAX_LOGS_LINES,
+    now=None,
+):
+    """Fenêtre bornée de journaux récents, expurgée à la collecte (#135).
+
+    Retourne ``(records, manifeste)``. Les statuts distinguent journal absent,
+    vide, tronqué ou illisible ; un journal vide ne produit aucun fichier.
+    """
+    now = time.time() if now is None else now
+    since = now - window_minutes * 60
+    services = {}
+    collected: list[tuple[float | None, str, dict]] = []
+    for unit in LOG_SERVICES:
+        entries, info = _collect_unit_logs(unit, since)
+        services[unit] = info
+        collected.extend((epoch, unit, record) for epoch, record in entries)
+    collected.sort(key=lambda e: (e[0] is None, e[0] or 0))
+    kept: list[tuple[float | None, str, dict]] = []
+    total = 0
+    truncated = False
+    for epoch, unit, record in reversed(collected):
+        size = len(json.dumps(record, ensure_ascii=False)) + 1
+        fits = len(kept) < max_lines and total + size <= max_bytes
+        if not fits and kept:
+            truncated = True
+            break
+        kept.append((epoch, unit, record))
+        total += size
+        if not fits:
+            # Au moins l'entrée la plus récente est conservée.
+            truncated = True
+            break
+    kept.reverse()
+    counts = {unit: 0 for unit in LOG_SERVICES}
+    for _, unit, _ in kept:
+        counts[unit] += 1
+    for unit in LOG_SERVICES:
+        info = services[unit]
+        info["lines"] = counts[unit]
+        collected_count = sum(1 for _, u, _ in collected if u == unit)
+        if collected_count > counts[unit] and info["status"] == "ok":
+            info["status"] = "truncated"
+    epochs = [epoch for epoch, _, _ in kept if epoch is not None]
+    manifest = {
+        "window_minutes": window_minutes,
+        "requested_since": _iso(since),
+        "collected_at": _iso(now),
+        "max_bytes": max_bytes,
+        "max_lines": max_lines,
+        "truncated": truncated,
+        "lines": len(kept),
+        "bytes": total,
+        "coverage": {
+            "oldest": _iso(min(epochs)) if epochs else None,
+            "newest": _iso(max(epochs)) if epochs else None,
+        },
+        "services": services,
+    }
+    return [record for _, _, record in kept], manifest
+
+
+def support_bundle(path, deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
+    """#96/#135 : archive ZIP expurgée pour le support.
+
+    Contient doctor.json (diagnostic), workers.json (état des workers), une
+    fenêtre bornée de journaux récents (logs.jsonl + manifeste logs.json) et
+    un README. Ne contient jamais de transcript, secret, audio ou chemin privé :
+    les rapports sont construits par expurgation par conception, et les
+    journaux sont ré-expurgés lors de la collecte.
     """
     report = json.dumps(doctor(deep), indent=2)
     workers_report = json.dumps(workers.list_workers(), indent=2)
+    try:
+        records, logs_manifest = collect_recent_logs(window_minutes=logs_window)
+    except Exception as err:  # la collecte ne doit jamais casser le bundle
+        records = []
+        logs_manifest = {
+            "window_minutes": logs_window,
+            "status": "error",
+            "error": observability.redact_text(str(err))[:200],
+            "services": {},
+        }
+    status_lines = "\n".join(
+        f"- {unit} : {info.get('status', '?')}"
+        + (f" ({info['lines']} lignes)" if "lines" in info else "")
+        + (f" — {info['error']}" if info.get("error") else "")
+        for unit, info in logs_manifest.get("services", {}).items()
+    )
     readme = (
         "Ambient support bundle\n"
         "======================\n"
-        "Contenu expurgé : doctor.json (diagnostic), workers.json (workers).\n"
+        "Contenu expurgé : doctor.json (diagnostic), workers.json (workers),\n"
+        "logs.jsonl (journaux récents ré-expurgés, si non vide), logs.json\n"
+        "(manifeste de collecte).\n"
         "Aucun transcript, secret, audio ou chemin privé n'est inclus.\n"
-        "Les journaux structurés sont consultables via `ambient logs`.\n"
+        f"Fenêtre de journaux demandée : {logs_manifest.get('window_minutes')} minutes\n"
+        f"depuis {logs_manifest.get('requested_since', '?')} (UTC).\n"
+        f"Couverture obtenue : {logs_manifest.get('lines', 0)} lignes, "
+        f"{logs_manifest.get('coverage', {}).get('oldest') or 'n/a'} → "
+        f"{logs_manifest.get('coverage', {}).get('newest') or 'n/a'}"
+        f"{' (tronquée)' if logs_manifest.get('truncated') else ''}.\n"
+        "Statuts par service :\n"
+        f"{status_lines or '- aucun service collecté'}\n"
+        "Un journal absent, vide, tronqué ou illisible est signalé ci-dessus ;\n"
+        "aucun fichier vide ne vaut collecte réussie.\n"
     )
     with zipfile.ZipFile(path, "x") as z:
         z.writestr("doctor.json", report)
         z.writestr("workers.json", workers_report)
+        z.writestr("logs.json", json.dumps(logs_manifest, indent=2, ensure_ascii=False))
+        if records:
+            z.writestr(
+                "logs.jsonl",
+                "\n".join(
+                    json.dumps(r, ensure_ascii=False) for r in records
+                )
+                + "\n",
+            )
         z.writestr("README.txt", readme)
     return path

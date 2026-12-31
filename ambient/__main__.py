@@ -131,9 +131,26 @@ def main():
         print(json.dumps(doctor("--deep" in args), indent=2))
         return
     if cmd == "support-bundle":
-        from .diagnostics import support_bundle
+        from .diagnostics import DEFAULT_LOGS_WINDOW_MINUTES, support_bundle
 
-        support_bundle(args[0], "--deep" in args)
+        if not args or args[0].startswith("--"):
+            sys.exit(
+                "Usage : ambient support-bundle <chemin> [--deep] [--logs-window=MINUTES]"
+            )
+        window = DEFAULT_LOGS_WINDOW_MINUTES
+        for arg in args[1:]:
+            if arg == "--deep":
+                continue
+            if arg.startswith("--logs-window="):
+                try:
+                    window = int(arg.split("=", 1)[1])
+                except ValueError:
+                    sys.exit(f"Fenêtre invalide : {arg}")
+                if not 1 <= window <= 1440:
+                    sys.exit("Fenêtre hors bornes (1 à 1440 minutes)")
+            else:
+                sys.exit(f"Argument inconnu pour support-bundle : {arg}")
+        support_bundle(args[0], "--deep" in args, logs_window=window)
         return
     if cmd == "mcp":
         from .agent import server
