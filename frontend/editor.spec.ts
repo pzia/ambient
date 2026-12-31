@@ -487,6 +487,12 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
   });
   const selection = await page.evaluate(() => getSelection()?.toString());
   const scroll = await scroller.evaluate((el) => el.scrollTop);
+  const topbarHeight = await page
+    .locator(".topbar")
+    .evaluate((el) => el.getBoundingClientRect().height);
+  const editorHeight = await scroller.evaluate(
+    (el) => el.getBoundingClientRect().height,
+  );
   expect(scroll).toBeGreaterThan(0);
 
   let mode = "alert";
@@ -558,6 +564,14 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
   await expect(storage).toBeVisible();
   expect(await page.evaluate(() => getSelection()?.toString())).toBe(selection);
   expect(await scroller.evaluate((el) => el.scrollTop)).toBe(scroll);
+  expect(
+    await page
+      .locator(".topbar")
+      .evaluate((el) => el.getBoundingClientRect().height),
+  ).toBe(topbarHeight);
+  expect(
+    await scroller.evaluate((el) => el.getBoundingClientRect().height),
+  ).toBe(editorHeight);
   expect(await readBody()).toBe(expectedText);
 
   for (const [button, id] of [

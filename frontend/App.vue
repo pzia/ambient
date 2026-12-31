@@ -1424,8 +1424,12 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 20px;
-  overflow-x: auto;
+  box-sizing: border-box;
+  height: 52px;
+  min-height: 52px;
+  padding: 4px 20px;
+  overflow-x: scroll;
+  overflow-y: hidden;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
 }
