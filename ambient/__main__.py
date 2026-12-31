@@ -125,15 +125,15 @@ def main():
             with (root() / "hot/db").open("xb") as f:
                 f.write(data)
         return
-    if cmd in ("doctor", "support-bundle"):
+    if cmd == "doctor":
         from .diagnostics import doctor
 
-        report = json.dumps(doctor("--deep" in args), indent=2)
-        if cmd == "doctor":
-            print(report)
-        else:
-            with zipfile.ZipFile(args[0], "x") as z:
-                z.writestr("doctor.json", report)
+        print(json.dumps(doctor("--deep" in args), indent=2))
+        return
+    if cmd == "support-bundle":
+        from .diagnostics import support_bundle
+
+        support_bundle(args[0], "--deep" in args)
         return
     if cmd == "mcp":
         from .agent import server
