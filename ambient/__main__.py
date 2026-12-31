@@ -54,7 +54,10 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     args = sys.argv[2:]
     if cmd == "version":
-        print("2.0.0-alpha.3")
+        from .version import REVISION_UNKNOWN, VERSION, revision
+
+        rev = revision()
+        print(VERSION if rev == REVISION_UNKNOWN else f"{VERSION} ({rev})")
         return
     if cmd in ("start", "stop", "restart", "status", "uninstall"):
         action = ["disable", "--now"] if cmd == "uninstall" else [cmd]

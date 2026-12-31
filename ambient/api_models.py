@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .config import STTProfile
 from .timeline import AudioReference
+from .version import REVISION_UNKNOWN
 
 JobStatus = Literal[
     "pending", "running", "completed", "cancelling", "cancelled", "failed"
@@ -233,6 +234,7 @@ class ResourceBudget(ResponseModel):
 
 class DoctorResponse(ResponseModel):
     version: str
+    revision: str = REVISION_UNKNOWN
     sqlite: str
     integrity: str
     heavy_admission: Literal[

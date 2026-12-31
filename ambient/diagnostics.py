@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from . import archive, audio, jobs, latency, observability, resources, spool, workers
 from .config import PROFILES
 from .store import db, root, rows, settings
+from .version import VERSION, revision
 
 
 def doctor(deep=False):
@@ -76,7 +77,8 @@ def doctor(deep=False):
         # Trames qui circulent : silence réel ou parole en cours.
         assessment = "capture_ok"
     return dict(
-        version="2.0.0-alpha.3",
+        version=VERSION,
+        revision=revision(),
         sqlite=sqlite3.sqlite_version,
         integrity=integrity,
         heavy_admission=jobs.reported_admission(c.idle_seconds),

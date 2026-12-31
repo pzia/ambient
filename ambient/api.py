@@ -19,8 +19,9 @@ from .diagnostics import doctor
 from .reconciliation import ReconciliationState
 from .reconciliation import get_state as get_reconciliation_state
 from .store import db, rows, settings
+from .version import VERSION
 
-app = FastAPI(version="2.0.0-alpha.3", title="Ambient")
+app = FastAPI(version=VERSION, title="Ambient")
 P = "/api/v1"
 URL = "http://127.0.0.1:8765"
 
