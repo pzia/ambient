@@ -168,7 +168,8 @@
               "nano",
               "2b",
               "small",
-              "turbo"
+              "turbo",
+              "parakeet"
             ],
             "title": "Profile",
             "type": "string"
@@ -191,6 +192,11 @@
           "allow_summary": {
             "default": false,
             "title": "Allow Summary",
+            "type": "boolean"
+          },
+          "crisp_server": {
+            "default": false,
+            "title": "Crisp Server",
             "type": "boolean"
           },
           "days": {
@@ -231,7 +237,8 @@
                 "nano",
                 "2b",
                 "small",
-                "turbo"
+                "turbo",
+                "parakeet"
               ],
               "type": "string"
             },

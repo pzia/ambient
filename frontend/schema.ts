@@ -588,7 +588,7 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "tiny" | "nano" | "2b" | "small" | "turbo";
+            profile: "tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet";
         };
         /** Settings */
         Settings: {
@@ -602,6 +602,11 @@ export interface components {
              * @default false
              */
             allow_summary: boolean;
+            /**
+             * Crisp Server
+             * @default false
+             */
+            crisp_server: boolean;
             /**
              * Days
              * @default 7
@@ -629,7 +634,7 @@ export interface components {
              *       "tiny"
              *     ]
              */
-            profiles: ("tiny" | "nano" | "2b" | "small" | "turbo")[];
+            profiles: ("tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet")[];
             /**
              * Provider
              * @default
