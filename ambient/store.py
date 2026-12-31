@@ -6,7 +6,6 @@ from pathlib import Path
 from .config import Settings
 from .timeline import migrate_legacy
 
-
 WORKERS_DDL = """create table if not exists workers(
         worker text primary key, state text, heartbeat real,
         retry_count integer default 0, next_retry_at real,
