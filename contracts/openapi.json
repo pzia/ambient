@@ -194,6 +194,11 @@
             "title": "Allow Summary",
             "type": "boolean"
           },
+          "crisp_server": {
+            "default": false,
+            "title": "Crisp Server",
+            "type": "boolean"
+          },
           "days": {
             "default": 7,
             "maximum": 3650.0,

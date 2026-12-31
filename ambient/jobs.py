@@ -13,7 +13,7 @@ from pathlib import Path
 
 import psutil
 
-from . import latency, nano_group
+from . import crisp_server, latency, nano_group
 from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings
@@ -214,6 +214,41 @@ def _infer_parakeet(j, audio: Path, threads: int):
     return text, events
 
 
+def _infer_crisp_server(j, audio: Path, profile: str, threads: int):
+    """Inférence crispasr via le worker persistant HTTP (#77).
+
+    Mappe la réponse verbose_json OpenAI-compatible vers le format events
+    Ambient (segments + words avec offsets en ms). En cas d'erreur, le
+    serveur est arrêté pour une reprise après crash au prochain appel.
+    Limite : nano_mode n'est pas propagé via le serveur.
+    """
+    if should_yield(j):
+        return None
+    try:
+        data = crisp_server.transcribe(audio, profile, threads)
+    except Exception:
+        crisp_server.stop()
+        raise
+    text = str(data.get("text", "")).strip()
+    events = [
+        {
+            "text": seg.get("text", ""),
+            "words": [
+                {
+                    "text": w.get("word", w.get("text", "")),
+                    "offsets": {
+                        "from": int(round(float(w.get("start", 0.0)) * 1000)),
+                        "to": int(round(float(w.get("end", 0.0)) * 1000)),
+                    },
+                }
+                for w in seg.get("words", [])
+            ],
+        }
+        for seg in data.get("segments", [])
+    ]
+    return text, events
+
+
 def infer(j, threads):
     m = root() / "models"
     profile = j["profile"]
@@ -224,6 +259,11 @@ def infer(j, threads):
         raise ValueError
     if profile == "parakeet":
         return _infer_parakeet(j, audio, threads)
+    if profile in ("nano", "2b", "small", "turbo"):
+        with db() as d:
+            use_server = settings(d).crisp_server
+        if use_server:
+            return _infer_crisp_server(j, audio, profile, threads)
     tiny = profile == "tiny"
     env = None
     nano_options = []
@@ -367,6 +407,7 @@ def process_nano_group(group: list, threads: int) -> bool:
 
 
 def step():
+    crisp_server.stop_if_idle()
     with db() as d:
         c = settings(d)
         ready = {
