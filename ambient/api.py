@@ -340,7 +340,8 @@ def raw(sid: int) -> list[dict]:
     with db() as d:
         return rows(
             d,
-            "select jobs.id,asset,profile,state,tries,due,result,events from jobs join assets on assets.id=asset where sid=? order by jobs.id",
+            "select jobs.id,asset,profile,state,tries,due,result,events from jobs join assets on assets.id=asset"
+            " where sid=? and assets.id not like 'tech-%' order by jobs.id",  # #102 : pas les assets techniques
             sid,
         )
 

@@ -11,6 +11,7 @@ Un asset isolé suit le repli individuel (transcription Nano normale).
 import hashlib
 import io
 import json
+import os
 import time
 import uuid
 import wave
@@ -36,6 +37,7 @@ def pending_groups(d) -> list[list]:
         " from jobs join assets on assets.id=asset"
         " left join runtime on runtime.key='timeline:'||assets.id"
         " where jobs.profile='nano' and jobs.state='pending' and jobs.due<=?"
+        " and assets.id not like 'tech-%'"  # #102 : exclut les assets techniques
         " order by assets.sid, assets.source, assets.start",
         (time.time(),),
     ).fetchall()
@@ -93,14 +95,28 @@ def build_group_asset(d, group: list) -> tuple[str, int]:
             pcms.append(w.readframes(w.getnframes()))
         total_ms += row["ms"]
     first = group[0]
-    aid = uuid.uuid4().hex
+    # #102 : les assets techniques sont typés par le préfixe "tech-" pour les
+    # exclure des passages utilisateur et des futurs regroupements, sans
+    # migration de schéma.
+    aid = "tech-" + uuid.uuid4().hex
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setparams((1, 2, 16000, 0, "NONE", ""))
         for pcm in pcms:
             w.writeframes(pcm)
     data = buf.getvalue()
-    (root() / "hot" / aid).write_bytes(data)
+    # #102 : publication atomique du WAV technique (écriture temporaire +
+    # os.replace + fsync du répertoire), comme le spool.
+    hot = root() / "hot"
+    tmp = hot / ("tmp-" + aid)
+    tmp.write_bytes(data)
+    target = hot / aid
+    os.replace(tmp, target)
+    fd = os.open(hot, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     sha = hashlib.sha256(data).hexdigest()
     d.execute(
         "insert into assets(id,sid,source,start,ms,sha) values(?,?,?,?,?,?)",

@@ -436,7 +436,8 @@ def transcript(d, sid):
     spans = anchors(d, sid)
     passages = rows(
         d,
-        "select id,source,start,ms,volume='purged' as purged from assets where sid=? order by start",
+        "select id,source,start,ms,volume='purged' as purged from assets"
+        " where sid=? and id not like 'tech-%' order by start",  # #102 : pas les assets techniques
         sid,
     )
     for p in passages:
