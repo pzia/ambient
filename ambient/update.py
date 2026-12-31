@@ -8,7 +8,8 @@ Canaux :
 
 Garanties :
 - Verrou exclusif et reprise après interruption via journal ``.update-pending``.
-- Snapshot SQLite cohérent avant toute migration, rollback code/environnement/schéma.
+- Snapshot SQLite cohérent avant toute migration, rollback code/environnement et
+  migrations additives rétrocompatibles.
 - Suspension de la capture et restauration de l'état initial des services.
 - Mise à jour de l'extension GNOME Shell déjà installée, sans activation.
 - Rétention des sauvegardes techniques bornée (3 versions max, 24h max).
@@ -421,21 +422,30 @@ def fetch_models(client: httpx.Client, models: list[dict], models_dir: Path) -> 
             (models_dir / f"LICENSE.{name}").write_text(license_name + "\n")
 
 
-def snapshot_database(snapshot_path: Path) -> None:
+def snapshot_database(snapshot_path: Path, live_db: Path | None = None) -> None:
     """Crée un snapshot SQLite cohérent de la base live."""
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(root() / "hot/db") as live:
+    with sqlite3.connect(live_db or root() / "hot/db") as live:
         with sqlite3.connect(snapshot_path) as snap:
             live.backup(snap)
 
 
+def _schema_objects(d: sqlite3.Connection) -> dict[tuple[str, str], str]:
+    rows = d.execute(
+        "select type,name,sql from sqlite_master where sql is not null"
+    ).fetchall()
+    return {(row[0], row[1]): row[2] for row in rows}
+
+
+def schema_objects(db_path: Path) -> dict[tuple[str, str], str]:
+    """Retourne les objets SQLite indexés par ``(type, nom)``."""
+    with sqlite3.connect(db_path) as d:
+        return _schema_objects(d)
+
+
 def compare_schemas(db_a: Path, db_b: Path) -> bool:
     """Compare les schémas SQLite (sqlite_master) de deux bases."""
-    schema_sql = (
-        "select name,sql from sqlite_master where sql is not null order by name"
-    )
-    with sqlite3.connect(db_a) as a, sqlite3.connect(db_b) as b:
-        return a.execute(schema_sql).fetchall() == b.execute(schema_sql).fetchall()
+    return schema_objects(db_a) == schema_objects(db_b)
 
 
 def get_user_version(db_path: Path) -> int:
@@ -443,16 +453,43 @@ def get_user_version(db_path: Path) -> int:
         return d.execute("pragma user_version").fetchone()[0]
 
 
+def additive_schema_statements(live_db: Path, source_db: Path) -> list[str]:
+    """Retourne les ajouts de tables/index, refuse toute autre évolution."""
+    live = schema_objects(live_db)
+    source = schema_objects(source_db)
+    for (object_type, name), sql in live.items():
+        key = (object_type, name)
+        if key not in source:
+            raise RuntimeError(f"Objet live absent de la source : {name}")
+        if source[key] != sql:
+            raise RuntimeError(f"Modification du schéma refusée : {name}")
+
+    missing = [(key, sql) for key, sql in source.items() if key not in live]
+    unsupported = [
+        name
+        for (object_type, name), sql in missing
+        if object_type not in {"table", "index"}
+        or sql.lstrip().upper().startswith("CREATE VIRTUAL TABLE")
+    ]
+    if unsupported:
+        raise RuntimeError(
+            "Ajout de schéma non supporté : " + ", ".join(sorted(unsupported))
+        )
+
+    order = {"table": 0, "index": 1}
+    missing.sort(key=lambda item: (order[item[0][0]], item[0][1]))
+    return [sql for _, sql in missing]
+
+
 def run_schema_migrations(
     live_db: Path, source_db: Path, snapshot_path: Path
-) -> None:
-    """Applique les migrations SQLite de façon transactionnelle.
+) -> bool:
+    """Applique transactionnellement les ajouts de tables et d'index.
 
-    - Vérifie que ``user_version`` de la source est supportée (== 1).
-    - Crée un snapshot avant migration.
-    - Si les schémas diffèrent, refuse (pas de migration automatique interschéma
-      dans cette alpha ; les migrations seront versionnées via user_version).
-    - En cas d'échec, le snapshot est conservé pour rollback manuel.
+    Les objets existants doivent être strictement identiques. Les ajouts sont
+    rétrocompatibles : en cas de rollback du code, l'ancienne version ignore les
+    nouvelles tables et index vides. Retourne ``True`` si une migration a été
+    appliquée, ``False`` si les schémas étaient déjà identiques.
     """
     source_version = get_user_version(source_db)
     live_version = get_user_version(live_db)
@@ -460,10 +497,27 @@ def run_schema_migrations(
         raise RuntimeError(
             f"Migration non compatible : live={live_version}, source={source_version}"
         )
-    snapshot_database(snapshot_path)
-    if not compare_schemas(live_db, source_db):
-        raise RuntimeError("Schéma différent : migration interschéma refusée")
-    # Schémas identiques : aucune migration nécessaire, les données sont conservées.
+    snapshot_database(snapshot_path, live_db)
+    statements = additive_schema_statements(live_db, source_db)
+    if not statements:
+        if not compare_schemas(live_db, source_db):
+            raise RuntimeError("Schéma différent non supporté")
+        return False
+
+    with sqlite3.connect(live_db) as d:
+        try:
+            d.execute("begin immediate")
+            for statement in statements:
+                d.execute(statement)
+            if _schema_objects(d) != schema_objects(source_db):
+                raise RuntimeError("Schéma différent après migration")
+            if d.execute("pragma integrity_check").fetchone()[0] != "ok":
+                raise RuntimeError("Intégrité SQLite invalide après migration")
+            d.commit()
+        except BaseException:
+            d.rollback()
+            raise
+    return True
 
 
 def tech_backups_dir() -> Path:

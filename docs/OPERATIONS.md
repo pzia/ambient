@@ -65,10 +65,10 @@ ambient update (canal `git`, défaut) :
 3. Prépare un stage isolé ; détecte les composants modifiés et compile uniquement ceux nécessaires (frontend, backend).
 4. Récupère les modèles déclarés par la source (`models/manifest.json`) avec versions, checksums SHA256 et licences.
 5. Crée une sauvegarde technique (distincte des sauvegardes utilisateur) et un snapshot SQLite cohérent.
-6. Vérifie la compatibilité du schéma SQLite (`user_version`, `sqlite_master`) ; refuse les migrations interschémas non supportées.
+6. Vérifie `user_version=1` et compare `sqlite_master` ; applique transactionnellement les seuls ajouts de tables et d'index, puis refuse toute modification, suppression ou ajout d'un autre type d'objet.
 7. Suspend la capture si active, arrête les services nécessaires.
 8. Bascule atomique du lien current, redémarre les services dans leur état initial (actifs s'ils l'étaient, arrêtés sinon), puis actualise l’[extension GNOME](../gnome-extension/ambient-applet@ambient/README.md) déjà installée après validation, sans changer son activation.
-9. En cas d'échec, rollback code + environnement + schéma via le snapshot ; état sûr explicite si rollback impossible.
+9. En cas d'échec, rollback code + environnement. Les ajouts de schéma rétrocompatibles sont conservés car l'ancienne version ignore les nouvelles tables et index vides ; la sauvegarde technique reste disponible pour diagnostic ou restauration manuelle.
 10. Applique la rétention des sauvegardes techniques : 3 versions antérieures maximum et 24 heures maximum, sans supprimer le snapshot du rollback en cours ni les sauvegardes utilisateur.
 
 Ancien canal releases GitHub (conservé) :
@@ -76,6 +76,48 @@ Ancien canal releases GitHub (conservé) :
 ```bash
 ambient update --channel release [--prerelease]
 ```
+
+### Bootstrap exceptionnel du 2026-12-31 (#142)
+
+Une installation antérieure aux tables `job_versions`, `speaker_profiles` et
+`speaker_assignments` peut être bloquée par l'ancien updater avant qu'il puisse
+activer le correctif. Ne pas supprimer `hot/db`. Utiliser le script one-shot
+`deploy/bootstrap_schema_2026_12_31.py` uniquement avec le SHA de fusion du
+correctif, dont le schéma de référence est embarqué dans le script.
+
+1. Télécharger le script depuis ce SHA, puis faire un dry-run avec un chemin de
+   sauvegarde neuf. Le dry-run n'écrit ni dans la base ni dans la sauvegarde.
+
+```bash
+SHA_DE_FUSION="coller-ici-le-sha-de-fusion"
+curl -fL "https://raw.githubusercontent.com/pzia/ambient/$SHA_DE_FUSION/deploy/bootstrap_schema_2026_12_31.py" -o /tmp/bootstrap_schema_2026_12_31.py
+python3 /tmp/bootstrap_schema_2026_12_31.py --backup "$HOME/ambient-avant-142.db"
+```
+
+Si le dry-run signale un objet modifié, supplémentaire ou inattendu, ne pas
+appliquer et conserver la sortie pour diagnostic. Une base avec un `--db`
+personnalisé doit être indiquée explicitement.
+
+2. Arrêter les services, puis appliquer. Le script refuse des services actifs,
+   crée la sauvegarde SQLite et refuse d'écraser un fichier existant.
+
+```bash
+systemctl --user stop ambient-api ambient-core
+python3 /tmp/bootstrap_schema_2026_12_31.py --backup "$HOME/ambient-avant-142.db" --apply
+```
+
+3. Après succès du bootstrap, déployer le même SHA avec l'ancien updater, puis
+   redémarrer les services seulement si la commande update réussit.
+
+```bash
+ambient update --ref "$SHA_DE_FUSION"
+systemctl --user start ambient-api ambient-core
+```
+
+Ce bootstrap n'est pas nécessaire sur une installation déjà à jour ni après le
+premier déploiement du correctif. Les updates suivants migrent automatiquement
+les ajouts de tables et d'index pris en charge. La politique et ses limites sont
+documentées dans [ADR-0142](ADR-0142-additive-schema-migrations.md).
 
 ## 7. CI
 

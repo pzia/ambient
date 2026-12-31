@@ -30,10 +30,10 @@ Utiliser ce skill lorsqu'une tâche concerne le packaging, la release, le SBOM, 
 1. Télécharge la dernière release depuis GitHub
 2. Vérifie checksum et attestation
 3. Extrait dans un staging directory
-4. Vérifie compatibilité schéma (user_version=1, schéma identique)
+4. Vérifie `user_version=1` et migre transactionnellement les seuls ajouts de tables/index
 5. Bascule le symlink `current` atomiquement
 6. Redémarre les services
-7. Rollback automatique en cas d'échec
+7. Rollback du code en cas d'échec ; les ajouts de schéma rétrocompatibles sont conservés
 
 ## Contraintes
 
