@@ -165,6 +165,140 @@ def test_added_required_property_fails(base_spec):
     assert "Propriété requise ajoutée" in result.stderr
 
 
+def test_generic_response_object_refinement_passes(base_spec):
+    old = json.loads(json.dumps(base_spec))
+    new = json.loads(json.dumps(base_spec))
+    old["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {
+            "application/json": {
+                "schema": {"type": "object", "additionalProperties": True}
+            }
+        }
+    }
+    new["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"ready": {"type": "boolean"}},
+                    "required": ["ready"],
+                }
+            }
+        }
+    }
+    result = run_compare(old, new)
+    assert result.returncode == 0
+
+
+def test_generic_response_array_item_ref_passes(base_spec):
+    old = json.loads(json.dumps(base_spec))
+    new = json.loads(json.dumps(base_spec))
+    old_schema = old["paths"]["/api/v1/sessions"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    old_schema["items"] = {"type": "object", "additionalProperties": True}
+    new_schema = new["paths"]["/api/v1/sessions"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    new_schema["items"] = {"$ref": "#/components/schemas/Session"}
+    new["components"] = {
+        "schemas": {
+            "Session": {
+                "type": "object",
+                "properties": {"id": {"type": "integer"}},
+                "required": ["id"],
+            }
+        }
+    }
+    result = run_compare(old, new)
+    assert result.returncode == 0
+
+
+def test_generic_response_refinement_to_scalar_fails(base_spec):
+    old = json.loads(json.dumps(base_spec))
+    new = json.loads(json.dumps(base_spec))
+    old["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {
+            "application/json": {
+                "schema": {"type": "object", "additionalProperties": True}
+            }
+        }
+    }
+    new["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {"application/json": {"schema": {"type": "string"}}}
+    }
+    result = run_compare(old, new)
+    assert result.returncode == 1
+
+
+def test_generic_response_union_refinement_passes(base_spec):
+    old = json.loads(json.dumps(base_spec))
+    new = json.loads(json.dumps(base_spec))
+    old_schema = old["paths"]["/api/v1/sessions"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    old_schema["items"] = {"type": "object", "additionalProperties": True}
+    new_schema = new["paths"]["/api/v1/sessions"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    new_schema["items"] = {
+        "oneOf": [
+            {"$ref": "#/components/schemas/First"},
+            {"$ref": "#/components/schemas/Second"},
+        ]
+    }
+    new["components"] = {
+        "schemas": {
+            name: {
+                "type": "object",
+                "properties": {"value": {"type": "string"}},
+                "required": ["value"],
+            }
+            for name in ("First", "Second")
+        }
+    }
+    result = run_compare(old, new)
+    assert result.returncode == 0
+
+
+def test_unspecified_json_to_stream_documentation_passes(base_spec):
+    old = json.loads(json.dumps(base_spec))
+    new = json.loads(json.dumps(base_spec))
+    old["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {"application/json": {"schema": {}}}
+    }
+    new["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {
+            "audio/wav": {"schema": {"type": "string", "format": "binary"}}
+        }
+    }
+    result = run_compare(old, new)
+    assert result.returncode == 0
+
+
+def test_typed_json_removal_still_fails(base_spec):
+    old = json.loads(json.dumps(base_spec))
+    new = json.loads(json.dumps(base_spec))
+    old["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"ready": {"type": "boolean"}},
+                }
+            }
+        }
+    }
+    new["paths"]["/api/v1/status"]["get"]["responses"]["200"] = {
+        "content": {
+            "audio/wav": {"schema": {"type": "string", "format": "binary"}}
+        }
+    }
+    result = run_compare(old, new)
+    assert result.returncode == 1
+    assert "Type MIME supprimé" in result.stderr
+
+
 def test_invalid_json_fails():
     old_file = Path("/tmp/old_invalid.json")
     new_file = Path("/tmp/new_invalid.json")
