@@ -285,6 +285,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sid}/assets/{aid}/select-version": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Select Version
+         * @description #80 : choisit explicitement une version STT de manière réversible.
+         */
+        post: operations["select_version_api_v1_sessions__sid__assets__aid__select_version_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sid}/continue": {
         parameters: {
             query?: never;
@@ -1528,6 +1548,36 @@ export interface components {
             trailing_overlap_samples: number;
             /** Version */
             version: number;
+        };
+        /** SelectVersionRequest */
+        SelectVersionRequest: {
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
+            /** Profile */
+            profile: string;
+            /** Text */
+            text?: string | null;
+        };
+        /**
+         * SelectVersionResponse
+         * @description #80 : résultat du choix explicite et réversible d'une version STT.
+         */
+        SelectVersionResponse: {
+            /** After */
+            after: string;
+            /** Asset */
+            asset: string;
+            /** Before */
+            before: string;
+            /** Profile */
+            profile: string;
+            /** Rev */
+            rev: number;
+        } & {
+            [key: string]: unknown;
         };
         /** SessionSummary */
         SessionSummary: {
@@ -3234,6 +3284,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Transcript"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Accès refusé */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ressource introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Paramètres invalides */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    select_version_api_v1_sessions__sid__assets__aid__select_version_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: number;
+                aid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelectVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelectVersionResponse"];
                 };
             };
             /** @description Non authentifié */
