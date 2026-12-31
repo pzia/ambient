@@ -1,5 +1,6 @@
-"""Tests pour le retraitement ciblé STT et la comparaison des moteurs (#29)."""
+"""Tests pour le retraitement ciblé STT et la comparaison des moteurs (#29, #74)."""
 
+import json
 import uuid
 
 import pytest
@@ -66,6 +67,71 @@ def test_reprocess_resets_existing_job():
         job = d.execute("select * from jobs where id=?", (jid,)).fetchone()
         assert job["state"] == "pending"
         assert job["result"] is None
+
+
+def test_reprocess_archives_previous_version_and_events():
+    """#74 : la version précédente (texte + événements) est archivée dans
+    job_versions dès la réinitialisation, pas perdue."""
+    sid = make_session()
+    aid = make_asset(sid)
+    events = json.dumps([{"type": "commit", "words": [{"text": "ancien"}]}])
+    with store.db(True) as d:
+        d.execute(
+            "insert into jobs(asset,profile,state,result,events) values(?,?,?,?,?)",
+            (aid, "tiny", "completed", "ancien résultat", events),
+        )
+    jid = jobs.reprocess(aid, "tiny")
+    versions = jobs.job_versions(aid, "tiny")
+    assert len(versions) == 1
+    assert versions[0]["result"] == "ancien résultat"
+    assert versions[0]["events"] == events
+    with store.db() as d:
+        job = d.execute("select result,events from jobs where id=?", (jid,)).fetchone()
+        assert job["result"] is None and job["events"] is None
+
+
+def test_reprocess_twice_keeps_all_versions():
+    """#74 : deux passages du même profil laissent job_versions rempli
+    (reproduction #29)."""
+    sid = make_session()
+    aid = make_asset(sid)
+    with store.db(True) as d:
+        d.execute(
+            "insert into jobs(asset,profile,state,result,events) values(?,?,?,?,?)",
+            (aid, "tiny", "completed", "v1", '["e1"]'),
+        )
+    jid = jobs.reprocess(aid, "tiny")
+    # Second passage : le job reprocessé devient completed avec v2.
+    with store.db(True) as d:
+        d.execute(
+            "update jobs set state='completed',result=?,events=? where id=?",
+            ("v2", '["e2"]', jid),
+        )
+    jobs.reprocess(aid, "tiny")
+    versions = jobs.job_versions(aid, "tiny")
+    results = [v["result"] for v in versions]
+    assert "v1" in results
+    assert "v2" in results
+    assert len(versions) == 2
+
+
+def test_reprocess_keeps_version_even_if_new_pass_fails():
+    """#74 : l'archive est conservée si le nouveau passage échoue ou est
+    annulé — elle est écrite dès la réinitialisation."""
+    sid = make_session()
+    aid = make_asset(sid)
+    with store.db(True) as d:
+        d.execute(
+            "insert into jobs(asset,profile,state,result) values(?,?,?,?)",
+            (aid, "tiny", "completed", "v1"),
+        )
+    jid = jobs.reprocess(aid, "tiny")
+    # Simule un échec : le job repasse en failed sans résultat.
+    with store.db(True) as d:
+        d.execute("update jobs set state='failed',tries=2 where id=?", (jid,))
+    versions = jobs.job_versions(aid, "tiny")
+    assert len(versions) == 1
+    assert versions[0]["result"] == "v1"
 
 
 def test_reprocess_rejects_running_job():

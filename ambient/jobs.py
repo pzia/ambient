@@ -369,8 +369,9 @@ def acknowledge_cancel(d, jid: int) -> bool:
 def reprocess(asset: str, profile: str) -> int:
     """Retraitement ciblé d'un asset avec un profil STT.
 
-    Crée ou réinitialise un job pour (asset, profile). Le résultat précédent
-    sera archivé dans job_versions au prochain finish().
+    Crée ou réinitialise un job pour (asset, profile). La version précédente
+    (texte et événements) est archivée dans job_versions dès la réinitialisation
+    (#74), pour être conservée même si le nouveau passage échoue ou est annulé.
     Retourne l'id du job.
     """
     with db(True) as d:
@@ -383,7 +384,23 @@ def reprocess(asset: str, profile: str) -> int:
         if existing:
             if existing["state"] in ("running", "cancelling"):
                 raise ValueError(f"Job déjà en cours pour {asset}/{profile}")
-            # Réinitialise le job existant
+            # Archive la version précédente avant de la effacer : finish()
+            # ne retrouvera rien à archiver une fois result mis à null.
+            prev = d.execute(
+                "select result,events from jobs where id=?", (existing["id"],)
+            ).fetchone()
+            if prev and prev["result"] is not None:
+                d.execute(
+                    "insert into job_versions(job_id,asset,profile,result,events,created) values(?,?,?,?,?,?)",
+                    (
+                        existing["id"],
+                        asset,
+                        profile,
+                        prev["result"],
+                        prev["events"],
+                        time.time(),
+                    ),
+                )
             d.execute(
                 "update jobs set state='pending',tries=0,due=0,result=null,events=null where id=?",
                 (existing["id"],),
