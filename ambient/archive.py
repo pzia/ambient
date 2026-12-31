@@ -188,6 +188,21 @@ def finish_purge(a):
         d.execute("delete from runtime where key=?", ("purge:" + a["id"],))
 
 
+def _count_purge_blocked() -> None:
+    """#103 : incrémente le compteur des purges bloquées par protection du
+    seul exemplaire local (exposé dans doctor)."""
+    with db(True) as d:
+        row = d.execute(
+            "select value from runtime where key='purge:blocked'"
+        ).fetchone()
+        count = int(row["value"]) if row else 0
+        d.execute(
+            "insert into runtime(key,value) values('purge:blocked',?)"
+            " on conflict(key) do update set value=excluded.value",
+            (str(count + 1),),
+        )
+
+
 def maintain():
     # Réconciliation des transferts interrpus au démarrage
     reconcile_transfers()
@@ -264,11 +279,30 @@ def maintain():
                         )
                     path.unlink()
                     clear_transfer_state(a["id"])
-            elif a["done"] < time.time() - 86400 * c.days or (
-                not room() and not a["volume"]
-            ):
-                # Purge uniquement si : pas de migration possible (pas d'USB configuré,
-                # asset déjà sur USB, ou USB démonté) ET ancienneté/didisporité dépassée
+            elif a["done"] < time.time() - 86400 * c.days or not room():
+                # #103 : ne jamais purger silencieusement le seul exemplaire
+                # local. La purge exige soit une copie redondante sur un
+                # volume monté, soit la politique de rétention locale (aucun
+                # volume configuré) avec ancienneté dépassée. En pression
+                # disque sans copie redondante, on applique une contre-pression
+                # (room() déjà faux) au lieu de purger, et on compte le blocage
+                # pour l'exposer dans doctor.
+                if not a["volume"]:
+                    if c.volume and not verify_mount(c.volume):
+                        # USB configuré mais débranché + asset local uniquement :
+                        # on conserve le seul exemplaire.
+                        _count_purge_blocked()
+                        continue
+                    if not room() and a["done"] >= time.time() - 86400 * c.days:
+                        # Pression disque sans ancienneté et sans copie
+                        # redondante : contre-pression, pas de purge.
+                        _count_purge_blocked()
+                        continue
+                elif not verify_mount(a["volume"]):
+                    # Copie sur un volume débranché : le local peut être le
+                    # seul exemplaire accessible, on conserve.
+                    _count_purge_blocked()
+                    continue
                 with db(True) as d:
                     if d.execute(
                         "select pin from sessions where id=?", (a["sid"],)
