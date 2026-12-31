@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from . import observability
 from .config import SAMPLE_RATE, STTProfile
 from .live import conversation
 from .reconciliation import register_audio_reference
@@ -139,6 +140,13 @@ def register(clip: Clip):
         d.execute(
             "insert into assets(id,sid,source,start,ms,sha) values(?,?,?,?,?,?)",
             (clip.aid, sid, clip.source, clip.start, clip.ms, clip.sha),
+        )
+        observability.log_event(
+            "ASSET.REGISTERED",
+            component="spool",
+            ids={"sid": sid, "asset": clip.aid},
+            start=clip.start,
+            preview=preview is not None,
         )
         persist_reference(d, clip.aid, reference)
         if duplicate and not preview:
