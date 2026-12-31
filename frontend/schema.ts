@@ -933,7 +933,7 @@ export interface components {
              * Capture Assessment
              * @enum {string}
              */
-            capture_assessment: "capture_stopped" | "unknown" | "no_source" | "capture_degraded" | "stt_failure" | "capture_ok";
+            capture_assessment: "capture_stopped" | "unknown" | "no_source" | "capture_degraded" | "stt_failure" | "capture_ok" | "capture_stale" | "capture_starting" | "capture_blocked";
             /** Disk Free */
             disk_free: number;
             /** Ffmpeg */

@@ -649,9 +649,14 @@ const pendingJobs = computed(() => jobCount(["pending"]));
 const runningJobs = computed(() => jobCount(["running"]));
 const cancellingJobs = computed(() => jobCount(["cancelling"]));
 const captureAlert = computed(() =>
-  ["unknown", "no_source", "capture_degraded", "stt_failure"].includes(
-    health.value?.capture_assessment,
-  ),
+  [
+    "unknown",
+    "no_source",
+    "capture_degraded",
+    "stt_failure",
+    "capture_stale",
+    "capture_blocked",
+  ].includes(health.value?.capture_assessment),
 );
 const samplesAlert = computed(
   () =>
@@ -684,6 +689,9 @@ const captureLabel = computed(() => {
     capture_stopped: "arrêtée",
     capture_ok: "active",
     capture_degraded: "dégradée",
+    capture_stale: "périmée",
+    capture_starting: "démarrage",
+    capture_blocked: "bloquée",
     no_source: "aucune source",
     stt_failure: "échec STT",
     unknown: "indisponible",

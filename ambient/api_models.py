@@ -239,6 +239,9 @@ class DoctorResponse(ResponseModel):
         "capture_degraded",
         "stt_failure",
         "capture_ok",
+        "capture_stale",
+        "capture_starting",
+        "capture_blocked",
     ]
     backlog_seconds: float
     suggested_profiles: list[STTProfile]

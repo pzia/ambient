@@ -147,7 +147,13 @@ def test_doctor_assessment_stt_failure():
 
     t = SimpleNamespace(frames_read=10, frames_lost=0, write_errors=0, restarts=0)
     audio.publish_capture_stats({"mic": t}, {}, True, {"mic"})
+    # #153 : la boucle publie toujours 'pcm' avec les statistiques ; sans trames
+    # récentes prouvées, doctor ne doit pas annoncer une capture saine.
     with store.db(True) as d:
+        d.execute(
+            "insert or replace into runtime values('pcm',?)",
+            (json.dumps([audio.elapsed() - 1.0]),),
+        )
         d.execute(
             "update config set value=json_set(value,'$.record',json('true')) where id=1"
         )

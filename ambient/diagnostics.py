@@ -37,18 +37,39 @@ def doctor(deep=False):
         integrity = d.execute(
             "pragma quick_check" if deep else "select 'unchecked'"
         ).fetchone()[0]
+    now = time.time()
+    streams = (
+        sum(
+            0 <= audio.elapsed() - t < CAPTURE_FRAME_WINDOW_S
+            for t in json.loads(r[0])
+        )
+        if r
+        else 0
+    )
     if not c.record:
-        assessment = "capture_stopped"
+        assessment = "capture_stopped"  # arrêt volontaire
     elif capture_stats is None:
-        assessment = "unknown"
-    elif capture_stats["state"] == "degraded":
-        assessment = "capture_degraded"  # trames perdues, redémarrages, écritures
+        assessment = "unknown"  # jamais publié : démarrage non observé
+    elif now - capture_stats.get("updated", 0) > CAPTURE_STALE_S:
+        # #153 : des statistiques « ok » périmées ne prouvent rien — le
+        # processus de capture est vraisemblablement arrêté.
+        assessment = "capture_stale"
+    elif capture_stats["state"] == "stopped":
+        assessment = "capture_starting"  # record redemandé, bascule en cours
     elif capture_stats["state"] == "no_source":
         assessment = "no_source"
+    elif capture_stats["state"] == "degraded":
+        assessment = "capture_degraded"  # trames perdues, redémarrages, écritures
+    elif not capture_stats["frames_read"]:
+        assessment = "capture_starting"  # démarrage : aucune trame lue
+    elif not streams:
+        # #153 : statistiques fraîches mais aucune trame dans la fenêtre :
+        # les trames ne circulent plus, ce n'est pas une capture saine.
+        assessment = "capture_blocked"
     elif failed:
         assessment = "stt_failure"  # capture saine mais jobs STT en échec
     else:
-        # Capture saine : silence réel ou parole en cours, à affine r dans l'UI.
+        # Trames qui circulent : silence réel ou parole en cours.
         assessment = "capture_ok"
     return dict(
         version="2.0.0-alpha.3",
@@ -69,7 +90,7 @@ def doctor(deep=False):
         mounted=not c.volume or c.volume in archive.volumes(),
         record=c.record,
         live=c.live,
-        streams=sum(0 <= audio.elapsed() - t < 4 for t in json.loads(r[0])) if r else 0,
+        streams=streams,
         models={p: jobs.available(p, deep) for p in PROFILES},
         tiny_empty=empty,
         latency_ms=timings,
@@ -84,6 +105,14 @@ DEFAULT_LOGS_WINDOW_MINUTES = 30
 MAX_LOGS_BYTES = 1024 * 1024
 MAX_LOGS_LINES = 5000
 MAX_LOG_MESSAGE_CHARS = 4096
+
+# #153 : fraîcheur exigée avant d'annoncer une capture saine. La boucle de
+# capture publie ses statistiques environ chaque seconde ; 30 s sans
+# publication signifient un processus arrêté ou bloqué. Le blocage est détecté
+# quand aucune trame n'a circulé dans la fenêtre de 4 s des flux actifs,
+# avant que la boucle ne retire la piste muette après 5 s.
+CAPTURE_STALE_S = 30.0
+CAPTURE_FRAME_WINDOW_S = 4.0
 
 
 def _iso(epoch):
