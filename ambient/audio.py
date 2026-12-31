@@ -371,7 +371,7 @@ def retire_track(retired, name, t):
 
 
 def publish_capture_stats(tracks, retired, recording, wanted, cause=None):
-    """#96/#156 : publie les compteurs de capture dans runtime pour doctor/API.
+    """#96/#156/#175 : publie les compteurs de capture dans runtime pour doctor/API.
 
     ``tracks`` sont les pistes actives, ``retired`` celles retirées (compteurs
     conservés et cumulés, #155). Les compteurs de premier niveau sont cumulatifs
@@ -380,7 +380,9 @@ def publish_capture_stats(tracks, retired, recording, wanted, cause=None):
     distingue capture active, dégradée, sans source ou arrêtée. ``cause``
     précise la raison de non-capture (#156) : arrêt volontaire, espace
     insuffisant, échec d'énumération, absence de source ; à défaut elle est
-    déduite des compteurs (écriture, perte, redémarrage).
+    déduite des compteurs (écriture, perte, redémarrage). ``wanted`` liste les
+    sources voulues et chaque piste expose ``last`` (tick de sa dernière trame,
+    domaine CLOCK_BOOTTIME) pour la fraîcheur par source (#175).
     """
     active = list(tracks.values())
     frames_read = sum(t.frames_read for t in active)
@@ -414,12 +416,14 @@ def publish_capture_stats(tracks, retired, recording, wanted, cause=None):
         "frames_lost": frames_lost,
         "track_restarts": restarts,
         "write_errors": write_errors,
+        "wanted": sorted(wanted),
         "tracks": {
             name: {
                 "frames_read": t.frames_read,
                 "frames_lost": t.frames_lost,
                 "write_errors": t.write_errors,
                 "restarts": t.restarts,
+                "last": getattr(t, "last", None),
             }
             for name, t in tracks.items()
         },
