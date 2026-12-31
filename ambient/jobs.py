@@ -120,6 +120,37 @@ def admission(seconds: int) -> str:
     return "OK"
 
 
+def backlog_seconds() -> float:
+    """#92 : durée audio totale des jobs non terminés (file d'attente)."""
+    with db() as d:
+        row = d.execute(
+            "select coalesce(sum(assets.ms),0) from jobs join assets on assets.id=asset"
+            " where jobs.state in ('pending','running','cancelling')"
+        ).fetchone()
+    return row[0] / 1000.0
+
+
+def suggest_profiles() -> list[str]:
+    """#92 : profils bornés proposés d'après les capacités détectées.
+
+    Heuristique conservative à calibrer sur le poste cible (#89) : sur
+    batterie ou charge élevée, seule la capture + TinyASR sont proposées.
+    Proposition réversible : le choix effectif reste Settings.profiles,
+    modifiable manuellement dans les réglages.
+    """
+    if not heavy():
+        return ["tiny"]
+    try:
+        ram_gib = psutil.virtual_memory().total / 1024**3
+    except OSError:
+        return ["tiny"]
+    if ram_gib >= 16:
+        return ["tiny", "nano", "2b"]
+    if ram_gib >= 8:
+        return ["tiny", "nano"]
+    return ["tiny"]
+
+
 def should_yield(j):
     with db() as d:
         c = settings(d)
