@@ -52,8 +52,12 @@ Les issues GitHub sont le backlog actif. Cette section est un index de lecture s
 
 ### P0 : bloquants pour la prochaine alpha
 
-- [#89](https://github.com/pzia/ambient/issues/89) : validation matérielle Ubuntu 26.04 et reprises après incidents
-- [#75](https://github.com/pzia/ambient/issues/75) : regroupement des extraits courts pour la consolidation ASR (implémentation fusionnée sur `main`, ticket encore ouvert à valider/clôturer)
+- [#89](https://github.com/pzia/ambient/issues/89) : validation matérielle Ubuntu 26.04 et reprises après incidents (nécessite le poste cible)
+- [#92](https://github.com/pzia/ambient/issues/92) : calibration automatique des budgets CPU/RAM et de la préemption
+- [#96](https://github.com/pzia/ambient/issues/96) : supervision, journalisation et typage REST
+- [#107](https://github.com/pzia/ambient/issues/107) : isolation des moteurs STT et de leurs workers persistants (partiellement livré via #109 ; reste l'isolement Parakeet en processus dédié et le budget global)
+- [#108](https://github.com/pzia/ambient/issues/108) : timeline et réconciliation d'une conversation multi-sources (chantier ADR + prototype vertical)
+- [#113](https://github.com/pzia/ambient/issues/113) : édition dans la même session pendant la transcription en direct
 
 ### P1 : parité fonctionnelle et fiabilisation
 
@@ -62,17 +66,14 @@ Les issues GitHub sont le backlog actif. Cette section est un index de lecture s
 - [#31](https://github.com/pzia/ambient/issues/31) : documents personnalisés et titrage automatique
 - [#32](https://github.com/pzia/ambient/issues/32) : benchmark endurance et performance API, avec le volet qualité dans #90
 - [#71](https://github.com/pzia/ambient/issues/71) : évaluation de TranscribePsy-250M EU-sub
-- [#77](https://github.com/pzia/ambient/issues/77) : persistance des moteurs STT en mémoire
-- [#78](https://github.com/pzia/ambient/issues/78) : mesure du regroupement ASR sur le français
 - [#79](https://github.com/pzia/ambient/issues/79) : détection des hallucinations et répétitions
 - [#80](https://github.com/pzia/ambient/issues/80) : comparaison des transcriptions concurrentes
 - [#85](https://github.com/pzia/ambient/issues/85) : indicateurs synthétiques dans l’en-tête
-- [#87](https://github.com/pzia/ambient/issues/87) : intégration de Parakeet TDT 0.6B v3
 - [#90](https://github.com/pzia/ambient/issues/90) : corpus français et qualité face à Whisper Turbo
 - [#91](https://github.com/pzia/ambient/issues/91) : diarisation automatique et alignement mot
-- [#92](https://github.com/pzia/ambient/issues/92) : calibration CPU/RAM et préemption
 - [#93](https://github.com/pzia/ambient/issues/93) : configuration UI des modèles, de la maintenance et des mises à jour
-- [#96](https://github.com/pzia/ambient/issues/96) : supervision, journalisation et typage REST
+
+Tickets clos récemment (implémentation fusionnée sur `main`) : #48, #74, #75, #76, #77, #78, #87, #98, #101, #102, #103, #104. Leurs suivis matériels ou de validation restent rattachés : #48 vers #89/#90, #77 et #87 vers les mesures réelles sur le poste, #98 et #104 vers la fourniture des hashes réels des modèles Whisper.
 
 Les tickets fermés ne sont plus listés comme actifs. Leurs suivis restent rattachés : #28 et #29 vers #80, #30 vers #81, #48 vers #89/#90. Les livraisons #37, #38, #40, #41, #72, #74 et #76 restent dans l’historique GitHub.
 
