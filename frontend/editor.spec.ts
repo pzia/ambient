@@ -503,6 +503,7 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
   await scroller.evaluate((el) => {
     el.scrollTop = 120;
   });
+  await page.waitForTimeout(100);
   const selection = await page.evaluate(() => getSelection()?.toString());
   const scroll = await scroller.evaluate((el) => el.scrollTop);
   const topbarHeight = await page
