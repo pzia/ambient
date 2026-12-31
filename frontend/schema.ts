@@ -619,6 +619,104 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AttachmentDetail */
+        AttachmentDetail: {
+            /** Created At */
+            created_at: number;
+            /** Filename */
+            filename: string;
+            /** Format */
+            format: string;
+            /** Id */
+            id: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+            /** Text */
+            text: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AttachmentSummary */
+        AttachmentSummary: {
+            /** Created At */
+            created_at: number;
+            /** Filename */
+            filename: string;
+            /** Format */
+            format: string;
+            /** Id */
+            id: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AudioReference */
+        AudioReference: {
+            /** Clock Domain */
+            clock_domain: string;
+            /** End Sample */
+            end_sample?: number | null;
+            /**
+             * Forced Max Duration
+             * @default false
+             */
+            forced_max_duration: boolean;
+            /** Frame Ms */
+            frame_ms?: number | null;
+            /**
+             * Lead In Samples
+             * @default 0
+             */
+            lead_in_samples: number;
+            /**
+             * Leading Overlap Samples
+             * @default 0
+             */
+            leading_overlap_samples: number;
+            /**
+             * Legacy
+             * @default false
+             */
+            legacy: boolean;
+            /** Legacy Ms */
+            legacy_ms?: number | null;
+            /** Legacy Start */
+            legacy_start?: number | null;
+            /** Pcm Samples */
+            pcm_samples: number;
+            /**
+             * Sample Rate
+             * @default 16000
+             */
+            sample_rate: number;
+            /** Segmentation Version */
+            segmentation_version: number;
+            /** Source */
+            source: string;
+            /** Start Sample */
+            start_sample?: number | null;
+            /** Start Unix */
+            start_unix?: number | null;
+            /** Threshold Rms */
+            threshold_rms?: number | null;
+            /**
+             * Time Base
+             * @enum {string}
+             */
+            time_base: "unix" | "source-relative";
+            /**
+             * Trailing Overlap Samples
+             * @default 0
+             */
+            trailing_overlap_samples: number;
+            /** Vad Version */
+            vad_version: string;
+        };
         /** Body_ingest_api_v1_import_post */
         Body_ingest_api_v1_import_post: {
             /**
@@ -672,10 +770,47 @@ export interface components {
              */
             version: number;
         };
+        /** CaptureStats */
+        CaptureStats: {
+            /** Frames Lost */
+            frames_lost: number;
+            /** Frames Read */
+            frames_read: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "stopped" | "no_source" | "degraded" | "ok";
+            /** Track Restarts */
+            track_restarts: number;
+            /** Tracks */
+            tracks: {
+                [key: string]: components["schemas"]["CaptureTrack"];
+            };
+            /** Updated */
+            updated: number;
+            /** Write Errors */
+            write_errors: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** CaptureToggle */
         CaptureToggle: {
             /** Enabled */
             enabled: boolean;
+        };
+        /** CaptureTrack */
+        CaptureTrack: {
+            /** Frames Lost */
+            frames_lost: number;
+            /** Frames Read */
+            frames_read: number;
+            /** Restarts */
+            restarts: number;
+            /** Write Errors */
+            write_errors: number;
+        } & {
+            [key: string]: unknown;
         };
         /** ConfirmSpeakerRequest */
         ConfirmSpeakerRequest: {
@@ -763,6 +898,122 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** Decoration */
+        Decoration: {
+            /** Approximate */
+            approximate: boolean;
+            /** End */
+            end: number;
+            /** Kind */
+            kind: string;
+            /** Origin */
+            origin: string;
+            /** Start */
+            start: number;
+            /** State */
+            state: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** DeviceList */
+        DeviceList: {
+            /** Sources */
+            sources: string[];
+            /** Volumes */
+            volumes: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** DoctorResponse */
+        DoctorResponse: {
+            /** Backlog Seconds */
+            backlog_seconds: number;
+            capture: components["schemas"]["CaptureStats"] | null;
+            /**
+             * Capture Assessment
+             * @enum {string}
+             */
+            capture_assessment: "capture_stopped" | "unknown" | "no_source" | "capture_degraded" | "stt_failure" | "capture_ok";
+            /** Disk Free */
+            disk_free: number;
+            /** Ffmpeg */
+            ffmpeg: boolean;
+            /**
+             * Heavy Admission
+             * @enum {string}
+             */
+            heavy_admission: "POWER_OR_LOAD" | "IDLE_UNAVAILABLE" | "DESKTOP_ACTIVE" | "OK";
+            /** Integrity */
+            integrity: string;
+            /** Jobs */
+            jobs: components["schemas"]["JobCount"][];
+            latency_ms: components["schemas"]["LatencySummaries"];
+            /** Live */
+            live: boolean;
+            models: components["schemas"]["ModelAvailability"];
+            /** Mounted */
+            mounted: boolean;
+            /** Pending Clips */
+            pending_clips: number;
+            /** Pending Oldest Age S */
+            pending_oldest_age_s: number | null;
+            /** Purge Blocked */
+            purge_blocked: number;
+            /** Record */
+            record: boolean;
+            /** Sources */
+            sources: number;
+            /** Space */
+            space: boolean;
+            /** Sqlite */
+            sqlite: string;
+            /** Streams */
+            streams: number;
+            /** Suggested Profiles */
+            suggested_profiles: ("tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet")[];
+            /** Tiny Empty */
+            tiny_empty: number;
+            /** Version */
+            version: string;
+            /** Workers */
+            workers: components["schemas"]["DoctorWorker"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** DoctorWorker */
+        DoctorWorker: {
+            /** Heartbeat */
+            heartbeat: number | null;
+            /** Last Error Code */
+            last_error_code: string | null;
+            /** Next Retry At */
+            next_retry_at: number | null;
+            /** Retry Count */
+            retry_count: number;
+            /** State */
+            state: string;
+            /** Updated */
+            updated: number | null;
+            /** Worker */
+            worker: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** DocumentVersion */
+        DocumentVersion: {
+            /** Kind */
+            kind: string;
+            /** Rev */
+            rev: number;
+            /** Sid */
+            sid: number;
+            /** Source */
+            source: string;
+            /** Value */
+            value: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** Edit */
         Edit: {
             /** Base */
@@ -803,6 +1054,29 @@ export interface components {
              * @default false
              */
             words: boolean;
+        };
+        /** EngineComparison */
+        EngineComparison: {
+            "2b": components["schemas"]["EngineResult"] | null;
+            nano: components["schemas"]["EngineResult"] | null;
+            parakeet: components["schemas"]["EngineResult"] | null;
+            small: components["schemas"]["EngineResult"] | null;
+            tiny: components["schemas"]["EngineResult"] | null;
+            turbo: components["schemas"]["EngineResult"] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** EngineResult */
+        EngineResult: {
+            /** Result */
+            result: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "running" | "completed" | "cancelling" | "cancelled" | "failed";
+        } & {
+            [key: string]: unknown;
         };
         /** ErrorDetail */
         ErrorDetail: {
@@ -899,6 +1173,23 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** JobCount */
+        JobCount: {
+            /** Count */
+            count: number;
+            /**
+             * Profile
+             * @enum {string}
+             */
+            profile: "tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "running" | "completed" | "cancelling" | "cancelled" | "failed";
+        } & {
+            [key: string]: unknown;
+        };
         /** JobListResponse */
         JobListResponse: {
             /** Items */
@@ -918,19 +1209,142 @@ export interface components {
             due: number;
             /** Id */
             id: number;
-            /** Profile */
-            profile: string;
+            /**
+             * Profile
+             * @enum {string}
+             */
+            profile: "tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet";
             /** Sid */
             sid?: number | null;
-            /** State */
-            state: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "running" | "completed" | "cancelling" | "cancelled" | "failed";
             /** Tries */
             tries: number;
+        };
+        /** JobVersion */
+        JobVersion: {
+            /** Created */
+            created: number;
+            /** Events */
+            events: string | null;
+            /** Id */
+            id: number;
+            /** Result */
+            result: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LatencySummaries */
+        LatencySummaries: {
+            first_partial: components["schemas"]["LatencySummary"];
+            tiny_final: components["schemas"]["LatencySummary"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** LatencySummary */
+        LatencySummary: {
+            /** Count */
+            count: number;
+            /** Last */
+            last: number | null;
+            /** P50 */
+            p50: number | null;
+            /** P95 */
+            p95: number | null;
+        } & {
+            [key: string]: unknown;
         };
         /** MergeRequest */
         MergeRequest: {
             /** Source Sid */
             source_sid: number;
+        };
+        /** ModelAvailability */
+        ModelAvailability: {
+            /** 2B */
+            "2b": boolean;
+            /** Nano */
+            nano: boolean;
+            /** Parakeet */
+            parakeet: boolean;
+            /** Small */
+            small: boolean;
+            /** Tiny */
+            tiny: boolean;
+            /** Turbo */
+            turbo: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MultipleProfilesConflict */
+        MultipleProfilesConflict: {
+            /** Alias */
+            alias: string;
+            /** Assets */
+            assets: string[];
+            /** Profile Ids */
+            profile_ids: number[];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "multiple_profiles";
+        } & {
+            [key: string]: unknown;
+        };
+        /** Passage */
+        Passage: {
+            /** Id */
+            id: string;
+            /** Ms */
+            ms: number | null;
+            /**
+             * Purged
+             * @enum {integer}
+             */
+            purged: 0 | 1;
+            /** Range */
+            range: [
+                number,
+                number
+            ] | null;
+            /** Source */
+            source: string | null;
+            /** Start */
+            start: number | null;
+            timeline: components["schemas"]["AudioReference"];
+        } & {
+            [key: string]: unknown;
+        };
+        /** RawJob */
+        RawJob: {
+            /** Asset */
+            asset: string;
+            /** Due */
+            due: number;
+            /** Events */
+            events: string | null;
+            /** Id */
+            id: number;
+            /**
+             * Profile
+             * @enum {string}
+             */
+            profile: "tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet";
+            /** Result */
+            result: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "pending" | "running" | "completed" | "cancelling" | "cancelled" | "failed";
+            /** Tries */
+            tries: number;
+        } & {
+            [key: string]: unknown;
         };
         /** ReassignSpeakerRequest */
         ReassignSpeakerRequest: {
@@ -1095,6 +1509,26 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** SessionSummary */
+        SessionSummary: {
+            /** Active */
+            active: number | null;
+            /** Created */
+            created: number;
+            /** Id */
+            id: number;
+            /**
+             * Pin
+             * @enum {integer}
+             */
+            pin: 0 | 1;
+            /** Rev */
+            rev: number;
+            /** Title */
+            title: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** Settings */
         Settings: {
             /**
@@ -1176,6 +1610,31 @@ export interface components {
              */
             volume: string;
         };
+        /** SpeakerAssignment */
+        SpeakerAssignment: {
+            /** Alias */
+            alias: string;
+            /** Asset */
+            asset: string;
+            /** Created */
+            created: number;
+            /** Embedding Model */
+            embedding_model: string | null;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string | null;
+            /** Origin */
+            origin: string;
+            /** Profile Id */
+            profile_id: number;
+            /** Provenance */
+            provenance: string;
+            /** Sid */
+            sid: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** SplitRequest */
         SplitRequest: {
             /** Pos */
@@ -1212,6 +1671,52 @@ export interface components {
             /** Source */
             source: string;
         };
+        /** Transcript */
+        Transcript: {
+            /** Active */
+            active: number | null;
+            /** Annotations */
+            annotations: [
+                number,
+                string
+            ][];
+            /** Body */
+            body: string;
+            /** Created */
+            created: number;
+            /** Decorations */
+            decorations: components["schemas"]["Decoration"][];
+            /** Id */
+            id: number;
+            /** Passages */
+            passages: components["schemas"]["Passage"][];
+            /**
+             * Pin
+             * @enum {integer}
+             */
+            pin: 0 | 1;
+            /** Profiles */
+            profiles: {
+                [key: string]: number | null;
+            };
+            /** Rev */
+            rev: number;
+            /** Speakers */
+            speakers: [
+                number,
+                string,
+                string
+            ][];
+            /** Tags */
+            tags: [
+                number,
+                string
+            ][];
+            /** Title */
+            title: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** TranscriptHypothesis */
         TranscriptHypothesis: {
             /** Confidence */
@@ -1243,6 +1748,20 @@ export interface components {
              * @default []
              */
             words: components["schemas"]["HypothesisWord"][];
+        };
+        /** UnassignedLabelConflict */
+        UnassignedLabelConflict: {
+            /** Alias */
+            alias: string;
+            /** Message */
+            message: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "unassigned_label";
+        } & {
+            [key: string]: unknown;
         };
         /** ValidationError */
         ValidationError: {
@@ -1306,9 +1825,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["EngineComparison"];
                 };
             };
             /** @description Non authentifié */
@@ -1466,9 +1983,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["JobVersion"][];
                 };
             };
             /** @description Non authentifié */
@@ -1542,9 +2057,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["AttachmentSummary"][];
                 };
             };
             /** @description Non authentifié */
@@ -1622,9 +2135,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AttachmentSummary"];
                 };
             };
             /** @description Non authentifié */
@@ -1700,9 +2211,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["AttachmentDetail"];
                 };
             };
             /** @description Non authentifié */
@@ -1854,7 +2363,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "audio/wav": string;
                 };
             };
             /** @description Non authentifié */
@@ -2084,9 +2593,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DeviceList"];
                 };
             };
             /** @description Non authentifié */
@@ -2547,9 +3054,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["SessionSummary"][];
                 };
             };
             /** @description Non authentifié */
@@ -2699,9 +3204,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["Transcript"];
                 };
             };
             /** @description Non authentifié */
@@ -2853,9 +3356,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["DocumentVersion"][];
                 };
             };
             /** @description Non authentifié */
@@ -2933,7 +3434,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "text/event-stream": string;
                 };
             };
             /** @description Non authentifié */
@@ -3247,9 +3748,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["RawJob"][];
                 };
             };
             /** @description Non authentifié */
@@ -3479,9 +3978,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["SpeakerAssignment"][];
                 };
             };
             /** @description Non authentifié */
@@ -3637,9 +4134,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": (components["schemas"]["MultipleProfilesConflict"] | components["schemas"]["UnassignedLabelConflict"])[];
                 };
             };
             /** @description Non authentifié */
@@ -4184,9 +4679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DoctorResponse"];
                 };
             };
             /** @description Non authentifié */

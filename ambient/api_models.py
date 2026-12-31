@@ -1,0 +1,244 @@
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .config import STTProfile
+from .timeline import AudioReference
+
+JobStatus = Literal[
+    "pending", "running", "completed", "cancelling", "cancelled", "failed"
+]
+
+
+class ResponseModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class DeviceList(ResponseModel):
+    sources: list[str]
+    volumes: list[str]
+
+
+class SessionSummary(ResponseModel):
+    id: int
+    title: str
+    rev: int
+    pin: Literal[0, 1]
+    active: float | None
+    created: float
+
+
+class Passage(ResponseModel):
+    id: str
+    source: str | None
+    start: float | None
+    ms: int | None
+    purged: Literal[0, 1]
+    range: tuple[int, int] | None
+    timeline: AudioReference
+
+
+class Decoration(ResponseModel):
+    start: int
+    end: int
+    kind: str
+    origin: str
+    state: str
+    approximate: bool
+
+
+class Transcript(ResponseModel):
+    id: int
+    title: str
+    body: str
+    rev: int
+    pin: Literal[0, 1]
+    active: float | None
+    created: float
+    annotations: list[tuple[int, str]]
+    tags: list[tuple[int, str]]
+    speakers: list[tuple[int, str, str]]
+    profiles: dict[str, int | None]
+    passages: list[Passage]
+    decorations: list[Decoration]
+
+
+class AttachmentSummary(ResponseModel):
+    id: str
+    filename: str
+    format: str
+    sha256: str
+    size: int
+    created_at: float
+
+
+class AttachmentDetail(AttachmentSummary):
+    text: str
+
+
+class MultipleProfilesConflict(ResponseModel):
+    alias: str
+    type: Literal["multiple_profiles"]
+    assets: list[str]
+    profile_ids: list[int]
+
+
+class UnassignedLabelConflict(ResponseModel):
+    alias: str
+    type: Literal["unassigned_label"]
+    message: str
+
+
+SpeakerConflict = Annotated[
+    MultipleProfilesConflict | UnassignedLabelConflict,
+    Field(discriminator="type"),
+]
+
+
+class SpeakerAssignment(ResponseModel):
+    id: int
+    sid: int
+    asset: str
+    alias: str
+    profile_id: int
+    origin: str
+    provenance: str
+    created: float
+    name: str | None
+    embedding_model: str | None
+
+
+class RawJob(ResponseModel):
+    id: int
+    asset: str
+    profile: STTProfile
+    state: JobStatus
+    tries: int
+    due: float
+    result: str | None
+    events: str | None
+
+
+class JobVersion(ResponseModel):
+    id: int
+    result: str | None
+    events: str | None
+    created: float
+
+
+class EngineResult(ResponseModel):
+    result: str | None
+    state: JobStatus
+
+
+class EngineComparison(ResponseModel):
+    tiny: EngineResult | None
+    nano: EngineResult | None
+    two_b: EngineResult | None = Field(alias="2b")
+    small: EngineResult | None
+    turbo: EngineResult | None
+    parakeet: EngineResult | None
+
+
+class DocumentVersion(ResponseModel):
+    sid: int
+    rev: int
+    kind: str
+    source: str
+    value: str
+
+
+class OperationEvent(ResponseModel):
+    rev: int
+    origin: str
+    payload: str
+
+
+class CaptureTrack(ResponseModel):
+    frames_read: int
+    frames_lost: int
+    write_errors: int
+    restarts: int
+
+
+class CaptureStats(ResponseModel):
+    state: Literal["stopped", "no_source", "degraded", "ok"]
+    frames_read: int
+    frames_lost: int
+    track_restarts: int
+    write_errors: int
+    tracks: dict[str, CaptureTrack]
+    updated: float
+
+
+class LatencySummary(ResponseModel):
+    count: int
+    last: int | None
+    p50: int | None
+    p95: int | None
+
+
+class LatencySummaries(ResponseModel):
+    first_partial: LatencySummary
+    tiny_final: LatencySummary
+
+
+class JobCount(ResponseModel):
+    profile: STTProfile
+    state: JobStatus
+    count: int
+
+
+class DoctorWorker(ResponseModel):
+    worker: str
+    state: str
+    heartbeat: float | None
+    retry_count: int
+    next_retry_at: float | None
+    last_error_code: str | None
+    updated: float | None
+
+
+class ModelAvailability(ResponseModel):
+    tiny: bool
+    nano: bool
+    two_b: bool = Field(alias="2b")
+    small: bool
+    turbo: bool
+    parakeet: bool
+
+
+class DoctorResponse(ResponseModel):
+    version: str
+    sqlite: str
+    integrity: str
+    heavy_admission: Literal[
+        "POWER_OR_LOAD", "IDLE_UNAVAILABLE", "DESKTOP_ACTIVE", "OK"
+    ]
+    pending_clips: int
+    pending_oldest_age_s: float | None
+    capture: CaptureStats | None
+    capture_assessment: Literal[
+        "capture_stopped",
+        "unknown",
+        "no_source",
+        "capture_degraded",
+        "stt_failure",
+        "capture_ok",
+    ]
+    backlog_seconds: float
+    suggested_profiles: list[STTProfile]
+    space: bool
+    purge_blocked: int
+    disk_free: int
+    ffmpeg: bool
+    sources: int
+    mounted: bool
+    record: bool
+    live: bool
+    streams: int
+    models: ModelAvailability
+    tiny_empty: int
+    latency_ms: LatencySummaries
+    jobs: list[JobCount]
+    workers: list[DoctorWorker]

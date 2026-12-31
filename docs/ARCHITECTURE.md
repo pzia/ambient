@@ -113,6 +113,8 @@ REST versionnée /api/v1 avec schémas validés, pagination, erreurs structurée
 - /jobs, /models, /providers, /settings, /storage, /documents
 - /events : SSE avec identifiant monotone/reprise Last-Event-ID ; events append, partial, operation, job, session, health. REST resynchronise sur lacune de séquence.
 
+Les modèles de réponses de succès et les règles de compatibilité documentée sont spécifiés dans [ADR-0096](ADR-0096-rest-response-models.md).
+
 Édition optimiste basée sur révision et opérations précises, jamais remplacement global sur SSE. API retourne révision/ack/changes/conflict. Voir EDITOR.md. REST et UI ne publient aucun chemin de système de fichiers arbitraire, clé secrète ou audio non autorisé. L'API est liée à loopback exclusivement ; contrôler Host/Origin et requêtes de mutation (protection CSRF/session locale ou bearer de portée limitée) même en local. Pas de CORS permissif ni d'accès LAN.
 
 ## 7. Providers et MCP

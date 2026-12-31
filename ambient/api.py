@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
-from . import archive, audio, core, observability, providers
+from . import api_models, archive, audio, core, observability, providers
 from .access import authorize
 from .config import Settings, STTProfile
 from .diagnostics import doctor
@@ -54,8 +54,8 @@ class JobState(BaseModel):
     id: int
     asset: str
     sid: int | None = None
-    profile: str
-    state: str
+    profile: STTProfile
+    state: api_models.JobStatus
     tries: int
     due: float
 
@@ -174,7 +174,7 @@ async def missing(request, exc):
 
 
 @app.get(P + "/status")
-def status() -> dict:
+def status() -> api_models.DoctorResponse:
     return doctor()
 
 
@@ -185,8 +185,10 @@ def config() -> Settings:
 
 
 @app.get(P + "/devices")
-def devices() -> dict:
-    return dict(sources=audio.sources(), volumes=list(archive.volumes()))
+def devices() -> api_models.DeviceList:
+    return api_models.DeviceList(
+        sources=audio.sources(), volumes=list(archive.volumes())
+    )
 
 
 @app.put(P + "/settings")
@@ -221,7 +223,7 @@ def set_live(t: CaptureToggle) -> bool:
 
 
 @app.get(P + "/sessions")
-def listing(q: str = "", offset: int = 0) -> list[dict]:
+def listing(q: str = "", offset: int = 0) -> list[api_models.SessionSummary]:
     sql = "select id,title,rev,pin,active,created from sessions"
     params = []
     if q:
@@ -293,7 +295,7 @@ def ingest(file: UploadFile) -> int:
 
 
 @app.get(P + "/sessions/{sid}")
-def get(sid: int) -> dict:
+def get(sid: int) -> api_models.Transcript:
     with db() as d:
         return core.transcript(d, sid)
 
@@ -328,7 +330,7 @@ def _save_attachments(items: list[dict]):
 
 
 @app.post(P + "/attachments")
-async def upload_attachment(file: UploadFile) -> dict:
+async def upload_attachment(file: UploadFile) -> api_models.AttachmentSummary:
     from . import attachments as att
 
     content = await file.read()
@@ -355,20 +357,27 @@ async def upload_attachment(file: UploadFile) -> dict:
     items.append(item)
     _save_attachments(items)
     # Ne pas retourner le texte complet dans la réponse de liste
-    return {k: v for k, v in item.items() if k != "text"}
+    return api_models.AttachmentSummary(
+        **{k: v for k, v in item.items() if k != "text"}
+    )
 
 
 @app.get(P + "/attachments")
-def list_attachments() -> list[dict]:
+def list_attachments() -> list[api_models.AttachmentSummary]:
     items = _load_attachments()
-    return [{k: v for k, v in item.items() if k != "text"} for item in items]
+    return [
+        api_models.AttachmentSummary(
+            **{k: v for k, v in item.items() if k != "text"}
+        )
+        for item in items
+    ]
 
 
 @app.get(P + "/attachments/{aid}")
-def get_attachment(aid: str) -> dict:
+def get_attachment(aid: str) -> api_models.AttachmentDetail:
     for item in _load_attachments():
         if item["id"] == aid:
-            return item
+            return api_models.AttachmentDetail(**item)
     raise KeyError
 
 
@@ -404,7 +413,7 @@ def confirm_speaker(sid: int, req: ConfirmSpeakerRequest) -> int:
 
 
 @app.get(P + "/sessions/{sid}/speakers/conflicts")
-def speaker_conflicts(sid: int) -> list[dict]:
+def speaker_conflicts(sid: int) -> list[api_models.SpeakerConflict]:
     with db() as d:
         core.session(d, sid)  # vérifie que la session existe
         return core.detect_speaker_conflicts(d, sid)
@@ -425,14 +434,14 @@ def reassign_speaker(sid: int, req: ReassignSpeakerRequest) -> int:
 
 
 @app.get(P + "/sessions/{sid}/speakers/assignments")
-def speaker_assignments(sid: int) -> list[dict]:
+def speaker_assignments(sid: int) -> list[api_models.SpeakerAssignment]:
     with db() as d:
         core.session(d, sid)
         return core.speaker_assignments(d, sid)
 
 
 @app.get(P + "/sessions/{sid}/raw")
-def raw(sid: int) -> list[dict]:
+def raw(sid: int) -> list[api_models.RawJob]:
     with db() as d:
         return rows(
             d,
@@ -521,15 +530,17 @@ def reprocess(aid: str, req: ReprocessRequest) -> int:
 
 
 @app.get(P + "/assets/{aid}/versions")
-def versions(aid: str, profile: str = "tiny") -> list[dict]:
+def versions(aid: str, profile: str = "tiny") -> list[api_models.JobVersion]:
     from . import jobs
-    return jobs.job_versions(aid, profile)
+    return [
+        api_models.JobVersion(**row) for row in jobs.job_versions(aid, profile)
+    ]
 
 
 @app.get(P + "/assets/{aid}/compare")
-def compare(aid: str) -> dict:
+def compare(aid: str) -> api_models.EngineComparison:
     from . import jobs
-    return jobs.compare_engines(aid)
+    return api_models.EngineComparison(**jobs.compare_engines(aid))
 
 
 class RenameRequest(BaseModel):
@@ -555,8 +566,18 @@ def pin(sid: int, value: bool) -> bool:
     return value
 
 
-@app.get(P + "/audio/{aid}")
-def preview(aid: str):
+@app.get(
+    P + "/audio/{aid}",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "content": {
+                "audio/wav": {"schema": {"type": "string", "format": "binary"}}
+            }
+        }
+    },
+)
+def preview(aid: str) -> FileResponse:
     with db() as d:
         if settings(d).record:
             raise HTTPException(409, "Suspendre la capture pour écouter")
@@ -578,23 +599,32 @@ def edit(sid: int, e: core.Edit) -> int:
         raise HTTPException(409, "Révision concurrente") from None
 
 
-def changes(sid, after):
+def changes(sid, after) -> list[api_models.OperationEvent]:
     with db() as d:
-        return rows(
-            d,
-            "select rev,origin,payload from ops where sid=? and rev>? order by rev limit 128",
-            sid,
-            after,
-        )
+        return [
+            api_models.OperationEvent(**row)
+            for row in rows(
+                d,
+                "select rev,origin,payload from ops where sid=? and rev>? order by rev limit 128",
+                sid,
+                after,
+            )
+        ]
 
 
-@app.get(P + "/sessions/{sid}/events")
-async def events(sid: int, request: Request, after: int = 0):
+@app.get(
+    P + "/sessions/{sid}/events",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}
+    },
+)
+async def events(sid: int, request: Request, after: int = 0) -> StreamingResponse:
     async def feed(cursor):
         while True:
             for op in await asyncio.to_thread(changes, sid, cursor):
-                cursor = op["rev"]
-                yield f"id: {cursor}\ndata: {json.dumps(op)}\n\n"
+                cursor = op.rev
+                yield f"id: {cursor}\ndata: {json.dumps(op.model_dump(mode='json'))}\n\n"
             yield ": ping\n\n"
             await asyncio.sleep(0.5)
 
@@ -618,7 +648,7 @@ async def key(request: Request) -> bool:
 
 
 @app.get(P + "/sessions/{sid}/documents")
-def documents(sid: int) -> list[dict]:
+def documents(sid: int) -> list[api_models.DocumentVersion]:
     with db() as d:
         return rows(
             d, "select * from documents where sid=? order by rev desc limit 50", sid

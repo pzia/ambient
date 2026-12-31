@@ -1,6 +1,250 @@
 {
   "components": {
     "schemas": {
+      "AttachmentDetail": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "format",
+          "sha256",
+          "size",
+          "created_at",
+          "text"
+        ],
+        "title": "AttachmentDetail",
+        "type": "object"
+      },
+      "AttachmentSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "format",
+          "sha256",
+          "size",
+          "created_at"
+        ],
+        "title": "AttachmentSummary",
+        "type": "object"
+      },
+      "AudioReference": {
+        "additionalProperties": false,
+        "properties": {
+          "clock_domain": {
+            "title": "Clock Domain",
+            "type": "string"
+          },
+          "end_sample": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Sample"
+          },
+          "forced_max_duration": {
+            "default": false,
+            "title": "Forced Max Duration",
+            "type": "boolean"
+          },
+          "frame_ms": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Ms"
+          },
+          "lead_in_samples": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Lead In Samples",
+            "type": "integer"
+          },
+          "leading_overlap_samples": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Leading Overlap Samples",
+            "type": "integer"
+          },
+          "legacy": {
+            "default": false,
+            "title": "Legacy",
+            "type": "boolean"
+          },
+          "legacy_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Ms"
+          },
+          "legacy_start": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Legacy Start"
+          },
+          "pcm_samples": {
+            "minimum": 0.0,
+            "title": "Pcm Samples",
+            "type": "integer"
+          },
+          "sample_rate": {
+            "default": 16000,
+            "exclusiveMinimum": 0.0,
+            "title": "Sample Rate",
+            "type": "integer"
+          },
+          "segmentation_version": {
+            "minimum": 1.0,
+            "title": "Segmentation Version",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "start_sample": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Sample"
+          },
+          "start_unix": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Unix"
+          },
+          "threshold_rms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold Rms"
+          },
+          "time_base": {
+            "enum": [
+              "unix",
+              "source-relative"
+            ],
+            "title": "Time Base",
+            "type": "string"
+          },
+          "trailing_overlap_samples": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Trailing Overlap Samples",
+            "type": "integer"
+          },
+          "vad_version": {
+            "title": "Vad Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "clock_domain",
+          "time_base",
+          "pcm_samples",
+          "segmentation_version",
+          "vad_version"
+        ],
+        "title": "AudioReference",
+        "type": "object"
+      },
       "Body_ingest_api_v1_import_post": {
         "properties": {
           "file": {
@@ -106,6 +350,59 @@
         "title": "CanonicalSpan",
         "type": "object"
       },
+      "CaptureStats": {
+        "additionalProperties": true,
+        "properties": {
+          "frames_lost": {
+            "title": "Frames Lost",
+            "type": "integer"
+          },
+          "frames_read": {
+            "title": "Frames Read",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "no_source",
+              "degraded",
+              "ok"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "track_restarts": {
+            "title": "Track Restarts",
+            "type": "integer"
+          },
+          "tracks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CaptureTrack"
+            },
+            "title": "Tracks",
+            "type": "object"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "number"
+          },
+          "write_errors": {
+            "title": "Write Errors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "frames_read",
+          "frames_lost",
+          "track_restarts",
+          "write_errors",
+          "tracks",
+          "updated"
+        ],
+        "title": "CaptureStats",
+        "type": "object"
+      },
       "CaptureToggle": {
         "properties": {
           "enabled": {
@@ -117,6 +414,35 @@
           "enabled"
         ],
         "title": "CaptureToggle",
+        "type": "object"
+      },
+      "CaptureTrack": {
+        "additionalProperties": true,
+        "properties": {
+          "frames_lost": {
+            "title": "Frames Lost",
+            "type": "integer"
+          },
+          "frames_read": {
+            "title": "Frames Read",
+            "type": "integer"
+          },
+          "restarts": {
+            "title": "Restarts",
+            "type": "integer"
+          },
+          "write_errors": {
+            "title": "Write Errors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "frames_read",
+          "frames_lost",
+          "write_errors",
+          "restarts"
+        ],
+        "title": "CaptureTrack",
         "type": "object"
       },
       "ConfirmSpeakerRequest": {
@@ -346,6 +672,347 @@
         "title": "ConsolidationRun",
         "type": "object"
       },
+      "Decoration": {
+        "additionalProperties": true,
+        "properties": {
+          "approximate": {
+            "title": "Approximate",
+            "type": "boolean"
+          },
+          "end": {
+            "title": "End",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "kind",
+          "origin",
+          "state",
+          "approximate"
+        ],
+        "title": "Decoration",
+        "type": "object"
+      },
+      "DeviceList": {
+        "additionalProperties": true,
+        "properties": {
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "volumes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Volumes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "volumes"
+        ],
+        "title": "DeviceList",
+        "type": "object"
+      },
+      "DoctorResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "backlog_seconds": {
+            "title": "Backlog Seconds",
+            "type": "number"
+          },
+          "capture": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CaptureStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capture_assessment": {
+            "enum": [
+              "capture_stopped",
+              "unknown",
+              "no_source",
+              "capture_degraded",
+              "stt_failure",
+              "capture_ok"
+            ],
+            "title": "Capture Assessment",
+            "type": "string"
+          },
+          "disk_free": {
+            "title": "Disk Free",
+            "type": "integer"
+          },
+          "ffmpeg": {
+            "title": "Ffmpeg",
+            "type": "boolean"
+          },
+          "heavy_admission": {
+            "enum": [
+              "POWER_OR_LOAD",
+              "IDLE_UNAVAILABLE",
+              "DESKTOP_ACTIVE",
+              "OK"
+            ],
+            "title": "Heavy Admission",
+            "type": "string"
+          },
+          "integrity": {
+            "title": "Integrity",
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/JobCount"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "latency_ms": {
+            "$ref": "#/components/schemas/LatencySummaries"
+          },
+          "live": {
+            "title": "Live",
+            "type": "boolean"
+          },
+          "models": {
+            "$ref": "#/components/schemas/ModelAvailability"
+          },
+          "mounted": {
+            "title": "Mounted",
+            "type": "boolean"
+          },
+          "pending_clips": {
+            "title": "Pending Clips",
+            "type": "integer"
+          },
+          "pending_oldest_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Oldest Age S"
+          },
+          "purge_blocked": {
+            "title": "Purge Blocked",
+            "type": "integer"
+          },
+          "record": {
+            "title": "Record",
+            "type": "boolean"
+          },
+          "sources": {
+            "title": "Sources",
+            "type": "integer"
+          },
+          "space": {
+            "title": "Space",
+            "type": "boolean"
+          },
+          "sqlite": {
+            "title": "Sqlite",
+            "type": "string"
+          },
+          "streams": {
+            "title": "Streams",
+            "type": "integer"
+          },
+          "suggested_profiles": {
+            "items": {
+              "enum": [
+                "tiny",
+                "nano",
+                "2b",
+                "small",
+                "turbo",
+                "parakeet"
+              ],
+              "type": "string"
+            },
+            "title": "Suggested Profiles",
+            "type": "array"
+          },
+          "tiny_empty": {
+            "title": "Tiny Empty",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/DoctorWorker"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "version",
+          "sqlite",
+          "integrity",
+          "heavy_admission",
+          "pending_clips",
+          "pending_oldest_age_s",
+          "capture",
+          "capture_assessment",
+          "backlog_seconds",
+          "suggested_profiles",
+          "space",
+          "purge_blocked",
+          "disk_free",
+          "ffmpeg",
+          "sources",
+          "mounted",
+          "record",
+          "live",
+          "streams",
+          "models",
+          "tiny_empty",
+          "latency_ms",
+          "jobs",
+          "workers"
+        ],
+        "title": "DoctorResponse",
+        "type": "object"
+      },
+      "DoctorWorker": {
+        "additionalProperties": true,
+        "properties": {
+          "heartbeat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heartbeat"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "next_retry_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Retry At"
+          },
+          "retry_count": {
+            "title": "Retry Count",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "updated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated"
+          },
+          "worker": {
+            "title": "Worker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "worker",
+          "state",
+          "heartbeat",
+          "retry_count",
+          "next_retry_at",
+          "last_error_code",
+          "updated"
+        ],
+        "title": "DoctorWorker",
+        "type": "object"
+      },
+      "DocumentVersion": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "sid": {
+            "title": "Sid",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sid",
+          "rev",
+          "kind",
+          "source",
+          "value"
+        ],
+        "title": "DocumentVersion",
+        "type": "object"
+      },
       "Edit": {
         "properties": {
           "base": {
@@ -413,6 +1080,115 @@
           }
         },
         "title": "EngineCapabilities",
+        "type": "object"
+      },
+      "EngineComparison": {
+        "additionalProperties": true,
+        "properties": {
+          "2b": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nano": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parakeet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "small": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tiny": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "turbo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tiny",
+          "nano",
+          "2b",
+          "small",
+          "turbo",
+          "parakeet"
+        ],
+        "title": "EngineComparison",
+        "type": "object"
+      },
+      "EngineResult": {
+        "additionalProperties": true,
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "cancelling",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "state"
+        ],
+        "title": "EngineResult",
         "type": "object"
       },
       "ErrorDetail": {
@@ -670,6 +1446,46 @@
         "title": "HypothesisWord",
         "type": "object"
       },
+      "JobCount": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "profile": {
+            "enum": [
+              "tiny",
+              "nano",
+              "2b",
+              "small",
+              "turbo",
+              "parakeet"
+            ],
+            "title": "Profile",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "cancelling",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "state",
+          "count"
+        ],
+        "title": "JobCount",
+        "type": "object"
+      },
       "JobListResponse": {
         "properties": {
           "items": {
@@ -716,6 +1532,14 @@
             "type": "integer"
           },
           "profile": {
+            "enum": [
+              "tiny",
+              "nano",
+              "2b",
+              "small",
+              "turbo",
+              "parakeet"
+            ],
             "title": "Profile",
             "type": "string"
           },
@@ -731,6 +1555,14 @@
             "title": "Sid"
           },
           "state": {
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "cancelling",
+              "cancelled",
+              "failed"
+            ],
             "title": "State",
             "type": "string"
           },
@@ -750,6 +1582,116 @@
         "title": "JobState",
         "type": "object"
       },
+      "JobVersion": {
+        "additionalProperties": true,
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "number"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          }
+        },
+        "required": [
+          "id",
+          "result",
+          "events",
+          "created"
+        ],
+        "title": "JobVersion",
+        "type": "object"
+      },
+      "LatencySummaries": {
+        "additionalProperties": true,
+        "properties": {
+          "first_partial": {
+            "$ref": "#/components/schemas/LatencySummary"
+          },
+          "tiny_final": {
+            "$ref": "#/components/schemas/LatencySummary"
+          }
+        },
+        "required": [
+          "first_partial",
+          "tiny_final"
+        ],
+        "title": "LatencySummaries",
+        "type": "object"
+      },
+      "LatencySummary": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last"
+          },
+          "p50": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50"
+          },
+          "p95": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95"
+          }
+        },
+        "required": [
+          "count",
+          "last",
+          "p50",
+          "p95"
+        ],
+        "title": "LatencySummary",
+        "type": "object"
+      },
       "MergeRequest": {
         "properties": {
           "source_sid": {
@@ -761,6 +1703,245 @@
           "source_sid"
         ],
         "title": "MergeRequest",
+        "type": "object"
+      },
+      "ModelAvailability": {
+        "additionalProperties": true,
+        "properties": {
+          "2b": {
+            "title": "2B",
+            "type": "boolean"
+          },
+          "nano": {
+            "title": "Nano",
+            "type": "boolean"
+          },
+          "parakeet": {
+            "title": "Parakeet",
+            "type": "boolean"
+          },
+          "small": {
+            "title": "Small",
+            "type": "boolean"
+          },
+          "tiny": {
+            "title": "Tiny",
+            "type": "boolean"
+          },
+          "turbo": {
+            "title": "Turbo",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tiny",
+          "nano",
+          "2b",
+          "small",
+          "turbo",
+          "parakeet"
+        ],
+        "title": "ModelAvailability",
+        "type": "object"
+      },
+      "MultipleProfilesConflict": {
+        "additionalProperties": true,
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          },
+          "assets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "profile_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Profile Ids",
+            "type": "array"
+          },
+          "type": {
+            "const": "multiple_profiles",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias",
+          "type",
+          "assets",
+          "profile_ids"
+        ],
+        "title": "MultipleProfilesConflict",
+        "type": "object"
+      },
+      "Passage": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "purged": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Purged",
+            "type": "integer"
+          },
+          "range": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "timeline": {
+            "$ref": "#/components/schemas/AudioReference"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "start",
+          "ms",
+          "purged",
+          "range",
+          "timeline"
+        ],
+        "title": "Passage",
+        "type": "object"
+      },
+      "RawJob": {
+        "additionalProperties": true,
+        "properties": {
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "due": {
+            "title": "Due",
+            "type": "number"
+          },
+          "events": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "profile": {
+            "enum": [
+              "tiny",
+              "nano",
+              "2b",
+              "small",
+              "turbo",
+              "parakeet"
+            ],
+            "title": "Profile",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "running",
+              "completed",
+              "cancelling",
+              "cancelled",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tries": {
+            "title": "Tries",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "profile",
+          "state",
+          "tries",
+          "due",
+          "result",
+          "events"
+        ],
+        "title": "RawJob",
         "type": "object"
       },
       "ReassignSpeakerRequest": {
@@ -1132,6 +2313,56 @@
         "title": "Segmentation",
         "type": "object"
       },
+      "SessionSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "created": {
+            "title": "Created",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "pin": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Pin",
+            "type": "integer"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "rev",
+          "pin",
+          "active",
+          "created"
+        ],
+        "title": "SessionSummary",
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
@@ -1241,6 +2472,79 @@
         "title": "Settings",
         "type": "object"
       },
+      "SpeakerAssignment": {
+        "additionalProperties": true,
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          },
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "number"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "integer"
+          },
+          "provenance": {
+            "title": "Provenance",
+            "type": "string"
+          },
+          "sid": {
+            "title": "Sid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "sid",
+          "asset",
+          "alias",
+          "profile_id",
+          "origin",
+          "provenance",
+          "created",
+          "name",
+          "embedding_model"
+        ],
+        "title": "SpeakerAssignment",
+        "type": "object"
+      },
       "SplitRequest": {
         "properties": {
           "pos": {
@@ -1337,6 +2641,149 @@
         "title": "TimeMap",
         "type": "object"
       },
+      "Transcript": {
+        "additionalProperties": true,
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "annotations": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Annotations",
+            "type": "array"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created": {
+            "title": "Created",
+            "type": "number"
+          },
+          "decorations": {
+            "items": {
+              "$ref": "#/components/schemas/Decoration"
+            },
+            "title": "Decorations",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/Passage"
+            },
+            "title": "Passages",
+            "type": "array"
+          },
+          "pin": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "Pin",
+            "type": "integer"
+          },
+          "profiles": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Profiles",
+            "type": "object"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "speakers": {
+            "items": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Speakers",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body",
+          "rev",
+          "pin",
+          "active",
+          "created",
+          "annotations",
+          "tags",
+          "speakers",
+          "profiles",
+          "passages",
+          "decorations"
+        ],
+        "title": "Transcript",
+        "type": "object"
+      },
       "TranscriptHypothesis": {
         "additionalProperties": false,
         "properties": {
@@ -1415,6 +2862,31 @@
           "provenance"
         ],
         "title": "TranscriptHypothesis",
+        "type": "object"
+      },
+      "UnassignedLabelConflict": {
+        "additionalProperties": true,
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "const": "unassigned_label",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias",
+          "type",
+          "message"
+        ],
+        "title": "UnassignedLabelConflict",
         "type": "object"
       },
       "ValidationError": {
@@ -1556,9 +3028,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Compare Api V1 Assets  Aid  Compare Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/EngineComparison"
                 }
               }
             },
@@ -1758,8 +3228,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/JobVersion"
                   },
                   "title": "Response Versions Api V1 Assets  Aid  Versions Get",
                   "type": "array"
@@ -1841,8 +3310,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/AttachmentSummary"
                   },
                   "title": "Response List Attachments Api V1 Attachments Get",
                   "type": "array"
@@ -1931,9 +3399,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Upload Attachment Api V1 Attachments Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AttachmentSummary"
                 }
               }
             },
@@ -2110,9 +3576,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Attachment Api V1 Attachments  Aid  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AttachmentDetail"
                 }
               }
             },
@@ -2199,8 +3663,11 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "audio/wav": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -2455,9 +3922,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Devices Api V1 Devices Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DeviceList"
                 }
               }
             },
@@ -3040,8 +4505,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/SessionSummary"
                   },
                   "title": "Response Listing Api V1 Sessions Get",
                   "type": "array"
@@ -3210,9 +4674,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Api V1 Sessions  Sid  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/Transcript"
                 }
               }
             },
@@ -3392,8 +4854,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/DocumentVersion"
                   },
                   "title": "Response Documents Api V1 Sessions  Sid  Documents Get",
                   "type": "array"
@@ -3493,8 +4954,10 @@
         "responses": {
           "200": {
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
             "description": "Successful Response"
@@ -3882,8 +5345,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/RawJob"
                   },
                   "title": "Response Raw Api V1 Sessions  Sid  Raw Get",
                   "type": "array"
@@ -4164,8 +5626,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/SpeakerAssignment"
                   },
                   "title": "Response Speaker Assignments Api V1 Sessions  Sid  Speakers Assignments Get",
                   "type": "array"
@@ -4358,8 +5819,21 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "discriminator": {
+                      "mapping": {
+                        "multiple_profiles": "#/components/schemas/MultipleProfilesConflict",
+                        "unassigned_label": "#/components/schemas/UnassignedLabelConflict"
+                      },
+                      "propertyName": "type"
+                    },
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/MultipleProfilesConflict"
+                      },
+                      {
+                        "$ref": "#/components/schemas/UnassignedLabelConflict"
+                      }
+                    ]
                   },
                   "title": "Response Speaker Conflicts Api V1 Sessions  Sid  Speakers Conflicts Get",
                   "type": "array"
@@ -5005,9 +6479,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Status Api V1 Status Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DoctorResponse"
                 }
               }
             },
