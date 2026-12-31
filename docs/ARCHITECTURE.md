@@ -1,3 +1,4 @@
+
 # Architecture technique
 
 ## 1. Monorepo et frontières
@@ -43,7 +44,7 @@ Python 3.14 est la cible proposée avec validation des dépendances ; si un runt
 - ambient-core.service : capture continue, sessionisation, scheduler, transactions d'écriture métier, supervision des workers. Les workers ne détiennent pas de transactions SQLite pendant l'inférence.
 - ambient-api.service : API, UI statique et SSE réactifs, appels au cœur ou services transactionnels partagés ; les mutations passent par les mêmes invariants métier. Choisir et documenter un mécanisme IPC unique pour les commandes nécessitant le daemon. Les lectures SQLite sont locales et transactionnelles, avec WAL.
 - ambient mcp : processus à la demande via stdio ; appels au REST local, lecture seule par défaut.
-- STT et diarisation : workers enfants persistants tant que justifié, isolés par processus et budget CPU/mémoire ; protocole JSONL/stdio ou socket Unix versionné. Audio sous chemins contrôlés ou flux PCM ; ne jamais interpoler de commande shell. Pas de processus lourd dans l'API.
+- STT et diarisation : workers enfants persistants tant que justifié, isolés par processus et budget CPU/mémoire ; protocole JSONL/stdio ou socket Unix versionné. Audio sous chemins contrôlés ou flux PCM ; ne jamais interpoler de commande shell. Pas de processus lourd dans l'API. La persistance entre extraits et le déchargement après inactivité sont mesurés dans #77.
 - systemd utilisateur surveille les services ; Nice/cgroups et limites adaptables sans casser la capture. Séparer exécution API et inférence.
 
 Python asyncio pour I/O, timers, IPC et HTTP ; thread/process dédié pour opérations bloquantes. La priorité se décide côté backend. Un worker lourd doit rendre les ressources rapidement ; fenêtre courte/checkpoint/annulation coopérative et arrêt propre, kill du seul worker après délai borné si nécessaire.
@@ -71,8 +72,9 @@ Profils : tinyasr-fr-int4, cohere-nano, cohere-2b, whisper-turbo-reference. Cand
 - TinyASR : https://github.com/dkaraush/tinyasr et https://huggingface.co/TelegramMessenger/TinyASR
 - Cohere : https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano et https://huggingface.co/CohereLabs/cohere-transcribe-2.0
 - Runtimes CPU candidats : https://github.com/CrispStrobe/CrispASR et https://github.com/nyosegawa/speech.cpp
-- Diarisation : https://github.com/k2-fsa/sherpa-onnx
+- Diarisation : https://github.com/k2-fsa/sherpa-onnx ; évaluation diarisation/alignement dans #91.
 - Référence Whisper : https://github.com/SYSTRAN/faster-whisper
+- Candidats expérimentaux, non activés par défaut : TranscribePsy (#71) et Parakeet TDT 0.6B v3 (#87), à arbitrer avec le protocole #90.
 
 Les capacités de timestamps dépendent du runtime, non seulement des poids. Certaines conversions Cohere GGUF llama.cpp ne fournissent pas les timestamps mot ; ne pas les retenir pour un chemin nécessitant alignement précis sans aligner explicite. Benchmark comparatif sur français et RAM/CPU avant sélection par défaut. Ne pas charger Nano + 2B simultanément sans mesure ; décharger le 2B dès nécessaire. Les runtimes n'effectuent aucun téléchargement automatique au démarrage ; asset manifest verrouillé, téléchargement explicite au setup/update, vérification checksum et licence.
 
@@ -80,7 +82,7 @@ Les capacités de timestamps dépendent du runtime, non seulement des poids. Cer
 
 Une infrastructure de jobs partagée, avec types et handler distincts : stt_consolidate, stt_precision, diarize, reprocess, summary, cleanup_text, document_generation, export et autres. États pending/running/paused/cancelling/cancelled/completed/failed/retry_wait. Identité logique idempotente par input/version/profil, claim atomique, lease/heartbeat, checkpoint en petits morceaux, retries bornés ou configurés, backoff, timeout et reprise après crash. Garder les checkpoints utiles jusque commit réussi ; libérer les temporaires ensuite.
 
-Ordre de priorité : capture/sauvegarde édition, TinyASR, API, consolidation Nano, tâches interactives explicites selon budget, 2B/LLM de fond. CPU/RAM, pression active, alimentation secteur, input idle et file de capture gouvernent l'admission. Sur batterie ne lancer que capture et TinyASR pour les moteurs STT. Définir délai cible de préemption mesurable (proposition ≤ 5 s à valider sur matériel) et ne pas attendre une retranscription complète. Si le plafond audio local est approché : alerte, purge éligible, arrêt contrôlé quand nécessaire.
+Ordre de priorité : capture/sauvegarde édition, TinyASR, API, consolidation Nano, tâches interactives explicites selon budget, 2B/LLM de fond. CPU/RAM, pression active, alimentation secteur, input idle et file de capture gouvernent l'admission. Sur batterie ne lancer que capture et TinyASR pour les moteurs STT. Définir délai cible de préemption mesurable (proposition ≤ 5 s à valider sur matériel) et ne pas attendre une retranscription complète. Si le plafond audio local est approché : alerte, purge éligible, arrêt contrôlé quand nécessaire. La calibration automatique est suivie dans #92 et sa validation matérielle dans #89.
 
 ## 5. Persistance et recherche
 
@@ -91,7 +93,7 @@ SQLite locale WAL/FTS5, migrations SQL versionnées, connexions explicites, fore
 - documents / document_revisions, document_operations (append, replace, correction annotations)
 - passage_anchors (liens entre stable span, source, times, tokens, révision)
 - speaker_profiles, confirmed_assignments, embeddings versionnés et observations
-- tags, user_annotations, glossary_observations
+- tags, user_annotations, glossary_observations (#94)
 - jobs, checkpoints, audit_events et runtime_state
 - exports, attachments, provider/model config et métriques
 
@@ -113,10 +115,10 @@ REST versionnée /api/v1 avec schémas validés, pagination, erreurs structurée
 
 ## 7. Providers et MCP
 
-Providers OpenAI-compatible : base_url normalisée (éviter /v1/v1), api_key facultative pour serveur local selon politique, temps limites, mapping des formats, découverte /models et capacités, circuit breaker, retries et quotas, limites de contexte et sortie, HTTPX. /audio/transcriptions et /chat/completions sont indépendants. Modèles et tâches référencent des IDs. Provider distant seulement avec permission par usage et information claire sur le contenu transmis. No automatic external failover by default. LLM conversationnel distant, pas d'installation d'un moteur local de chat.
+Providers OpenAI-compatible : base_url normalisée (éviter /v1/v1), api_key facultative pour serveur local selon politique, temps limites, mapping des formats, découverte /models et capacités, circuit breaker, retries et quotas, limites de contexte et sortie, HTTPX. /audio/transcriptions et /chat/completions sont indépendants. Modèles et tâches référencent des IDs. Provider distant seulement avec permission par usage et information claire sur le contenu transmis. No automatic external failover by default. LLM conversationnel distant, pas d'installation d'un moteur local de chat. La correction LLM conservatrice et ses propositions réversibles sont encadrées dans #95.
 
 MCP : SDK Python officiel https://github.com/modelcontextprotocol/python-sdk, version testée verrouillée. Local stdio via ambient mcp ; tools read-only list_sessions, search_transcripts, get_transcript, get_passage, list_speakers, get_summary, get_documents, get_annotations, get_tags, get_status, get_diagnostics. Ressources avec URI stable si utile. Respecter pagination/limites, citations/ancres avec session et temps. API de corrections proposées facultative, avec validation utilisateur et autorisation explicite. Pas d'accès brut aux secrets, pas de commandes shell arbitraires, pas d'upload automatique au client externe. Garder stdout réservé au protocole ; logs stderr/journald.
 
 ## 8. Documentation et tests
 
-Code typé, tests de domaine déterministes, tests de contrat REST et MCP, test navigateur réel (autosave, édition live, sélection, scroll, undo), test audio réel séparé sur Ubuntu 26.04. Journaux JSON, ID session/job/version sans transcript, rapport expurgé. ADR pour les choix qui évoluent. Installer et mettre à jour le backend + UI + contrat ensemble.
+Code typé, tests de domaine déterministes, tests de contrat REST et MCP, test navigateur réel (autosave, édition live, sélection, scroll, undo), test audio réel séparé sur Ubuntu 26.04. Journaux JSON, ID session/job/version sans transcript, rapport expurgé. ADR pour les choix qui évoluent. Installer et mettre à jour le backend + UI + contrat ensemble. Le renforcement de la supervision, des journaux et du typage REST est suivi dans #96 ; la campagne matérielle dans #89.

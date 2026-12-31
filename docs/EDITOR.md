@@ -1,3 +1,4 @@
+
 # Éditeur textuel vivant — contrat central
 
 ## 1. Principe
@@ -27,7 +28,7 @@ L'interrupteur **Couleurs** dans l'en-tête active/désactive les decorations. L
 - Une ligne dont le premier caractère est ! est une annotation utilisateur (même si elle contient du Markdown). Il n'est pas nécessaire d'introduire une balise [!note]. Les annotations sont séparées sémantiquement des paroles, recherchables, exposées au MCP et protégées contre toute retranscription. Elles ne sont jamais des exemples STT ou de diarisation.
 - Hashtags comme #suivi.des-actions et #projet.superpro indexables avec ancre de document et session. Un # suivi d'un espace conserve la signification d'en-tête Markdown ; dans #suivi.des actions le tag est #suivi.des suivi du mot actions. Définir précisément la grammaire des hashtags et tester les accents/ponts de mots ; la portée par section ne doit pas s'inventer.
 - Markdown standard autorisé : titres, emphase, listes, liens, etc. Conserver le texte source exact, aucun parseur ne réécrit le document de force. Parseur déterministe et tolérant à la frappe incomplète. Les balises ne font pas partie des mots d'entraînement ; distinguer un ajout éditorial du texte réellement prononcé. Pour un point d'exclamation parlé au début d'une ligne, une échappatoire textuelle (proposition : antislash) peut être documentée.
-- Les temps sont visibles dans une marge optionnelle et ne sont pas injectés comme contenu textuel par défaut. Coloration syntaxique désactivable ; aucune annotation invisible ne doit empêcher copie/édition libre.
+- Les temps sont visibles dans une marge optionnelle et ne sont pas injectés comme contenu textuel par défaut. L’alignement mot et cette marge sont évalués dans #91. Coloration syntaxique désactivable ; aucune annotation invisible ne doit empêcher copie/édition libre.
 
 Exemple :
 
@@ -64,9 +65,9 @@ Dans l'exemple initial, le premier passage a été assigné à Nathalie, SUPERPR
 
 ## 6. Apprentissage futur
 
-L'entraînement de modèles STT ne fait pas partie de la première version. Préparer observations réversibles/dédupliquées, avec auteur/provenance, texte avant/après, type (terme, orthographe, manque, hallucination, locuteur, frontière, reformulation), alignement, confiance et statut de validation. Les corrections quelque peu ambiguës restent non classées ou à confirmer. Les observations lexicales peuvent générer suggestions de glossaire ; les adaptations runtime ne sont activées que si capacités réellement disponibles.
+L'entraînement de modèles STT ne fait pas partie de la première version. Préparer observations réversibles/dédupliquées, avec auteur/provenance, texte avant/après, type (terme, orthographe, manque, hallucination, locuteur, frontière, reformulation), alignement, confiance et statut de validation. Les corrections quelque peu ambiguës restent non classées ou à confirmer. Les observations lexicales peuvent générer des suggestions de glossaire (#94) ; les adaptations runtime ne sont activées que si capacités réellement disponibles.
 
-Empreintes vocales : identifications confirmées, modèle d'embedding versionné, qualité de l'audio et consentement approprié, retrait/réadaptation en cas d'erreur. Ne pas créer de collection biométrique opaque ou assimiler confiance modèle à validation humaine. Les notes !, tags et Markdown ne sont pas des mots prononcés. Échantillons d'entraînement acoustique nécessitent audio disponible et validation. Le pinning explicite et les politiques de conservation restent respectés ; éviter de créer un second corpus permanent de manière implicite.
+Empreintes vocales (#81) : identifications confirmées, modèle d'embedding versionné, qualité de l'audio et consentement approprié, retrait/réadaptation en cas d'erreur. Ne pas créer de collection biométrique opaque ou assimiler confiance modèle à validation humaine. Les notes !, tags et Markdown ne sont pas des mots prononcés. Échantillons d'entraînement acoustique nécessitent audio disponible et validation. Le pinning explicite et les politiques de conservation restent respectés ; éviter de créer un second corpus permanent de manière implicite.
 
 ## 7. Tests incontournables
 
