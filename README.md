@@ -1,10 +1,11 @@
+
 # AMBIENT
 
 > La parole devient un document vivant, éditable au clavier et accessible aux agents.
 
 Ambient est une application personnelle, locale et native pour Ubuntu 26.04 LTS. Elle capture les conversations depuis PipeWire, transcrit en français avec des modèles CPU légers, permet la correction en direct ou différée dans un véritable éditeur de texte et expose ses données par REST et MCP. Elle ne contient pas de chat généraliste : les agents externes utilisent le MCP.
 
-**Préversion de développement installable, validation matérielle en attente.** La préversion actuelle est `v2.0.0-alpha.3`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo.
+**Préversion de développement installable, validation matérielle en attente.** La préversion actuelle est `v2.0.0-alpha.3`. Une version stable ne sera publiée qu'après les validations sur le poste réel, notamment le benchmark comparatif Whisper Large-v3-Turbo. La campagne matérielle est suivie dans #89 et le protocole qualité dans #90.
 
 **Déjà en alpha.1 ?** Suivre les sections 8 et 9 du [guide de mise à niveau et de vérification](docs/OPERATIONS.md). Le parcours conserve la base et les modèles existants. Suspendre la capture avant la bascule.
 
@@ -56,7 +57,7 @@ Le [script d’installation](deploy/cohere.sh) vérifie les empreintes SHA-256 d
 - Vérifier `pending_clips` dans `ambient doctor --json` après un redémarrage. Si le nombre persiste entre deux contrôles espacés de 15 secondes, conserver les répertoires concernés pour diagnostic local. Ils contiennent des données confidentielles.
 - Configurer le client MCP de confiance en stdio, commande absolue `~/.local/bin/ambient` (développer le tilde), argument `mcp`. Les 11 outils en lecture seule donnent accès au contenu privé via REST. Le client qui les appelle peut communiquer ce contenu à son fournisseur. Lancer uniquement avec un agent autorisé.
 - `ambient backup /chemin/neuf.zip` sauvegarde la base textuelle et les réglages sans clés ni pistes. `ambient restore /chemin/neuf.zip` exige une destination sans base. Restaurer uniquement une sauvegarde personnelle de confiance, puis lancer `ambient setup` dans cette racine. Les consentements distants et l’enregistrement sont désactivés dans la copie. Le ZIP reste confidentiel.
-- `ambient support-bundle /chemin/diagnostic.zip` crée le rapport local. `ambient update` suit les versions stables attestées, `ambient update --prerelease` inclut les préversions. Aucune release n’est créée par l’installation. Ne pas essayer la mise à jour sur le poste réel avant validation.
+- `ambient support-bundle /chemin/diagnostic.zip` crée le rapport local. `ambient update` déploie `main` depuis les sources par défaut ; `--ref <sha|branche|tag>` choisit une révision. L’ancien canal release reste optionnel s’il est conservé. Aucune release n’est créée par l’installation. Ne pas essayer la mise à jour sur le poste réel avant validation (#89).
 - Nettoyage historique autonome et volontaire, procédure et limites dans [ALPHA.md](docs/ALPHA.md#nettoyage-historique). Ne jamais le lancer pour installer ou mettre à jour.
 
 ## Prérequis cibles
@@ -64,7 +65,7 @@ Le [script d’installation](deploy/cohere.sh) vérifie les empreintes SHA-256 d
 - Portable Ubuntu 26.04, 16 Go de RAM, CPU uniquement (aucun GPU exigé).
 - Installation et services natifs dans l'espace utilisateur, accès réseau entrant limité à la boucle locale.
 - Configuration client neuve ; les anciens déploiements sont nettoyés explicitement après export ZIP vérifié des transcriptions textuelles.
-- Un seul dépôt et une seule release produit ; mises à jour depuis GitHub via `ambient update`.
+- Un seul dépôt et une seule release produit ; mises à jour depuis les sources GitHub via `ambient update`.
 
 ## Documentation normative
 

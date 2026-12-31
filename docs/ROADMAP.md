@@ -1,3 +1,4 @@
+
 # Feuille de route et critères d'acceptation
 
 > **Backlog actif** : les issues GitHub portent les labels `priority:P0`, `priority:P1`, `priority:P2`.
@@ -8,7 +9,7 @@ Pour les critères bloquants de la première alpha, voir [la décision de valida
 
 ## 1. Livraison visée
 
-v2.0.0-alpha.1 : première tranche verticale réellement utilisable, installable et testable sur Ubuntu 26.04, CPU 16 Go, en français. Préversion non stable. L'objectif est de valider la continuité capture -> transcription -> édition -> persistance -> REST/MCP, puis les traitements opportunistes. Il ne faut pas livrer une coquille UI ou un benchmark fictif.
+Préversions v2.0.0-alpha : première tranche verticale réellement utilisable, installable et testable sur Ubuntu 26.04, CPU 16 Go, en français. Le numéro de préversion courant est indiqué dans README.md, sans figer cette roadmap à un alpha précis. Préversion non stable. L'objectif est de valider la continuité capture -> transcription -> édition -> persistance -> REST/MCP, puis les traitements opportunistes. Il ne faut pas livrer une coquille UI ou un benchmark fictif.
 
 Le développement doit procéder par étapes testables, pas par rédaction de plans supplémentaires. Le répertoire `legacy/` est un réservoir de code et de tests historiques à étudier puis adapter après audit, en suivant son index. Il reste exclu des builds et des tests de la nouvelle version. Aucun fichier privé ni archive brute ne doit être committé. La présence de ces sources ne prouve pas la parité ou la qualité de la nouvelle version : tester les éléments conservés et documenter les écarts.
 
@@ -28,55 +29,71 @@ Les [enseignements historiques](LESSONS_LEGACY.md) ajoutent une matrice de scén
 - Adaptateurs Cohere Nano et 2B sur CPU avec timestamps si runtime choisi le supporte, tests sur fichiers, profils activables, scheduler durable, priorité dynamique secteur/batterie, checkpoint et reprise. Objectif initial : Nano réellement opérant (mode consolidation), 2B réellement opérant en tâche opportuniste lorsque modèles installés. Si un runtime/poids ne peut être installé ou vérifié dans l'environnement de développement, fournir intégration/config/test réel reproductible ET état indisponible explicite ; ne pas prétendre avoir testé. Aucune simulation dans les modes production. Ne pas bloquer TinyASR pendant disposition des gros modèles.
 - Registre de profils et manifests d'assets versionnés (versions/checksum/licences), téléchargement au setup explicite ; benchmark comparant Whisper Large-v3-Turbo (installation optionnelle pour benchmark), WER/CER/RTF et ressources ; ne pas remplacer Turbo comme référence qualité sans mesure.
 
+Les évaluations TranscribePsy (#71) et Parakeet TDT 0.6B v3 (#87) sont des candidats expérimentaux. Ils ne remplacent ni les profils par défaut ni Whisper Turbo comme référence tant que le protocole qualité (#90) et la validation matérielle (#89) ne sont pas conclusifs.
+
 ### Éditeur et UX
 
 - Écran éditeur principal avec liste de sessions repliable, statut de capture, sélection de session, recherche, texte intégral editable au clavier, sauvegarde automatique, affichage live incremental.
-- Syntaxe @locuteur :, ligne initiale ! = annotation, hashtags indexables, Markdown standard. Exemple de correction Amelie/Nathalie/SUPERPRO couvert par tests. Attributions manuelles, profils interlocuteur et diarisation indépendante initiale (sherpa-onnx si validé), audio de vérification ciblé. Pas de chat intégré.
+- Syntaxe @locuteur :, ligne initiale ! = annotation, hashtags indexables, Markdown standard. Exemple de correction Amelie/Nathalie/SUPERPRO couvert par tests. Attributions manuelles, profils interlocuteur et diarisation indépendante initiale (sherpa-onnx si validé, évaluation #91), alignement mot et marge horaire également évalués dans #91, audio de vérification ciblé. Pas de chat intégré.
 - Révisions moteurs brutes, document canonique versionné et patchs humains persistants, reconciliation ciblée sans overwrite ; conflits explicites. SSE reprise et resync, tests clavier/undo/selection.
-- Configuration entièrement depuis UI : sources, modèles/ressources, providers, stockage/rétention, diagnostic. Éditeur et administration utilisables à 1280x800 ; test téléphone non requis. Maquettes ne sont pas un code UI existant.
+- Configuration entièrement depuis UI : sources, modèles/ressources, providers, stockage/rétention, diagnostic. L’écart actuel sur les modèles, la maintenance et les mises à jour est suivi dans #93. Les indicateurs synthétiques de fonctionnement sont suivis dans #85. Éditeur et administration utilisables à 1280x800 ; test téléphone non requis. Maquettes ne sont pas un code UI existant.
 
 ### Stockage, agents et opérations
 
 - Stockage local+USB, repli sûr staging, purge 7 jours et pression disque par ancienneté éligible, pinning session, export Markdown, backup/restauration manuelle.
-- Provider OpenAI-compatible STT et chat, utilisé pour résumé/document/diagnostic sur autorisation explicite, retries asynchrones ; export brut fonctionne hors ligne. Résumé automatique si provider configuré, pas de chat.
+- Provider OpenAI-compatible STT et chat, utilisé pour résumé/document/diagnostic sur autorisation explicite, retries asynchrones ; export brut fonctionne hors ligne. Résumé automatique si provider configuré, pas de chat. La correction LLM conservatrice est encadrée dans #95.
 - MCP local lecture seule (sessions, recherches, transcript, passage, annotations/tags, interlocuteurs, résumé, statut/diagnostic), aucune écriture directe.
-- Doctor JSON et support bundle expurgé, logs corrélés, UI supervision jobs/diagnostics.
+- Doctor JSON et support bundle expurgé, logs corrélés, UI supervision jobs/diagnostics. Le renforcement de la supervision, de la journalisation et du typage REST est suivi dans #96.
 - Cleanup legacy one-shot avec export ZIP vérifié avant purge et tests dans faux XDG ; install/deploy/updater atomiques et rollback, CI release, sans exécuter de purge ou de mise à jour réelle du poste dans l'environnement de développement.
 
-## 3. P1 — parité fonctionnelle progressive
+## 3. Backlog actif P0 et P1
 
-Les éléments P1 sont suivis via les issues GitHub avec le label `priority:P1` :
+Les issues GitHub sont le backlog actif. Cette section est un index de lecture synchronisé le 31 décembre 2026 ; le contenu normatif reste dans chaque ticket.
 
-- [#28](https://github.com/pzia/ambient/issues/28) — Sessions : fusion, découpage, continuation
-- [#29](https://github.com/pzia/ambient/issues/29) — Retraitement ciblé et comparaison des moteurs STT
-- [#30](https://github.com/pzia/ambient/issues/30) — Profils vocaux enrichis et gestion des speakers
-- [#31](https://github.com/pzia/ambient/issues/31) — Documents personnalisés et titrage automatique
-- [#32](https://github.com/pzia/ambient/issues/32) — Benchmark endurance et performance API
-- [#33](https://github.com/pzia/ambient/issues/33) — Corrections des bugs legacy
-- [#19](https://github.com/pzia/ambient/issues/19) — Pièces jointes : extraction sécurisée
-- [#20](https://github.com/pzia/ambient/issues/20) — Providers : routage par usage, quotas
+### P0 : bloquants pour la prochaine alpha
 
-**Traités :**
-- [#37](https://github.com/pzia/ambient/issues/37) — Stockage USB : sécurité des démontages et reprises de transfert (PR #43)
-- [#38](https://github.com/pzia/ambient/issues/38) — Updater : validation release réelle et migrations interschémas isolées (PR #44)
-- [#40](https://github.com/pzia/ambient/issues/40) — Sécurité : audit de l'historique Git et des artefacts publics (PR #42)
+- [#89](https://github.com/pzia/ambient/issues/89) : validation matérielle Ubuntu 26.04 et reprises après incidents
+- [#75](https://github.com/pzia/ambient/issues/75) : regroupement des extraits courts pour la consolidation ASR (implémentation fusionnée sur `main`, ticket encore ouvert à valider/clôturer)
 
-Ces fonctions restent exigences cible, pas suppressions tacites. Prioriser la continuité de la correction live et la stabilité avant la parité de toutes les commandes legacy.
+### P1 : parité fonctionnelle et fiabilisation
 
-## 4. P2 — hors première livraison
+- [#13](https://github.com/pzia/ambient/issues/13) : applet GNOME Record/Live
+- [#20](https://github.com/pzia/ambient/issues/20) : providers, routage, quotas et administration
+- [#31](https://github.com/pzia/ambient/issues/31) : documents personnalisés et titrage automatique
+- [#32](https://github.com/pzia/ambient/issues/32) : benchmark endurance et performance API, avec le volet qualité dans #90
+- [#71](https://github.com/pzia/ambient/issues/71) : évaluation de TranscribePsy-250M EU-sub
+- [#77](https://github.com/pzia/ambient/issues/77) : persistance des moteurs STT en mémoire
+- [#78](https://github.com/pzia/ambient/issues/78) : mesure du regroupement ASR sur le français
+- [#79](https://github.com/pzia/ambient/issues/79) : détection des hallucinations et répétitions
+- [#80](https://github.com/pzia/ambient/issues/80) : comparaison des transcriptions concurrentes
+- [#85](https://github.com/pzia/ambient/issues/85) : indicateurs synthétiques dans l’en-tête
+- [#87](https://github.com/pzia/ambient/issues/87) : intégration de Parakeet TDT 0.6B v3
+- [#90](https://github.com/pzia/ambient/issues/90) : corpus français et qualité face à Whisper Turbo
+- [#91](https://github.com/pzia/ambient/issues/91) : diarisation automatique et alignement mot
+- [#92](https://github.com/pzia/ambient/issues/92) : calibration CPU/RAM et préemption
+- [#93](https://github.com/pzia/ambient/issues/93) : configuration UI des modèles, de la maintenance et des mises à jour
+- [#96](https://github.com/pzia/ambient/issues/96) : supervision, journalisation et typage REST
 
-Les éléments P2 sont suivis via les issues GitHub avec le label `priority:P2` :
+Les tickets fermés ne sont plus listés comme actifs. Leurs suivis restent rattachés : #28 et #29 vers #80, #30 vers #81, #48 vers #89/#90. Les livraisons #37, #38, #40, #41, #72, #74 et #76 restent dans l’historique GitHub.
 
-- [#34](https://github.com/pzia/ambient/issues/34) — Entraînement et adaptation STT TinyASR
-- [#35](https://github.com/pzia/ambient/issues/35) — RAG sémantique optionnel
-- [#36](https://github.com/pzia/ambient/issues/36) — Propositions de modifications par agents MCP
+Ces fonctions restent des exigences cible, pas des suppressions tacites. Prioriser la continuité de la correction live et la stabilité avant la parité de toutes les commandes legacy.
 
-**En cours :**
-- [#41](https://github.com/pzia/ambient/issues/41) — Documentation : synchroniser ALPHA et ROADMAP avec les livraisons
+## 4. P2 : hors première livraison
+
+- [#34](https://github.com/pzia/ambient/issues/34) : entraînement et adaptation STT TinyASR
+- [#35](https://github.com/pzia/ambient/issues/35) : RAG sémantique optionnel
+- [#36](https://github.com/pzia/ambient/issues/36) : propositions de modifications par agents MCP
+- [#39](https://github.com/pzia/ambient/issues/39) : compaction maîtrisée de l’historique des révisions
+- [#81](https://github.com/pzia/ambient/issues/81) : extraction réelle des empreintes vocales locales
+- [#82](https://github.com/pzia/ambient/issues/82) : capitalisation des corrections dans un corpus local
+- [#94](https://github.com/pzia/ambient/issues/94) : glossaire local de terminologie et de corrections
+- [#95](https://github.com/pzia/ambient/issues/95) : correction LLM conservatrice par proposition explicite
 
 Pas de LLM local, chat intégré, multi-utilisateur ou accès distant obligatoires.
 
 ## 5. Gates de validation
+
+Le suivi opérationnel est réparti entre #89 (campagne matérielle), #90 (corpus et qualité), #92 (calibration/préemption) et #96 (supervision/contrats). Un gate sans rapport associé reste « non validé ».
 
 Automatisables dans CI :
 - Tous tests Python collectés par pytest, aucun test silencieusement ignoré ; types/lint/build.

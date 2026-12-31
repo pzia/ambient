@@ -1,6 +1,9 @@
+
 # Décision de validation de l’alpha
 
 La feuille de route couvre tout le produit. Pour la première tranche, les conditions ci-dessous priment sur les objectifs de parité. Elles ne valent ni qualification du matériel ni autorisation de publier une stable.
+
+Le suivi opérationnel est réparti entre #89 (campagne matérielle), #90 (corpus et qualité), #91 (diarisation/alignement), #92 (calibration/préemption) et #96 (supervision/contrats). Les tickets portent les rapports ; ce document conserve le protocole normatif.
 
 ## Provenance et redistribution
 
@@ -41,9 +44,9 @@ Les [essais de fonctionnement](ALPHA.md#provenance-et-essai-cpu) donnent des RTF
 PYTHONPATH=. .venv/bin/python tests/preempt.py
 ```
 
-La mesure couvre la sortie du processus lourd. Le délai jusqu’au prochain texte Tiny, les pertes audio, les pics RSS par profil et les p95 sur Ubuntu 26.04 restent à mesurer. Garder les deux profils non validés tant que cette campagne manque. Exécuter smoke.py séparément par profil, puis répéter au moins 30 fois sous charge contrôlée, sur secteur et sur batterie, en notant CPU, noyau, versions et température. Rapporter le p95 par rang supérieur, les temps de chargement, de libération et le maximum RSS. Pour accepter une activation par défaut, exiger zéro trame perdue, aucun écrasement humain et un retour au léger en moins de cinq secondes à chaque interruption. Une bonne transcription ne compense pas une perte audio.
+La mesure couvre la sortie du processus lourd. Le délai jusqu’au prochain texte Tiny, les pertes audio, les pics RSS par profil et les p95 sur Ubuntu 26.04 restent à mesurer dans #89 et #92. Garder les deux profils non validés tant que cette campagne manque. Exécuter smoke.py séparément par profil, puis répéter au moins 30 fois sous charge contrôlée, sur secteur et sur batterie, en notant CPU, noyau, versions et température. Rapporter le p95 par rang supérieur, les temps de chargement, de libération et le maximum RSS. Pour accepter une activation par défaut, exiger zéro trame perdue, aucun écrasement humain et un retour au léger en moins de cinq secondes à chaque interruption. Une bonne transcription ne compense pas une perte audio.
 
-Pour la qualité, réserver un corpus français indépendant autorisé, versionné par manifeste SHA-256 hors dépôt, séparé par locuteur des données de réglage. Garder bruit, réunions et chevauchements comme strates distinctes. Sur les mêmes segments que Whisper Large-v3-Turbo Q5_0, appliquer normalize de smoke.py. Additionner les distances d’édition avant division par le total des mots ou caractères de référence. CER inclut les espaces normalisés. Plus bas est meilleur. Estimer les écarts appariés par 10 000 rééchantillonnages de sessions avec remise, graine 2026. Pour Nano et 2B consolidés, exiger une borne haute de l’intervalle bilatéral à 95 % au plus égale à zéro pour les deux écarts candidat moins Turbo. Tiny provisoire exige un RTF durable inférieur à un et publie ses métriques séparément. Aucun résultat de corpus humain revendiqué.
+Pour la qualité, réserver un corpus français indépendant autorisé, versionné par manifeste SHA-256 hors dépôt, séparé par locuteur des données de réglage. La constitution du corpus et les rapports sont suivis dans #90. Garder bruit, réunions et chevauchements comme strates distinctes. Sur les mêmes segments que Whisper Large-v3-Turbo Q5_0, appliquer normalize de smoke.py. Additionner les distances d’édition avant division par le total des mots ou caractères de référence. CER inclut les espaces normalisés. Plus bas est meilleur. Estimer les écarts appariés par 10 000 rééchantillonnages de sessions avec remise, graine 2026. Pour Nano et 2B consolidés, exiger une borne haute de l’intervalle bilatéral à 95 % au plus égale à zéro pour les deux écarts candidat moins Turbo. Tiny provisoire exige un RTF durable inférieur à un et publie ses métriques séparément. Aucun résultat de corpus humain revendiqué.
 
 ### Rétention
 

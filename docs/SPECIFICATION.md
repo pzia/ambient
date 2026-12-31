@@ -1,8 +1,9 @@
+
 # Spécification produit — Ambient 2.0
 
 Pour les critères bloquants de la première alpha, voir [la décision de validation](VALIDATION_ALPHA.md). Les contrôles dans la fenêtre sont P0 et l’applet GNOME permanente est P1.
 
-Statut : décisions consolidées au 30 décembre 2026 ; les propositions techniques et éléments non arbitrés sont signalés. Cette spécification remplace les anciennes propositions de chat intégré et d'éditeur par blocs.
+Statut : décisions consolidées au 30 décembre 2026 ; index du backlog synchronisé le 31 décembre 2026. Les propositions techniques et éléments non arbitrés sont signalés. Cette spécification remplace les anciennes propositions de chat intégré et d'éditeur par blocs.
 
 ## 1. Vision et cible
 
@@ -27,6 +28,10 @@ Cible initiale : ordinateur portable 14 pouces, Ubuntu 26.04 LTS, 16 Go de RAM, 
 | Courant 2 | Cohere Transcribe 2 Nano, environ 450M | Consolidation sur CPU |
 | Haute précision | Cohere Transcribe 2, environ 2B | Travail opportuniste et révisable, segments courts |
 | Référence / secours optionnel | Whisper Large-v3-Turbo | Comparaison de qualité et repli explicite |
+| Candidat expérimental | TranscribePsy-250M EU-sub (#71) | Évaluation CPU/français, non activé par défaut |
+| Candidat expérimental | Parakeet TDT 0.6B v3 (#87) | Évaluation CPU/français, non activé par défaut |
+
+Les candidats #71 et #87 ne modifient pas les profils par défaut. Leur adoption dépend du corpus et du protocole qualité #90, ainsi que de la validation matérielle #89.
 
 Les versions et quantifications seront verrouillées après benchmark. Vosk n'est pas requis pour la première version ; TinyASR est le petit modèle privilégié. MOSS et autres modèles historiques sont des adaptateurs optionnels, pas des dépendances de base. L'entraînement STT est reporté ; l'architecture doit toutefois conserver ses données d'entrée futures.
 
@@ -38,7 +43,7 @@ L'exigence qualitative est au moins Whisper Large-v3-Turbo sur le corpus frança
 - Titre, date, durée, interlocuteurs, applications/sources, tags, état des traitements.
 - Recherche plein texte locale ; sémantique optionnelle ultérieurement seulement si simple.
 - Versions progressives (provisoire, consolidée, haute précision), comparaison et conservation des versions précédentes. Automatiser la meilleure version disponible sans effacer de corrections humaines.
-- Diarisation indépendante progressive puis amélioration en arrière-plan ; profils locaux d'interlocuteurs, reconnaissance prudente des profils connus, attribution manuelle prioritaire et amélioration des empreintes à partir d'identifications confirmées.
+- Diarisation indépendante progressive puis amélioration en arrière-plan ; profils locaux d'interlocuteurs, reconnaissance prudente des profils connus, attribution manuelle prioritaire et amélioration des empreintes à partir d'identifications confirmées. L’évaluation diarisation/alignement est suivie dans #91 et les embeddings réels dans #81.
 - Écoute audio ciblée depuis Ambient, par passage ou pour vérifier le locuteur ; empêcher la réingestion de la sortie de préécoute.
 - Renommage, continuation, fusion, split, déplacement de passages et réaffectation ciblée non destructive ; conserver audit et possibilité d'annulation. Réutiliser les résultats batch déjà disponibles lors d'un split/merge si couverture fiable, sinon signaler la nécessité d'un retraitement.
 - Retraitement explicite depuis l'audio retenu ; aucune retranscription globale automatique des sessions déjà finalisées lors d'un simple changement de profil.
@@ -103,7 +108,7 @@ Ces critères précisent le besoin, indépendamment de la bibliothèque d'éditi
 
 - Providers distants compatibles OpenAI pour les usages texte ; aucun serveur LLM conversationnel local à installer. Les fournisseurs STT externes compatibles sont possibles.
 - Registre de providers et modèles nommés, capacités, auth optionnelle pour loopback, URL normalisée, affectation par usage. Autorisation réseau par tâche et fournisseur ; traitements local-first et indisponibilité LLM jamais bloquante.
-- Correction LLM conservatrice, jamais de remplacement du brut ni de modification humaine, séparation des réécritures éditoriales et des corrections d'erreurs.
+- Correction LLM conservatrice (#95), jamais de remplacement du brut ni de modification humaine, séparation des réécritures éditoriales et des corrections d'erreurs.
 - Documents automatiques : transcript brut et résumé lorsque provider autorisé/disponible. Formats documentaires personnalisables à la demande : compte rendu, synthèse, conversation, etc. Titrage automatique.
 - Pièces jointes locales PDF, TXT, Markdown, EML, bureautique ; extraction sûre et bornée, pas de macro/exécution, contexte explicitement défini.
 - Une file de travaux persistante commune avec priorité, délai/retry, quota, cancel, récupération et observabilité.
@@ -142,11 +147,11 @@ Reformulation des écrans après la décision « éditeur d'abord, MCP plutôt q
 - Sessions : chronologie/journal, filtres, recherche et pinning.
 - Recherche : résultats avec aperçu et accès à l'occurrence.
 - Interlocuteurs : profils et vérification.
-- Glossaire : terminologie, corrections et suggestions.
+- Glossaire : terminologie, corrections et suggestions (#94).
 - Administration : sources, jobs, diagnostics, logs, configuration complète, stockage, modèles, providers, mises à jour.
 - Contrôles permanents capture/état ; intégration dans la zone de notification du bureau Ubuntu, pause/reprise et ouverture de l'UI. Voir [GNOME_APPLET.md](GNOME_APPLET.md) pour le besoin et les critères d'acceptation de l'applet GNOME ; les propositions d'ergonomie et la technologie d'intégration restent à valider.
 
-L'organisation précise du menu, de l'accueil et du transcript n'a pas reçu de vote final ; la proposition retenue comme défaut de travail est une barre latérale compacte extensible et des panneaux repliables avec l'éditeur central. Un thème clair et sombre, compact et lisible sur 14 pouces. Configuration entièrement depuis l'UI (décision 57 B), sans obliger à éditer TOML à la main.
+L'organisation précise du menu, de l'accueil et du transcript n'a pas reçu de vote final ; la proposition retenue comme défaut de travail est une barre latérale compacte extensible et des panneaux repliables avec l'éditeur central. Un thème clair et sombre, compact et lisible sur 14 pouces. Configuration entièrement depuis l'UI (décision 57 B), sans obliger à éditer TOML à la main ; comblement de l’écart modèles/maintenance/mises à jour suivi dans #93 et indicateurs dans #85.
 
 ## 9. Réutilisation et état de l'audit
 
@@ -156,9 +161,10 @@ Fondations à étudier dans les sources de référence de `legacy/` et à réuti
 
 ## 10. Décisions restant ouvertes
 
-- Version exacte des runtimes/poids de modèles et faisabilité quantifiée du 2B sur le CPU réel.
-- Processeur exact du poste, seuil de ressources, chunking/preemption et budget ajustés par benchmark.
-- Choix final de la licence du nouveau dépôt/code public (le backend historique était MIT).
-- Mise en page exacte et nombre de panneaux des écrans ; tester clavier et petite résolution avant de figer.
-- Politique détaillée de conservation des exemples audio pour entraînement futur, avec consentement approprié.
-- Arbitrages ultérieurs sur fonctions secondaires ; ne pas retarder la tranche verticale fonctionnelle définie dans ROADMAP.md.
+- Versions exactes des runtimes/poids et faisabilité quantifiée des profils 2B, TranscribePsy (#71) et Parakeet (#87) sur le CPU réel ; arbitrage dans #90.
+- Processeur exact du poste, seuils de ressources, chunking/preemption et budget ajustés par benchmark ; implémentation et mesures dans #92, validation dans #89.
+- Mise en page exacte et nombre de panneaux ; indicateurs #85 et configuration UI #93, avec tests clavier et petite résolution.
+- Politique détaillée de conservation des exemples audio pour entraînement futur, avec consentement ; corpus #82 et adaptation #34.
+- Adoption éventuelle de la diarisation automatique et de l’alignement mot après le spike #91.
+
+La licence MIT du code original est actée dans README.md et VALIDATION_ALPHA.md. Elle ne modifie pas les licences tierces, qui restent vérifiées pour chaque artefact dans #90 et les tickets d’intégration.
