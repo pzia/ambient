@@ -3,7 +3,7 @@ import shutil
 import sqlite3
 import zipfile
 
-from . import archive, audio, jobs, latency, spool, workers
+from . import archive, audio, jobs, latency, resources, spool, workers
 from .config import PROFILES
 from .store import db, root, rows, settings
 
@@ -51,7 +51,7 @@ def doctor(deep=False):
         version="2.0.0-alpha.3",
         sqlite=sqlite3.sqlite_version,
         integrity=integrity,
-        heavy_admission=jobs.admission(c.idle_seconds),
+        heavy_admission=jobs.reported_admission(c.idle_seconds),
         pending_clips=spool.pending_count(),
         pending_oldest_age_s=spool.pending_oldest_age(),  # #96 : âge de la file
         capture=capture_stats,  # #96 : compteurs frames/tracks/écritures
@@ -72,6 +72,7 @@ def doctor(deep=False):
         latency_ms=timings,
         jobs=stats,
         workers=workers.list_workers(),  # #96 : heartbeats/retries observables
+        resource_budget=resources.snapshot(),
     )
 
 

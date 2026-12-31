@@ -11,10 +11,9 @@ Activation explicite : `Settings.crisp_server = true`. Par défaut, le
 comportement one-shot (processus par extrait) est conservé pour comparaison
 (#77).
 
-Limites documentées (#107) : la variable d'environnement CRISPASR_API_KEYS
-(jusqu'au « S » important, validée sur CrispASR 0.8.61 : sans jeton 401,
-avec jeton 200) et l'option --api-keys sont supportées ; un isolement en
-processus dédié avec budget global reste à faire.
+Les réservations du serveur participent au budget global de `resources.py`.
+La validation RSS/CPU et l'annulation native sur le poste cible restent
+suivies dans #89.
 """
 
 import os
@@ -29,6 +28,7 @@ from pathlib import Path
 
 import httpx
 
+from . import resources
 from .store import root
 
 HOST = "127.0.0.1"  # loopback uniquement, jamais 0.0.0.0
@@ -42,6 +42,7 @@ _profile: str | None = None
 _port: int | None = None
 _token: str | None = None
 _last_used = 0.0
+_reservation: resources.Reservation | None = None
 
 
 def _model_filename(profile: str) -> str:
@@ -68,19 +69,19 @@ def _running() -> bool:
 
 def start(profile: str, threads: int = 2) -> None:
     """Lance le serveur CrispASR pour le profil si pas déjà actif."""
-    global _proc, _profile, _port, _token, _last_used
+    global _proc, _profile, _port, _token, _last_used, _reservation
     with _lock:
         if _running() and _profile == profile:
             _last_used = time.monotonic()
             return
-        if _running():
+        if _proc is not None:
             stop()
         _port = _free_port()
         _token = secrets.token_urlsafe(32)
         m = root() / "models"
         cmd = [
             "prlimit",
-            "--as=8589934592",
+            f"--as={resources.PERSISTENT_AS_BYTES}",
             "--cpu=300",
             "--",
             "nice",
@@ -99,7 +100,16 @@ def start(profile: str, threads: int = 2) -> None:
             str(threads),
         ]
         env = dict(os.environ, CRISPASR_API_KEYS=_token)
-        _proc = sp.Popen(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, env=env)
+        reservation = resources.acquire(profile, resources.PERSISTENT_AS_BYTES)
+        if reservation is None:
+            raise resources.ResourceBusy("RESOURCE_BUDGET")
+        try:
+            _proc = sp.Popen(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, env=env)
+        except Exception:
+            resources.release(reservation)
+            raise
+        resources.attach(reservation, _proc)
+        _reservation = reservation
         _profile = profile
         _last_used = time.monotonic()
     _wait_ready()
@@ -146,7 +156,7 @@ def transcribe(wav_path: Path, profile: str, threads: int = 2) -> dict:
 
 def stop() -> None:
     """Arrête immédiatement le serveur (annulation, retour arrière)."""
-    global _proc, _profile, _port, _token
+    global _proc, _profile, _port, _token, _reservation
     with _lock:
         if _proc is not None:
             _proc.terminate()
@@ -154,7 +164,10 @@ def stop() -> None:
                 _proc.wait(timeout=10)
             except sp.TimeoutExpired:
                 _proc.kill()
+                _proc.wait(timeout=5)
             _proc = None
+        resources.release(_reservation)
+        _reservation = None
         _profile = None
         _port = None
         _token = None

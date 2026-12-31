@@ -31,6 +31,7 @@ from pathlib import Path
 
 import ambient
 
+from . import resources
 from .store import root
 
 IDLE_UNLOAD_S = 300.0  # arrêt du worker après 5 min d'inactivité
@@ -44,6 +45,7 @@ _lock = threading.RLock()
 _proc: sp.Popen | None = None
 _last_used = 0.0
 _request_id = 0
+_reservation: resources.Reservation | None = None
 
 
 def model_dir():
@@ -80,9 +82,11 @@ def _read_exact(stream, n: int) -> bytes:
 
 def _stop_locked() -> None:
     """Tue le groupe de processus du worker (session dédiée)."""
-    global _proc
-    proc, _proc = _proc, None
+    global _proc, _reservation
+    proc = _proc
     if proc is None:
+        resources.release(_reservation)
+        _reservation = None
         return
     try:
         if proc.poll() is None:
@@ -100,22 +104,28 @@ def _stop_locked() -> None:
                 proc.wait(timeout=5)
     except OSError:
         pass
+    if proc.poll() is not None:
+        _proc = None
+        resources.release(_reservation)
+        _reservation = None
 
 
 def _ensure_running() -> sp.Popen:
     """Lance le worker dédié si nécessaire et retourne le processus."""
-    global _proc, _last_used
+    global _proc, _last_used, _reservation
     if _proc is not None and _proc.poll() is None:
         _last_used = time.monotonic()
         return _proc
     _stop_locked()
+    if _proc is not None:
+        raise RuntimeError("PARAKEET.STOP_FAILED")
     pkg_root = str(Path(ambient.__file__).resolve().parent.parent)
     existing = os.environ.get("PYTHONPATH", "")
     env = dict(os.environ)
     env["PYTHONPATH"] = pkg_root + (os.pathsep + existing if existing else "")
     cmd = [
         "prlimit",
-        "--as=8589934592",
+        f"--as={resources.PERSISTENT_AS_BYTES}",
         "--cpu=300",
         "--",
         "nice",
@@ -126,15 +136,24 @@ def _ensure_running() -> sp.Popen:
         "-m",
         "ambient.parakeet_worker",
     ]
-    _proc = sp.Popen(
-        cmd,
-        stdin=sp.PIPE,
-        stdout=sp.PIPE,
-        stderr=sp.DEVNULL,
-        env=env,
-        bufsize=0,  # non bufferisé : select() fiable sur stdout
-        start_new_session=True,  # groupe de processus dédié tuable
-    )
+    reservation = resources.acquire("parakeet", resources.PERSISTENT_AS_BYTES)
+    if reservation is None:
+        raise resources.ResourceBusy("RESOURCE_BUDGET")
+    try:
+        _proc = sp.Popen(
+            cmd,
+            stdin=sp.PIPE,
+            stdout=sp.PIPE,
+            stderr=sp.DEVNULL,
+            env=env,
+            bufsize=0,  # non bufferisé : select() fiable sur stdout
+            start_new_session=True,  # groupe de processus dédié tuable
+        )
+    except Exception:
+        resources.release(reservation)
+        raise
+    resources.attach(reservation, _proc)
+    _reservation = reservation
     _last_used = time.monotonic()
     return _proc
 

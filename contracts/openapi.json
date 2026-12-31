@@ -778,7 +778,8 @@
               "POWER_OR_LOAD",
               "IDLE_UNAVAILABLE",
               "DESKTOP_ACTIVE",
-              "OK"
+              "OK",
+              "RESOURCE_BUDGET"
             ],
             "title": "Heavy Admission",
             "type": "string"
@@ -830,6 +831,16 @@
           "record": {
             "title": "Record",
             "type": "boolean"
+          },
+          "resource_budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResourceBudget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sources": {
             "title": "Sources",
@@ -2242,6 +2253,45 @@
           "profile"
         ],
         "title": "ReprocessRequest",
+        "type": "object"
+      },
+      "ResourceBudget": {
+        "additionalProperties": true,
+        "properties": {
+          "budget_bytes": {
+            "title": "Budget Bytes",
+            "type": "integer"
+          },
+          "over_budget": {
+            "title": "Over Budget",
+            "type": "boolean"
+          },
+          "preempt_requested": {
+            "title": "Preempt Requested",
+            "type": "boolean"
+          },
+          "processes": {
+            "title": "Processes",
+            "type": "integer"
+          },
+          "reserved_bytes": {
+            "title": "Reserved Bytes",
+            "type": "integer"
+          },
+          "rss_bytes": {
+            "title": "Rss Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reserved_bytes",
+          "rss_bytes",
+          "budget_bytes",
+          "processes",
+          "preempt_requested",
+          "over_budget"
+        ],
+        "title": "ResourceBudget",
         "type": "object"
       },
       "SampleRange": {

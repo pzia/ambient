@@ -5,8 +5,9 @@ import queue
 import subprocess
 import threading
 import uuid
+from contextlib import ExitStack
 
-from . import latency
+from . import latency, resources
 from .core import create, reconcile
 from .jobs import available
 from .store import db, root, settings
@@ -82,9 +83,14 @@ class Preview:
             if not c.live or "tiny" not in c.profiles or not available("tiny", True):
                 return
             m = root() / "models"
+            reservation = resources.acquire("tiny", resources.PREVIEW_AS_BYTES)
+            if reservation is None:
+                return
+            stack = ExitStack()
+            stack.callback(resources.release, reservation)
             cmd = [
                 "prlimit",
-                "--as=1073741824",
+                f"--as={resources.PREVIEW_AS_BYTES}",
                 "--cpu=30",
                 "--",
                 "nice",
@@ -93,12 +99,16 @@ class Preview:
                 m / "silero_vad.onnx",
                 "1",
             ]
-            with subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-            ) as p:
+            with (
+                stack,
+                subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                ) as p,
+            ):
+                resources.attach(reservation, p)
                 assert p.stdin and p.stdout
 
                 def expire():

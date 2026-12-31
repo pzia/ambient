@@ -9,11 +9,12 @@ import subprocess as sp
 import tempfile
 import time
 import wave
+from contextlib import ExitStack
 from pathlib import Path
 
 import psutil
 
-from . import crisp_server, latency, nano_group, observability, parakeet
+from . import crisp_server, latency, nano_group, observability, parakeet, resources
 from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings
@@ -119,6 +120,17 @@ def admission(seconds: int) -> str:
     return "OK"
 
 
+def reported_admission(seconds: int) -> str:
+    state = admission(seconds)
+    if state != "OK":
+        return state
+    if resources.should_preempt() or not resources.can_acquire(
+        "nano", resources.JOB_AS_BYTES
+    ):
+        return "RESOURCE_BUDGET"
+    return "OK"
+
+
 def backlog_seconds() -> float:
     """#92 : durée audio totale des jobs non terminés (file d'attente)."""
     with db() as d:
@@ -144,10 +156,17 @@ def suggest_profiles() -> list[str]:
     except OSError:
         return ["tiny"]
     if ram_gib >= 16:
-        return ["tiny", "nano", "2b"]
-    if ram_gib >= 8:
-        return ["tiny", "nano"]
-    return ["tiny"]
+        profiles = ["tiny", "nano", "2b"]
+    elif ram_gib >= 8:
+        profiles = ["tiny", "nano"]
+    else:
+        profiles = ["tiny"]
+    selected = []
+    for profile in profiles:
+        fits = resources.can_acquire(profile, resources.reservation_bytes(profile))
+        if profile == "tiny" or fits:
+            selected.append(profile)
+    return selected
 
 
 def should_yield(j):
@@ -171,7 +190,11 @@ def should_yield(j):
             ).fetchone()
             is not None
         )
-    return (tiny_waiting and available("tiny")) or admission(c.idle_seconds) != "OK"
+    return (
+        (tiny_waiting and available("tiny"))
+        or resources.should_preempt()
+        or admission(c.idle_seconds) != "OK"
+    )
 
 
 DECODER_NOISE_RMS = 12.0  # très faible bruit de fond au signal du décodeur
@@ -236,6 +259,8 @@ def _infer_parakeet(j, audio: Path, threads: int):
         pcm = wav.readframes(wav.getnframes())
     try:
         text = parakeet.transcribe(pcm, threads)
+    except resources.ResourceBusy:
+        return None
     except Exception:
         parakeet.unload()
         raise
@@ -257,6 +282,8 @@ def _infer_crisp_server(j, audio: Path, profile: str, threads: int):
         return None
     try:
         data = crisp_server.transcribe(audio, profile, threads)
+    except resources.ResourceBusy:
+        return None
     except Exception:
         crisp_server.stop()
         raise
@@ -312,7 +339,14 @@ def infer(j, threads):
     # Hashing a large file may have taken seconds. Recheck before spawn.
     if should_yield(j):
         return None
+    reserved_bytes = resources.reservation_bytes(profile)
+    reservation = resources.acquire(profile, reserved_bytes)
+    if reservation is None:
+        return None
+    stack = ExitStack()
+    stack.callback(resources.release, reservation)
     with (
+        stack,
         tempfile.TemporaryDirectory() as tmp,
         tempfile.TemporaryFile() as output,
         audio.open("rb") as f,
@@ -351,7 +385,7 @@ def infer(j, threads):
             sp.Popen(
                 [
                     "prlimit",
-                    "--as=8589934592",
+                    f"--as={reserved_bytes}",
                     "--cpu=300",
                     "--",
                     "nice",
@@ -365,6 +399,7 @@ def infer(j, threads):
                 env=env,
             ) as p,
         ):
+            resources.attach(reservation, p)
             deadline = time.monotonic() + 180
             try:
                 while p.poll() is None:
@@ -461,6 +496,10 @@ def step():
             continue
         if profile != "tiny" and admission(c.idle_seconds) != "OK":
             return False
+        if not resources.can_acquire(profile, resources.reservation_bytes(profile)):
+            if profile == "tiny":
+                resources.request_preemption()
+            continue
         if profile == "nano":
             with db() as d:
                 groups = nano_group.pending_groups(d)

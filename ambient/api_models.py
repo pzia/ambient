@@ -208,12 +208,21 @@ class ModelAvailability(ResponseModel):
     parakeet: bool
 
 
+class ResourceBudget(ResponseModel):
+    reserved_bytes: int
+    rss_bytes: int
+    budget_bytes: int
+    processes: int
+    preempt_requested: bool
+    over_budget: bool
+
+
 class DoctorResponse(ResponseModel):
     version: str
     sqlite: str
     integrity: str
     heavy_admission: Literal[
-        "POWER_OR_LOAD", "IDLE_UNAVAILABLE", "DESKTOP_ACTIVE", "OK"
+        "POWER_OR_LOAD", "IDLE_UNAVAILABLE", "DESKTOP_ACTIVE", "OK", "RESOURCE_BUDGET"
     ]
     pending_clips: int
     pending_oldest_age_s: float | None
@@ -242,3 +251,4 @@ class DoctorResponse(ResponseModel):
     latency_ms: LatencySummaries
     jobs: list[JobCount]
     workers: list[DoctorWorker]
+    resource_budget: ResourceBudget | None = None
