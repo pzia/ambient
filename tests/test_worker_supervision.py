@@ -116,7 +116,56 @@ def test_supervise_records_retry_and_dead(monkeypatch):
     )
     with pytest.raises(SystemExit):
         cli.supervise(jobs.run)
-    w = {x["worker"]: x for x in workers.list_workers()}["ambient.jobs"]
+    w = {x["worker"]: x for x in workers.list_workers()}["jobs"]
     assert w["state"] == "dead"
     assert w["retry_count"] == 6
     assert w["last_error_code"] == "WORKER.EXIT"
+    assert w["next_retry_at"] is None
+
+
+@pytest.mark.parametrize("name", ["jobs", "providers", "archive"])
+def test_worker_id_unification_and_recovery(name):
+    workers.record_retry(f"ambient.{name}", 2, 10.0, "WORKER.EXIT")
+    w = {x["worker"]: x for x in workers.list_workers()}[name]
+    assert w["state"] == "retrying"
+    assert w["next_retry_at"] is not None
+
+    # Immediate heartbeat after retry must not be throttled and must clear next_retry_at
+    workers.heartbeat(name)
+    all_w = workers.list_workers()
+    assert [x["worker"] for x in all_w].count(name) == 1
+    w = {x["worker"]: x for x in all_w}[name]
+    assert w["state"] == "running"
+    assert w["retry_count"] == 0
+    assert w["next_retry_at"] is None
+    assert w["last_error_code"] == "WORKER.EXIT"
+
+
+def test_legacy_contradictory_rows_deduplicated():
+    with store.db(True) as d:
+        workers._ensure(d)
+        d.execute(
+            "insert into workers(worker,state,heartbeat,retry_count,next_retry_at,last_error_code,updated)"
+            " values('ambient.jobs', 'retrying', 100.0, 2, 110.0, 'WORKER.EXIT', 100.0)"
+        )
+        d.execute(
+            "insert into workers(worker,state,heartbeat,retry_count,next_retry_at,last_error_code,updated)"
+            " values('jobs', 'running', 200.0, 0, NULL, NULL, 200.0)"
+        )
+    all_w = workers.list_workers()
+    assert len(all_w) == 1
+    assert all_w[0]["worker"] == "jobs"
+    assert all_w[0]["state"] == "running"
+
+
+def test_restart_after_dead_clears_retry_deadline():
+    workers.record_dead("ambient.providers", "WORKER.EXIT")
+    w = {x["worker"]: x for x in workers.list_workers()}["providers"]
+    assert w["state"] == "dead"
+    assert w["next_retry_at"] is None
+
+    workers.heartbeat("providers")
+    w = {x["worker"]: x for x in workers.list_workers()}["providers"]
+    assert w["state"] == "running"
+    assert w["retry_count"] == 0
+    assert w["next_retry_at"] is None

@@ -21,6 +21,11 @@ def _ensure(d):
     )
 
 
+def normalize_worker_id(worker: str) -> str:
+    """Normalise un identifiant de worker (ex. 'ambient.jobs' -> 'jobs')."""
+    return worker.removeprefix("ambient.")
+
+
 def heartbeat(worker: str):
     """Marque un worker vivant ; écriture throttlée à HEARTBEAT_INTERVAL.
 
@@ -28,22 +33,26 @@ def heartbeat(worker: str):
     base est la cause de la panne.
     """
     try:
+        worker = normalize_worker_id(worker)
         now = time.time()
         with db(True) as d:
             _ensure(d)
             row = d.execute(
-                "select heartbeat from workers where worker=?", (worker,)
+                "select state, heartbeat from workers where worker=?", (worker,)
             ).fetchone()
             if (
                 row
+                and row["state"] == "running"
                 and row["heartbeat"]
                 and now - row["heartbeat"] < HEARTBEAT_INTERVAL
             ):
                 return
             d.execute(
-                "insert into workers(worker,state,heartbeat,updated) values(?, 'running', ?, ?)"
+                "insert into workers(worker,state,heartbeat,retry_count,next_retry_at,updated)"
+                " values(?, 'running', ?, 0, NULL, ?)"
                 " on conflict(worker) do update set state='running',"
-                " heartbeat=excluded.heartbeat, updated=excluded.updated",
+                " heartbeat=excluded.heartbeat, retry_count=0,"
+                " next_retry_at=NULL, updated=excluded.updated",
                 (worker, now, now),
             )
     except Exception:
@@ -53,6 +62,7 @@ def heartbeat(worker: str):
 def record_retry(worker: str, attempt: int, delay: float, error_code: str):
     """Enregistre un retry borné avec backoff observable (best-effort)."""
     try:
+        worker = normalize_worker_id(worker)
         now = time.time()
         with db(True) as d:
             _ensure(d)
@@ -72,12 +82,14 @@ def record_retry(worker: str, attempt: int, delay: float, error_code: str):
 def record_dead(worker: str, error_code: str):
     """Marque un worker comme définitivement arrêté (best-effort)."""
     try:
+        worker = normalize_worker_id(worker)
         with db(True) as d:
             _ensure(d)
             d.execute(
-                "insert into workers(worker,state,retry_count,last_error_code,updated)"
-                " values(?, 'dead', 6, ?, ?)"
+                "insert into workers(worker,state,retry_count,next_retry_at,last_error_code,updated)"
+                " values(?, 'dead', 6, NULL, ?, ?)"
                 " on conflict(worker) do update set state='dead',"
+                " retry_count=6, next_retry_at=NULL,"
                 " last_error_code=excluded.last_error_code, updated=excluded.updated",
                 (worker, error_code, time.time()),
             )
@@ -91,6 +103,15 @@ def list_workers() -> list[dict]:
 
     with db() as d:
         try:
-            return rows(d, "select * from workers order by worker")
+            raw = rows(d, "select * from workers order by worker")
         except sqlite3.OperationalError:
             return []
+
+    by_id: dict[str, dict] = {}
+    for w in raw:
+        cid = normalize_worker_id(w["worker"])
+        entry = {**w, "worker": cid}
+        prev = by_id.get(cid)
+        if prev is None or (entry.get("updated") or 0) >= (prev.get("updated") or 0):
+            by_id[cid] = entry
+    return [by_id[k] for k in sorted(by_id)]
