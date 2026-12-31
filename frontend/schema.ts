@@ -603,6 +603,11 @@ export interface components {
              */
             allow_summary: boolean;
             /**
+             * Crisp Server
+             * @default false
+             */
+            crisp_server: boolean;
+            /**
              * Days
              * @default 7
              */

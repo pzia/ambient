@@ -31,6 +31,7 @@ class Settings(BaseModel):
     days: int = Field(default=7, ge=1, le=3650)
     idle_seconds: int = Field(default=15, ge=0, le=3600)
     threads: int = Field(default=2, ge=1, le=6)
+    crisp_server: bool = False  # worker persistant CrispASR (#77), loopback seulement
     provider: str = ""
     summary_model: str = ""
     stt_model: str = ""
