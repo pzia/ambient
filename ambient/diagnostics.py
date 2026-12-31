@@ -2,7 +2,7 @@ import json
 import shutil
 import sqlite3
 
-from . import archive, audio, jobs, latency, spool
+from . import archive, audio, jobs, latency, spool, workers
 from .config import PROFILES
 from .store import db, root, rows, settings
 
@@ -45,4 +45,5 @@ def doctor(deep=False):
         tiny_empty=empty,
         latency_ms=timings,
         jobs=stats,
+        workers=workers.list_workers(),  # #96 : heartbeats/retries observables
     )

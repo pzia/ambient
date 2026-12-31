@@ -39,8 +39,12 @@ def supervise(task):
                 kind=type(exc).__name__,
                 retry_seconds=delay,
             )
+            from . import workers
+
+            workers.record_retry(task.__module__, failures, delay, "WORKER.EXIT")
             if failures >= 6:
                 # systemd restarts the entire core, including capture and recovery.
+                workers.record_dead(task.__module__, "WORKER.EXIT")
                 os._exit(1)
             time.sleep(delay)
 

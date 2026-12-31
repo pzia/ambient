@@ -321,7 +321,10 @@ def maintain():
 
 
 def run():
+    from . import workers
+
     while True:
+        workers.heartbeat("archive")
         if spool.pending_count():
             spool.recover()
         maintain()

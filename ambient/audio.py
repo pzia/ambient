@@ -304,10 +304,13 @@ class Track:
 
 
 def capture():
+    from . import workers
+
     clock = CaptureClock()
     tracks: dict[str, Track] = {}
     try:
         while True:
+            workers.heartbeat("capture")
             with db() as d:
                 c = settings(d)
             wanted = set(c.sources) & set(sources()) if c.record and room() else set()
