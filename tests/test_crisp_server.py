@@ -90,7 +90,7 @@ def test_start_is_persistent_and_loopback(monkeypatch):
     assert "prlimit" in cmd and "nice" in cmd  # enveloppe de ressources (#107)
     port = cmd[cmd.index("--port") + 1]
     assert port.isdigit() and int(port) > 0  # port dynamique, pas de fixe
-    assert procs[0].env.get("CRISPASR_API_KEY")  # jeton transmis au serveur
+    assert procs[0].env.get("CRISPASR_API_KEYS")  # jeton transmis au serveur
     crisp_server.stop()
     assert procs[0].terminated
 
