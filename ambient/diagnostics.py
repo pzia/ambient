@@ -178,9 +178,9 @@ def _collect_unit_logs(unit, since):
 
 
 def collect_recent_logs(
-    window_minutes=DEFAULT_LOGS_WINDOW_MINUTES,
-    max_bytes=MAX_LOGS_BYTES,
-    max_lines=MAX_LOGS_LINES,
+    window_minutes=None,
+    max_bytes=None,
+    max_lines=None,
     now=None,
 ):
     """Fenêtre bornée de journaux récents, expurgée à la collecte (#135).
@@ -188,6 +188,11 @@ def collect_recent_logs(
     Retourne ``(records, manifeste)``. Les statuts distinguent journal absent,
     vide, tronqué ou illisible ; un journal vide ne produit aucun fichier.
     """
+    window_minutes = (
+        DEFAULT_LOGS_WINDOW_MINUTES if window_minutes is None else window_minutes
+    )
+    max_bytes = MAX_LOGS_BYTES if max_bytes is None else max_bytes
+    max_lines = MAX_LOGS_LINES if max_lines is None else max_lines
     now = time.time() if now is None else now
     since = now - window_minutes * 60
     services = {}
@@ -241,14 +246,12 @@ def collect_recent_logs(
     return [record for _, _, record in kept], manifest
 
 
-def support_bundle(path, deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
-    """#96/#135 : archive ZIP expurgée pour le support.
+def bundle_parts(deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
+    """Collecte unique du bundle, partagée par les formats ZIP et texte (#136).
 
-    Contient doctor.json (diagnostic), workers.json (état des workers), une
-    fenêtre bornée de journaux récents (logs.jsonl + manifeste logs.json) et
-    un README. Ne contient jamais de transcript, secret, audio ou chemin privé :
-    les rapports sont construits par expurgation par conception, et les
-    journaux sont ré-expurgés lors de la collecte.
+    Retourne ``(parts, manifeste_journaux)`` ; chaque part a ``name``, ``kind``
+    (``text`` ou ``binary``), ``status`` (``inclus``, ``vide``, ``tronqué``,
+    ``erreur``), ``content`` (``None`` si absent) et ``error`` éventuelle.
     """
     report = json.dumps(doctor(deep), indent=2)
     workers_report = json.dumps(workers.list_workers(), indent=2)
@@ -286,17 +289,103 @@ def support_bundle(path, deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
         "Un journal absent, vide, tronqué ou illisible est signalé ci-dessus ;\n"
         "aucun fichier vide ne vaut collecte réussie.\n"
     )
+    if records:
+        logs_status = "tronqué" if logs_manifest.get("truncated") else "inclus"
+        logs_content = (
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n"
+        )
+        logs_error = None
+    elif logs_manifest.get("status") == "error":
+        logs_status, logs_content = "erreur", None
+        logs_error = logs_manifest.get("error")
+    else:
+        logs_status, logs_content, logs_error = "vide", None, None
+    parts = [
+        {"name": "README.txt", "kind": "text", "status": "inclus", "content": readme},
+        {"name": "doctor.json", "kind": "text", "status": "inclus", "content": report},
+        {
+            "name": "workers.json",
+            "kind": "text",
+            "status": "inclus",
+            "content": workers_report,
+        },
+        {
+            "name": "logs.json",
+            "kind": "text",
+            "status": "inclus",
+            "content": json.dumps(logs_manifest, indent=2, ensure_ascii=False),
+        },
+        {
+            "name": "logs.jsonl",
+            "kind": "text",
+            "status": logs_status,
+            "content": logs_content,
+            "error": logs_error,
+        },
+    ]
+    return parts, logs_manifest
+
+
+def support_bundle(path, deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
+    """#96/#135 : archive ZIP expurgée pour le support.
+
+    Contient doctor.json (diagnostic), workers.json (état des workers), une
+    fenêtre bornée de journaux récents (logs.jsonl + manifeste logs.json) et
+    un README. Ne contient jamais de transcript, secret, audio ou chemin privé :
+    les rapports sont construits par expurgation par conception, et les
+    journaux sont ré-expurgés lors de la collecte.
+    """
+    parts, _ = bundle_parts(deep, logs_window)
     with zipfile.ZipFile(path, "x") as z:
-        z.writestr("doctor.json", report)
-        z.writestr("workers.json", workers_report)
-        z.writestr("logs.json", json.dumps(logs_manifest, indent=2, ensure_ascii=False))
-        if records:
-            z.writestr(
-                "logs.jsonl",
-                "\n".join(
-                    json.dumps(r, ensure_ascii=False) for r in records
-                )
-                + "\n",
-            )
-        z.writestr("README.txt", readme)
+        for part in parts:
+            if part["content"] is not None:
+                z.writestr(part["name"], part["content"])
+    return path
+
+
+def format_text_export(parts, logs_manifest, now=None):
+    """Export texte unique : ordre stable, métadonnées et délimiteurs (#136).
+
+    Chaque section BEGIN indique le nombre d'octets exact du contenu : un
+    contenu contenant une ligne ressemblant à un marqueur reste lisible grâce
+    à ce compte, sans reformatage du contenu expurgé.
+    """
+    now = time.time() if now is None else now
+    lines = [
+        "Ambient support bundle — export texte",
+        f"Version : {observability.VERSION}",
+        f"Date UTC : {_iso(now)}",
+        f"Fenêtre de journaux : {logs_manifest.get('window_minutes', '?')} minutes",
+        "Expurgation : clés sensibles, chemins privés, bearer et JWT ré-expurgés",
+        "à la collecte ; aucun transcript, secret, audio ou chemin privé.",
+        "Ordre : README.txt, doctor.json, workers.json, logs.json, logs.jsonl.",
+        "Chaque section BEGIN indique le nombre d'octets exact du contenu : un",
+        "contenu contenant une ligne ressemblant à un marqueur reste lisible",
+        "grâce à ce compte, sans reformatage du contenu.",
+        "",
+    ]
+    for part in parts:
+        name = part["name"]
+        kind = part.get("kind", "text")
+        content = part.get("content")
+        status = "ignoré" if kind != "text" else part.get("status", "inclus")
+        size = len(content.encode("utf-8")) if isinstance(content, str) else 0
+        lines.append(
+            f"=== BEGIN FILE {name} | type={kind} | octets={size} | statut={status} ==="
+        )
+        if kind == "text" and isinstance(content, str):
+            lines.append(content)
+        if part.get("error"):
+            lines.append(f"erreur : {part['error']}")
+        lines.append(f"=== END FILE {name} ===")
+        lines.append("")
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def support_bundle_text(path, deep=False, logs_window=DEFAULT_LOGS_WINDOW_MINUTES):
+    """#136 : export texte unique partageant exactement la collecte du ZIP."""
+    parts, logs_manifest = bundle_parts(deep, logs_window)
+    text = format_text_export(parts, logs_manifest)
+    with open(path, "x", encoding="utf-8") as f:
+        f.write(text)
     return path
