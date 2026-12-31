@@ -46,6 +46,39 @@ class AudioConfig:
     speaker_context_max_gap_ms: int = 0
 
 
+class ProviderEntry(BaseModel):
+    """#20 : entrée du registre de providers nommés.
+
+    L'URL suit la même validation que l'ancien provider unique : HTTPS ou
+    loopback, sans identifiants ni query/fragment dans l'URL.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=50)
+    url: str = ""
+    summary_model: str = ""
+    stt_model: str = ""
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def validate_url(self):
+        if self.url:
+            url = HttpUrl(self.url)
+            if (
+                url.username
+                or url.password
+                or url.query
+                or url.fragment
+                or (
+                    url.scheme != "https"
+                    and url.host not in ("127.0.0.1", "localhost")
+                )
+            ):
+                raise ValueError("URL invalide")
+            self.url = str(url).rstrip("/").removesuffix("/v1") + "/v1"
+        return self
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     record: bool = False
@@ -62,6 +95,12 @@ class Settings(BaseModel):
     stt_model: str = ""
     allow_summary: bool = False
     allow_stt: bool = False
+    # #20 : registre de providers nommés et affectation explicite par usage.
+    # Consentement par défaut DÉSACTIVÉ pour chaque usage distant (#20).
+    providers: list[ProviderEntry] = []
+    usage_provider: dict[str, str] = {}  # usage -> nom de provider du registre
+    allow_documents: bool = False
+    allow_diagnostic: bool = False
 
     @model_validator(mode="after")
     def validate_provider(self):
@@ -78,9 +117,24 @@ class Settings(BaseModel):
             ):
                 raise ValueError("URL invalide")
             self.provider = str(url).rstrip("/").removesuffix("/v1") + "/v1"
-        if self.allow_summary and not (self.provider and self.summary_model):
+        # #20 : le consentement summary/stt peut s'appuyer sur l'ancien
+        # provider unique OU sur un provider nommé du registre affecté à
+        # l'usage via usage_provider.
+        if self.allow_summary and not (
+            (self.provider and self.summary_model)
+            or any(
+                p.name == self.usage_provider.get("summary") and p.summary_model
+                for p in self.providers
+            )
+        ):
             raise ValueError("Résumé non configuré")
-        if self.allow_stt and not (self.provider and self.stt_model):
+        if self.allow_stt and not (
+            (self.provider and self.stt_model)
+            or any(
+                p.name == self.usage_provider.get("stt") and p.stt_model
+                for p in self.providers
+            )
+        ):
             raise ValueError("STT non configuré")
         return self
 

@@ -1347,6 +1347,37 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ProviderEntry
+         * @description #20 : entrée du registre de providers nommés.
+         *
+         *     L'URL suit la même validation que l'ancien provider unique : HTTPS ou
+         *     loopback, sans identifiants ni query/fragment dans l'URL.
+         */
+        ProviderEntry: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Stt Model
+             * @default
+             */
+            stt_model: string;
+            /**
+             * Summary Model
+             * @default
+             */
+            summary_model: string;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+        };
         /** RawJob */
         RawJob: {
             /** Asset */
@@ -1616,6 +1647,16 @@ export interface components {
         /** Settings */
         Settings: {
             /**
+             * Allow Diagnostic
+             * @default false
+             */
+            allow_diagnostic: boolean;
+            /**
+             * Allow Documents
+             * @default false
+             */
+            allow_documents: boolean;
+            /**
              * Allow Stt
              * @default false
              */
@@ -1664,6 +1705,11 @@ export interface components {
              */
             provider: string;
             /**
+             * Providers
+             * @default []
+             */
+            providers: components["schemas"]["ProviderEntry"][];
+            /**
              * Record
              * @default false
              */
@@ -1688,6 +1734,13 @@ export interface components {
              * @default 2
              */
             threads: number;
+            /**
+             * Usage Provider
+             * @default {}
+             */
+            usage_provider: {
+                [key: string]: string;
+            };
             /**
              * Volume
              * @default
