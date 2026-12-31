@@ -830,3 +830,64 @@ test("légende des décorations et panneau locuteurs (#115 phases 3-4)", async (
   expect(await readBody()).toContain("@Amelie : Bonjour #projet");
   await browser.close();
 });
+
+test("gestion des providers nommés (#20 phase 3)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await page.getByRole("button", { name: "Paramètres avancés" }).click();
+  await expect(page.getByText("Providers nommés")).toBeVisible();
+  // Ajoute un provider nommé
+  await page.getByRole("button", { name: "+ Ajouter un provider" }).click();
+  const entry = page.locator(".provider-entry").last();
+  await entry.getByLabel(/Nom du provider/).fill("alpha");
+  await entry
+    .getByLabel(/URL du provider/)
+    .fill("https://alpha.example.org/v1");
+  await entry.getByLabel(/Modèle résumé/).fill("modele-resume-1");
+  // Affecte l'usage summary à ce provider
+  await page.getByLabel("Résumé :").selectOption("alpha");
+  // Consentement documents activable indépendamment
+  const allowDocs = page.getByRole("checkbox", {
+    name: /Autoriser la génération de documents distants/,
+  });
+  await expect(allowDocs).not.toBeChecked();
+  await applyAndCheck(page);
+  // Persistance après rechargement
+  await page.reload();
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await page.getByRole("button", { name: "Paramètres avancés" }).click();
+  await expect(page.getByText("Providers nommés")).toBeVisible();
+  await expect(page.getByLabel(/URL du provider alpha/).first()).toHaveValue(
+    "https://alpha.example.org/v1",
+  );
+  // Vérifie via l'API que le registre est persisté
+  const settings = await (
+    await page.request.get(url + "/api/v1/settings", { headers: auth })
+  ).json();
+  const names = settings.providers.map((p: any) => p.name);
+  expect(names).toContain("alpha");
+  expect(settings.usage_provider.summary).toBe("alpha");
+  // Nettoie : supprime le provider de test
+  await page
+    .getByRole("button", { name: "Supprimer le provider alpha" })
+    .click();
+  await applyAndCheck(page);
+  await browser.close();
+});
+
+async function applyAndCheck(page: any) {
+  await page.getByRole("button", { name: "Appliquer" }).click();
+  await expect(
+    page.getByText(/Paramètres (enregistrés|refusés)/),
+  ).toBeVisible();
+}

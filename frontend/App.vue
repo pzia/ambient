@@ -1611,6 +1611,96 @@ onUnmounted(() => {
             v-model="secret"
           />
         </label>
+        <h3>Providers nommés</h3>
+        <p>
+          <small
+            >Registre de providers distants (#20). Chaque usage distant exige un
+            consentement explicite, désactivé par défaut. Les clés API restent
+            stockées séparément.</small
+          >
+        </p>
+        <div
+          v-for="(p, index) in cfg.providers"
+          :key="index"
+          class="provider-entry"
+        >
+          <input
+            v-model="p.name"
+            placeholder="Nom du provider"
+            :aria-label="`Nom du provider ${index}`"
+          />
+          <label><input type="checkbox" v-model="p.enabled" />Activé</label>
+          <input
+            v-model="p.url"
+            placeholder="URL HTTPS"
+            :aria-label="`URL du provider ${p.name || index}`"
+          />
+          <input
+            v-model="p.summary_model"
+            placeholder="Modèle résumé"
+            :aria-label="`Modèle résumé de ${p.name || index}`"
+          />
+          <input
+            v-model="p.stt_model"
+            placeholder="Modèle audio"
+            :aria-label="`Modèle audio de ${p.name || index}`"
+          />
+          <label
+            >Quota/jour
+            <input
+              v-model.number="p.quota_per_day"
+              type="number"
+              min="0"
+              :aria-label="`Quota journalier de ${p.name || index}`"
+          /></label>
+          <button
+            @click="cfg.providers.splice(index, 1)"
+            :aria-label="`Supprimer le provider ${p.name || index}`"
+          >
+            ✕
+          </button>
+        </div>
+        <button
+          @click="
+            cfg.providers.push({
+              name: '',
+              url: '',
+              summary_model: '',
+              stt_model: '',
+              enabled: true,
+              quota_per_day: 0,
+            })
+          "
+        >
+          + Ajouter un provider
+        </button>
+        <h4>Affectation par usage</h4>
+        <label
+          >Résumé :
+          <select v-model="cfg.usage_provider.summary">
+            <option value="">(ancien provider unique)</option>
+            <option v-for="p in cfg.providers" :value="p.name">
+              {{ p.name }}
+            </option>
+          </select>
+        </label>
+        <label
+          >STT distant :
+          <select v-model="cfg.usage_provider.stt">
+            <option value="">(ancien provider unique)</option>
+            <option v-for="p in cfg.providers" :value="p.name">
+              {{ p.name }}
+            </option>
+          </select>
+        </label>
+        <label
+          ><input type="checkbox" v-model="cfg.allow_documents" />Autoriser la
+          génération de documents distants</label
+        >
+        <label
+          ><input type="checkbox" v-model="cfg.allow_diagnostic" />Autoriser
+          l’envoi de diagnostics distants</label
+        >
       </div>
       <button class="primary" @click="configure">Appliquer</button>
     </aside>
@@ -1913,6 +2003,17 @@ section {
 }
 .settings summary {
   cursor: pointer;
+}
+.provider-entry {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.provider-entry input[type="number"] {
+  width: 70px;
 }
 .player {
   display: flex;
