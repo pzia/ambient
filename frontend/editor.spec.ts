@@ -88,6 +88,9 @@ with db(True) as d:
   await expect(editor).toContainText("Suite");
   await page.keyboard.press("Control+y");
   await expect(editor).toContainText("SUPERPRO");
+  // Attend l'acquittement avant de recharger : un reload en plein milieu
+  // d'une sauvegarde en vol laisserait un draft non acquitté (conflit).
+  await expect(page.getByText("Enregistré", { exact: true })).toBeVisible();
   await page.reload();
   await expect(editor).toContainText("SUPERPRO");
   await editor.click();
