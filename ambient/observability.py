@@ -52,8 +52,11 @@ SENSITIVE_KEYS = frozenset(
 )
 
 _PRIVATE_PATH = re.compile(r"^(/(home|root|run/media|mnt|media|Users)/|~/)")
+_PRIVATE_PATH_ANY = re.compile(r"/(?:home|root|run/media|mnt|media|Users)/[^\s\"')\]]+|~/[^\s\"')\]]+")
 _BEARER = re.compile(r"bearer\s+\S+", re.IGNORECASE)
+_BEARER_ANY = re.compile(r"bearer\s+[^\s\"')\]]+", re.IGNORECASE)
 _JWT = re.compile(r"^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.")
+_JWT_ANY = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*")
 
 
 def _redact_value(key: str, value: Any) -> Any:
@@ -66,6 +69,32 @@ def _redact_value(key: str, value: Any) -> Any:
         return {k: _redact_value(k, v) for k, v in value.items()}
     elif isinstance(value, (list, tuple)):
         return [_redact_value(key, v) for v in value]
+    return value
+
+
+def redact_text(text: Any) -> Any:
+    """Expurge chemins privés, bearer et JWT dans un texte brut (#135).
+
+    Réappliqué lors de la collecte journald : les entrées historiques ne sont
+    pas supposées sûres, y compris hors des champs structurés connus.
+    """
+    if not isinstance(text, str):
+        return text
+    out = _PRIVATE_PATH_ANY.sub("[redacted]", text)
+    out = _BEARER_ANY.sub("[redacted]", out)
+    return _JWT_ANY.sub("[redacted]", out)
+
+
+def redact_structure(value: Any, key: str = "") -> Any:
+    """Expurgation récursive clé + valeur d'une structure parsée (#135)."""
+    if isinstance(value, dict):
+        return {k: redact_structure(v, k) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact_structure(v, key) for v in value]
+    if isinstance(value, str):
+        if key.lower() in SENSITIVE_KEYS:
+            return "[redacted]"
+        return redact_text(value)
     return value
 
 

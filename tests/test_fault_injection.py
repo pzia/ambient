@@ -189,10 +189,15 @@ def test_pending_corruption_skipped_and_valid_recovered(monkeypatch, capsys):
         assert d.execute("select 1 from assets where id=?", ("c" * 32,)).fetchone()
 
 
-def test_support_bundle_expurged(tmp_path):
+def test_support_bundle_expurged(tmp_path, monkeypatch):
     """Le support bundle ne fuit ni transcript, ni secret, ni chemin privé."""
+    from ambient import diagnostics
     from ambient.diagnostics import support_bundle
 
+    # Collecte journald déterministe : journal absent dans le bac à sable.
+    monkeypatch.setattr(
+        diagnostics, "_journalctl", lambda args: (_ for _ in ()).throw(FileNotFoundError())
+    )
     with store.db(True) as d:
         sid = core.create(d)
         core.change(
@@ -206,9 +211,18 @@ def test_support_bundle_expurged(tmp_path):
     bundle = tmp_path / "support.zip"
     support_bundle(bundle)
     with zipfile.ZipFile(bundle) as z:
-        assert set(z.namelist()) == {"doctor.json", "workers.json", "README.txt"}
+        assert set(z.namelist()) == {
+            "doctor.json",
+            "workers.json",
+            "logs.json",
+            "README.txt",
+        }
         content = b"".join(z.read(n) for n in z.namelist()).decode()
         workers_data = json.loads(z.read("workers.json"))
+        manifest = json.loads(z.read("logs.json"))
     assert "TRANSCRIPT PRIVÉ SECRET" not in content
     assert str(tmp_path) not in content  # aucun chemin privé
     assert any(w["worker"] == "jobs" for w in workers_data)
+    assert all(
+        i["status"] == "absent" for i in manifest["services"].values()
+    )

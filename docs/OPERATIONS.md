@@ -36,7 +36,9 @@ Contrôler Host/Origin et authentification locale des opérations sensibles, per
 
 ## 4. Diagnostic
 
-ambient doctor (court, sans effet destructeur), --deep (tests audio/model explicites), --json (schéma stable), --llm (consentement selon politique), ambient logs, ambient support-bundle. Écran Administration avec contrôles par composant, alertes, journal filtrable, export JSON/ZIP, recommandations LLM à la demande.
+ambient doctor (court, sans effet destructeur), --deep (tests audio/model explicites), --json (schéma stable), --llm (consentement selon politique), ambient logs, ambient support-bundle [--logs-window=MINUTES]. Écran Administration avec contrôles par composant, alertes, journal filtrable, export JSON/ZIP, recommandations LLM à la demande.
+
+Support bundle (#96/#135) : ZIP local contenant doctor.json, workers.json, logs.jsonl (fenêtre bornée de journaux des services ambient-api.service et ambient-core.service, 30 minutes par défaut, bornée en lignes et en octets, entrées normalisées en UTC puis ré-expurgées à la collecte y compris les métadonnées brutes) et logs.json (manifeste : fenêtre demandée, couverture réellement obtenue, nombre de lignes, statuts par service ok/vide/absent/tronqué/erreur). Un journal vide ne produit pas de logs.jsonl : aucun fichier de 0 octet ne passe pour une collecte réussie. Aucun export intégral de journald ou de SQLite, aucun transcript, secret, jeton, audio ou chemin privé.
 
 Checks : versions système Python/SQLite/FTS, PipeWire/WirePlumber et appareils, services, disk/mount/permissions, intégrité DB, disponibilité et empreinte modèles, test transcription de référence, CPU/RAM, RTF/latence, workers, queue, retry/backoff, temps depuis dernier PCM, provenance et contrat API/UI, versions clientes. Code stable (ex. STORAGE.MOUNT_MISSING), sévérité info/warn/error, remediation, timestamps UTC, identifiants de corrélation job/session sans contenu textuel.
 
