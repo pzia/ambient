@@ -88,6 +88,7 @@ def doctor(deep=False):
         suggested_profiles=jobs.suggest_profiles(),  # #92 : profils bornés proposés
         space=audio.room(),
         purge_blocked=purge_blocked,  # #103 : purges bloquées (seul exemplaire)
+        archive=archive.archive_status(),  # #158 : transferts en attente / échecs
         disk_free=shutil.disk_usage(root()).free,
         ffmpeg=bool(shutil.which("ffmpeg")),
         sources=len(audio.sources()),
