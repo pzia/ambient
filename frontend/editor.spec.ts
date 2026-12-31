@@ -745,3 +745,88 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
   expect(await readBody()).toBe(expectedText);
   await browser.close();
 });
+
+test("légende des décorations et panneau locuteurs (#115 phases 3-4)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const activeId = async () =>
+    Number(
+      await page
+        .locator("aside button.active")
+        .evaluate((el) => el.firstChild?.textContent?.match(/·\s*(\d+)/)?.[1]),
+    );
+  const previousId = await activeId();
+  await page.getByRole("button", { name: /Nouvelle session/ }).click();
+  await expect.poll(activeId).not.toBe(previousId);
+  const sessionId = await activeId();
+  const readBody = async () =>
+    (
+      await (
+        await page.request.get(url + "/api/v1/sessions/" + sessionId, {
+          headers: auth,
+        })
+      ).json()
+    ).body;
+
+  // Contenu avec plusieurs kinds de décorations : speaker, tag, annotation,
+  // markdown gras.
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText(
+    "! Note de réunion\n@Amelie : Bonjour #projet\nDu **gras** ici",
+  );
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+
+  // Phase 3 : bouton (i) ouvre le panneau légende avec les kinds présents.
+  const legendButton = page.getByRole("button", {
+    name: "Afficher la légende",
+  });
+  await legendButton.click();
+  const panel = page.getByRole("dialog", { name: "Légende des décorations" });
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("Locuteur (@nom : en début de ligne)");
+  await expect(panel).toContainText("Tag (#projet)");
+  await expect(panel).toContainText("Annotation manuscrite");
+  await expect(panel).toContainText("Markdown : gras");
+  // Un kind absent ne doit pas apparaître.
+  await expect(panel).not.toContainText("Markdown : code");
+  // Échap ferme et rend le focus au bouton.
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(legendButton).toBeFocused();
+
+  // Recharge la session pour que doc.profiles soit à jour (doc est figé
+  // depuis le select, comme les decorations de la légende).
+  await page.reload();
+  await page
+    .locator("aside button", { hasText: "· " + sessionId })
+    .first()
+    .click();
+  await expect(page.locator(".cm-content")).toContainText("@Amelie");
+
+  // Phase 4 : panneau locuteurs repliable, alias proposé puis confirmé.
+  const speakersSummary = page.locator(".speakers-panel summary");
+  await expect(speakersSummary).toBeVisible();
+  await speakersSummary.click();
+  const speakersPanel = page.locator(".speakers-panel");
+  await expect(speakersPanel).toContainText("@amelie");
+  await expect(speakersPanel).toContainText("proposé");
+  await page
+    .getByRole("button", { name: "Confirmer le locuteur amelie" })
+    .click();
+  await expect
+    .poll(async () => page.locator(".speakers-panel").innerText())
+    .toContain("confirmé");
+  // L'édition directe @nom : reste possible sans panneau (body intact).
+  expect(await readBody()).toContain("@Amelie : Bonjour #projet");
+  await browser.close();
+});

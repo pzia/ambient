@@ -22,7 +22,7 @@ export interface DecorationSpec {
 }
 
 // Classes CSS pour chaque type de décoration
-const KIND_CLASS: Record<string, string> = {
+export const KIND_CLASS: Record<string, string> = {
   annotation: "ambient-annotation",
   tag: "ambient-tag",
   speaker: "ambient-speaker",
@@ -39,6 +39,44 @@ const KIND_CLASS: Record<string, string> = {
   markdown_link: "ambient-md-link",
   markdown_quote: "ambient-md-quote",
 };
+
+// Labels lisibles pour la légende (#115 phase 3). Même référentiel que
+// KIND_CLASS : une entrée par kind de décoration, jamais de second registre.
+export const LEGEND_LABELS: Record<string, string> = {
+  annotation: "Annotation manuscrite (ligne de métadonnées)",
+  tag: "Tag (#projet)",
+  speaker: "Locuteur (@nom : en début de ligne)",
+  human_correction: "Correction humaine",
+  machine_append: "Partiel machine (extrait non consolidé)",
+  machine_chronological: "Consolidé machine (chronologique)",
+  machine_upgrade: "Upgrade machine",
+  markdown_heading: "Markdown : titre",
+  markdown_bold: "Markdown : gras",
+  markdown_italic: "Markdown : italique",
+  markdown_code: "Markdown : code",
+  markdown_bullet: "Markdown : liste à puces",
+  markdown_numbered: "Markdown : liste numérotée",
+  markdown_link: "Markdown : lien",
+  markdown_quote: "Markdown : citation",
+};
+
+export interface LegendEntry {
+  kind: string;
+  label: string;
+  className: string;
+}
+
+// Entrées de légende pour les kinds réellement présents dans le document.
+export function legendEntries(kinds: Iterable<string>): LegendEntry[] {
+  const present = new Set(kinds);
+  return Object.keys(KIND_CLASS)
+    .filter((kind) => present.has(kind))
+    .map((kind) => ({
+      kind,
+      label: LEGEND_LABELS[kind] ?? kind,
+      className: KIND_CLASS[kind],
+    }));
+}
 
 export function buildDecorations(specs: DecorationSpec[]): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
