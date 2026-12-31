@@ -16,6 +16,8 @@ from . import archive, audio, core, observability, providers
 from .access import authorize
 from .config import Settings, STTProfile
 from .diagnostics import doctor
+from .reconciliation import ReconciliationState
+from .reconciliation import get_state as get_reconciliation_state
 from .store import db, rows, settings
 
 app = FastAPI(version="2.0.0-alpha.3", title="Ambient")
@@ -294,6 +296,14 @@ def ingest(file: UploadFile) -> int:
 def get(sid: int) -> dict:
     with db() as d:
         return core.transcript(d, sid)
+
+
+@app.get(P + "/sessions/{sid}/reconciliation", response_model=ReconciliationState)
+def reconciliation_state(sid: int) -> ReconciliationState:
+    with db() as d:
+        if not d.execute("select 1 from sessions where id=?", (sid,)).fetchone():
+            raise KeyError(sid)
+        return get_reconciliation_state(d, sid)
 
 
 # --- Pièces jointes ---
