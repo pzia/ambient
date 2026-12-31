@@ -116,7 +116,8 @@ def test_supervise_records_retry_and_dead(monkeypatch):
     )
     with pytest.raises(SystemExit):
         cli.supervise(jobs.run)
-    w = {x["worker"]: x for x in workers.list_workers()}["ambient.jobs"]
+    # #154 : identifiant canonique court, plus « ambient.jobs ».
+    w = {x["worker"]: x for x in workers.list_workers()}["jobs"]
     assert w["state"] == "dead"
     assert w["retry_count"] == 6
     assert w["last_error_code"] == "WORKER.EXIT"

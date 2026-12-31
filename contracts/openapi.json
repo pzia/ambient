@@ -983,6 +983,11 @@
             "title": "Retry Count",
             "type": "integer"
           },
+          "stale": {
+            "default": false,
+            "title": "Stale",
+            "type": "boolean"
+          },
           "state": {
             "title": "State",
             "type": "string"

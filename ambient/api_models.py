@@ -211,6 +211,7 @@ class DoctorWorker(ResponseModel):
     next_retry_at: float | None
     last_error_code: str | None
     updated: float | None
+    stale: bool = False
 
 
 class ModelAvailability(ResponseModel):

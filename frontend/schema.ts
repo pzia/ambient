@@ -993,6 +993,11 @@ export interface components {
             next_retry_at: number | null;
             /** Retry Count */
             retry_count: number;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
             /** State */
             state: string;
             /** Updated */
