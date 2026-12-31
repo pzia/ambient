@@ -1529,6 +1529,15 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SessionTitleResponse */
+        SessionTitleResponse: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** Settings */
         Settings: {
             /**
@@ -4451,9 +4460,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SessionTitleResponse"];
                 };
             };
             /** @description Non authentifié */

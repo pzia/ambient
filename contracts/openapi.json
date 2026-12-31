@@ -2363,6 +2363,25 @@
         "title": "SessionSummary",
         "type": "object"
       },
+      "SessionTitleResponse": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "SessionTitleResponse",
+        "type": "object"
+      },
       "Settings": {
         "additionalProperties": false,
         "properties": {
@@ -6235,9 +6254,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Rename Session Api V1 Sessions  Sid  Title Put",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionTitleResponse"
                 }
               }
             },
