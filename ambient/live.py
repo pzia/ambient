@@ -7,7 +7,7 @@ import threading
 import uuid
 from contextlib import ExitStack
 
-from . import latency, resources
+from . import latency, observability, resources
 from .core import create, reconcile
 from .jobs import available
 from .store import db, root, settings
@@ -53,12 +53,17 @@ class Preview:
         self.closed = threading.Event()
         self.start = start
         self.started = False
+        self._lock = threading.Lock()
         self.try_start()
 
     def try_start(self):
-        if not self.started and slot.acquire(False):
-            self.started = True
-            threading.Thread(target=self.process, daemon=True).start()
+        # #137 : le lock sérialise try_start avec le finally de process()
+        # pour qu'une reprise ne voie jamais started=False avec le slot encore
+        # détenu (course qui empêchait le redémarrage).
+        with self._lock:
+            if not self.started and slot.acquire(False):
+                self.started = True
+                threading.Thread(target=self.process, daemon=True).start()
 
     def close(self):
         self.closed.set()
@@ -110,8 +115,21 @@ class Preview:
             ):
                 resources.attach(reservation, p)
                 assert p.stdin and p.stdout
+                observability.log_event(
+                    "PREVIEW.STARTED",
+                    component="preview",
+                    ids={"preview": self.id},
+                )
 
                 def expire():
+                    # #137 : timeout structuré, jamais de kill silencieux.
+                    observability.log_event(
+                        "PREVIEW.TIMEOUT",
+                        level="warning",
+                        component="preview",
+                        error_code="PREVIEW.TIMEOUT",
+                        ids={"preview": self.id},
+                    )
                     self.closed.set()
                     p.kill()
 
@@ -124,6 +142,12 @@ class Preview:
                     while not self.closed.is_set():
                         frame = self.frames.get(timeout=2)
                         if not frame:
+                            observability.log_event(
+                                "PREVIEW.STOPPED",
+                                component="preview",
+                                ids={"preview": self.id},
+                                reason="closed",
+                            )
                             return
                         p.stdin.write(frame)
                         p.stdin.flush()
@@ -149,7 +173,47 @@ class Preview:
                 finally:
                     deadline.cancel()
                     p.kill()
-        except (OSError, ValueError, queue.Empty):
+        except queue.Empty:
+            # Aucune frame en 2 s : inactivité, la reprise est possible au
+            # prochain feed (#137 : started est réarmé dans le finally).
+            observability.log_event(
+                "PREVIEW.STOPPED",
+                component="preview",
+                ids={"preview": self.id},
+                reason="queue_empty",
+            )
+            return
+        except json.JSONDecodeError:
+            observability.log_event(
+                "PREVIEW.ERROR",
+                level="warning",
+                component="preview",
+                error_code="TINY.INVALID_JSON",
+                ids={"preview": self.id},
+            )
+            return
+        except OSError:
+            # Ne jamais journaliser str(exc) : chemin privé possible (#137).
+            observability.log_event(
+                "PREVIEW.ERROR",
+                level="warning",
+                component="preview",
+                error_code="PREVIEW.OS_ERROR",
+                ids={"preview": self.id},
+            )
+            return
+        except ValueError:
+            observability.log_event(
+                "PREVIEW.ERROR",
+                level="warning",
+                component="preview",
+                error_code="PREVIEW.INFER_ERROR",
+                ids={"preview": self.id},
+            )
             return
         finally:
-            slot.release()
+            # #137 : réarmer started permet une reprise au prochain feed ;
+            # sans cela le preview restait muet après sa première terminaison.
+            with self._lock:
+                self.started = False
+                slot.release()
