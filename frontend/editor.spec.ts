@@ -25,6 +25,21 @@ test("correction, concurrence, Unicode, undo et reprise", async () => {
         .evaluate((el) => el.firstChild?.textContent?.match(/·\s*(\d+)/)?.[1]),
     );
   await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await expect(
+    page.getByRole("button", {
+      name: "File STT : 0 en attente · 0 en cours",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Latence STT : indisponible",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Stockage accessible", exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Réglages" }).click();
   await expect(page.getByText("Modèles CPU")).toBeVisible();
   const nano = page.getByRole("checkbox", { name: /Cohere Nano/ });
@@ -424,6 +439,9 @@ with db(True) as d:
   expect((await get(liveId)).body.match(/GAP2/g)).toHaveLength(1);
   await page.unroute(eventsPattern);
   expect(await activeId()).toBe(liveId);
+  // #85 : le clic sur un indicateur ouvre le diagnostic détaillé.
+  await page.getByRole("button", { name: /Stockage accessible/ }).click();
+  await expect(page.getByText("Diagnostic technique")).toBeVisible();
   await browser.close();
 });
 
