@@ -25,15 +25,20 @@ test("correction, concurrence, Unicode, undo et reprise", async () => {
         .evaluate((el) => el.firstChild?.textContent?.match(/·\s*(\d+)/)?.[1]),
     );
   await page.goto(url + "/#" + process.env.TEST_TOKEN);
-  // #85 : indicateurs synthétiques de l'en-tête ; métrique absente = indisponible.
   await expect(
-    page.getByRole("button", { name: /File STT : 0 en cours/ }),
+    page.getByRole("button", {
+      name: "File STT : 0 en attente · 0 en cours",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Retard STT : indisponible/ }),
+    page.getByRole("button", {
+      name: "Latence STT : indisponible",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /Stockage accessible/ }),
+    page.getByRole("button", { name: "Stockage accessible", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Réglages" }).click();
   await expect(page.getByText("Modèles CPU")).toBeVisible();
@@ -453,5 +458,289 @@ with db(True) as d:
   // #85 : le clic sur un indicateur ouvre le diagnostic détaillé.
   await page.getByRole("button", { name: /Stockage accessible/ }).click();
   await expect(page.getByText("Diagnostic technique")).toBeVisible();
+  await browser.close();
+});
+
+test("indicateurs de fonctionnement, diagnostics et accessibilité", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const activeId = async () =>
+    Number(
+      await page
+        .locator("aside button.active")
+        .evaluate((el) => el.firstChild?.textContent?.match(/·\s*(\d+)/)?.[1]),
+    );
+  const previousId = await activeId();
+  await page.getByRole("button", { name: /Nouvelle session/ }).click();
+  await expect.poll(activeId).not.toBe(previousId);
+  const sessionId = await activeId();
+  const readBody = async () =>
+    (
+      await (
+        await page.request.get(url + "/api/v1/sessions/" + sessionId, {
+          headers: auth,
+        })
+      ).json()
+    ).body;
+  const connectivity = page.getByRole("button", {
+    name: "API : connectée · SSE : connecté",
+    exact: true,
+  });
+  await expect(connectivity).toBeVisible();
+  const record = page.getByRole("button", { name: /Record :/ });
+  const streams = page.getByRole("button", { name: /flux actifs|Flux :/ });
+  await expect(record).toBeVisible();
+  await expect(streams).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+  const editor = page.locator(".cm-content");
+  const expectedText = Array.from(
+    { length: 40 },
+    (_, index) => `ligne ${index}`,
+  ).join("\n");
+  await editor.click();
+  await page.keyboard.insertText(expectedText);
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Shift+ArrowRight");
+  const scroller = page.locator(".cm-scroller");
+  await scroller.evaluate((el) => {
+    el.scrollTop = 120;
+  });
+  const selection = await page.evaluate(() => getSelection()?.toString());
+  const scroll = await scroller.evaluate((el) => el.scrollTop);
+  const topbarHeight = await page
+    .locator(".topbar")
+    .evaluate((el) => el.getBoundingClientRect().height);
+  const editorHeight = await scroller.evaluate(
+    (el) => el.getBoundingClientRect().height,
+  );
+  expect(scroll).toBeGreaterThan(0);
+
+  let mode = "alert";
+  await page.route("**/api/v1/status", async (route) => {
+    if (mode === "offline") return route.abort();
+    const response = await route.fetch();
+    const health = await response.json();
+    if (mode === "alert") {
+      Object.assign(health, {
+        capture_assessment: "capture_degraded",
+        pending_clips: 2,
+        tiny_empty: 3,
+        backlog_seconds: 12.5,
+        pending_oldest_age_s: 4,
+        mounted: false,
+        jobs: [
+          { profile: "tiny", state: "pending", count: 2 },
+          { profile: "nano", state: "running", count: 1 },
+          { profile: "2b", state: "cancelling", count: 1 },
+        ],
+        latency_ms: {
+          first_partial: { count: 0, last: null, p50: null, p95: null },
+          tiny_final: { count: 2, last: 120, p50: 110, p95: 180 },
+        },
+      });
+    } else {
+      delete health.jobs;
+      delete health.pending_clips;
+      delete health.tiny_empty;
+      delete health.backlog_seconds;
+      delete health.pending_oldest_age_s;
+      delete health.mounted;
+      delete health.space;
+      health.capture_assessment = "unknown";
+      health.latency_ms.tiny_final = {
+        count: 0,
+        last: null,
+        p50: null,
+        p95: null,
+      };
+    }
+    await route.fulfill({ response, json: health });
+  });
+
+  const capture = page.getByRole("button", {
+    name: "Capture : dégradée",
+    exact: true,
+  });
+  const queue = page.getByRole("button", {
+    name: "File STT : 2 en attente · 1 en cours · 1 arrêt en cours",
+    exact: true,
+  });
+  const latency = page.getByRole("button", {
+    name: "STT final : p95 180 ms",
+    exact: true,
+  });
+  const samples = page.getByRole("button", {
+    name: "Extraits : attention · 2 à récupérer · 3 Tiny vide",
+    exact: true,
+  });
+  const storage = page.getByRole("button", {
+    name: "Alerte : volume déconnecté",
+    exact: true,
+  });
+  await expect(capture).toBeVisible({ timeout: 10000 });
+  await expect(queue).toBeVisible();
+  await expect(latency).toBeVisible();
+  await expect(samples).toBeVisible();
+  await expect(storage).toBeVisible();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe(selection);
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(scroll);
+  expect(
+    await page
+      .locator(".topbar")
+      .evaluate((el) => el.getBoundingClientRect().height),
+  ).toBe(topbarHeight);
+  expect(
+    await scroller.evaluate((el) => el.getBoundingClientRect().height),
+  ).toBe(editorHeight);
+  expect(await readBody()).toBe(expectedText);
+
+  for (const [button, id] of [
+    [connectivity, "connectivity"],
+    [record, "record"],
+    [capture, "capture"],
+    [streams, "streams"],
+    [queue, "queue"],
+    [latency, "latency"],
+  ] as const) {
+    await button.click();
+    await expect(
+      page.getByRole("region", { name: "Diagnostics détaillés" }),
+    ).toBeVisible();
+    await expect(page.locator("#diagnostic-" + id)).toBeFocused();
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+    await expect(
+      page.getByRole("region", { name: "Diagnostics détaillés" }),
+    ).toHaveCount(0);
+  }
+
+  await queue.click();
+  await expect(page.locator("#diagnostic-queue")).toContainText(
+    "Audio en attente : 12.5 s",
+  );
+  await expect(page.locator("#diagnostic-queue")).toContainText(
+    "Plus ancien extrait : 4 s",
+  );
+  await page.getByRole("button", { name: "Fermer les diagnostics" }).click();
+  await expect(queue).toBeFocused();
+  await latency.click();
+  await expect(page.locator("#diagnostic-latency")).toContainText(
+    "Premier texte : indisponible",
+  );
+  await expect(page.locator("#diagnostic-latency")).toContainText(
+    "dernière 120 ms, p95 180 ms, 2 mesures",
+  );
+  await page.keyboard.press("Escape");
+  await samples.click();
+  await expect(page.locator("#diagnostic-samples")).toContainText(
+    "Extraits à récupérer : 2",
+  );
+  await expect(page.locator("#diagnostic-samples")).toContainText(
+    "Tiny sans texte final : 3",
+  );
+  await page.keyboard.press("Escape");
+  await storage.click();
+  await expect(page.locator("#diagnostic-samples")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(storage).toBeFocused();
+  const outline = await storage.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { style: style.outlineStyle, width: style.outlineWidth };
+  });
+  expect(outline.style).not.toBe("none");
+  expect(outline.width).not.toBe("0px");
+
+  mode = "missing";
+  await expect(
+    page.getByRole("button", { name: "File STT : indisponible", exact: true }),
+  ).toBeVisible({ timeout: 10000 });
+  await expect(
+    page.getByRole("button", {
+      name: "Latence STT : indisponible",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Extraits : indisponibles", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Capture : indisponible", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Stockage : indisponible", exact: true }),
+  ).toBeVisible();
+
+  mode = "offline";
+  await expect(
+    page.getByRole("button", {
+      name: "API : indisponible · SSE : connecté",
+      exact: true,
+    }),
+  ).toBeVisible({ timeout: 10000 });
+  await page.unroute("**/api/v1/status");
+  await expect(connectivity).toBeVisible({ timeout: 10000 });
+  const eventsPattern = /\/api\/v1\/sessions\/\d+\/events\?after=\d+/;
+  await page.route(eventsPattern, (route) => route.abort());
+  await page.locator("aside button.active").click();
+  await expect(
+    page.getByRole("button", {
+      name: "API : connectée · SSE : reconnexion",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.unroute(eventsPattern);
+  await expect(connectivity).toBeVisible({ timeout: 10000 });
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const ratios = await page
+      .locator(".health-bar button")
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const parse = (value: string) =>
+            (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+          const luminance = (rgb: number[]) => {
+            const channels = rgb.map((value) => {
+              const channel = value / 255;
+              return channel <= 0.04045
+                ? channel / 12.92
+                : ((channel + 0.055) / 1.055) ** 2.4;
+            });
+            return (
+              0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+            );
+          };
+          const style = getComputedStyle(button);
+          const foreground = luminance(parse(style.color));
+          const background = luminance(parse(style.backgroundColor));
+          return (
+            (Math.max(foreground, background) + 0.05) /
+            (Math.min(foreground, background) + 0.05)
+          );
+        }),
+      );
+    for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
+  expect(await readBody()).toBe(expectedText);
   await browser.close();
 });
