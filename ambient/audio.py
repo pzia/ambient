@@ -17,7 +17,12 @@ from .timeline import AudioReference
 from .vad import EnergyVADSegmenter, SpeechSegment
 
 
-def sources():
+def sources_detailed():
+    """Noms de sources et code d'erreur d'énumération (#156).
+
+    Distingue une énumération en échec (pactl absent, PipeWire injoignable)
+    d'une énumération réussie sans aucune source.
+    """
     from . import observability
 
     try:
@@ -26,7 +31,7 @@ def sources():
                 ["pactl", "-f", "json", "list", "sources"], timeout=3, stderr=sp.DEVNULL
             )
         )
-        return [r["name"] for r in data if "ambient" not in r["name"].lower()]
+        return [r["name"] for r in data if "ambient" not in r["name"].lower()], None
     except (OSError, ValueError, sp.SubprocessError) as exc:
         # Ne jamais journaliser str(exc) : il peut contenir un chemin privé.
         observability.log_event(
@@ -36,11 +41,36 @@ def sources():
             error_code="CAPTURE.PATCTL_ERROR",
             kind=type(exc).__name__,
         )
-        return []
+        return [], "CAPTURE.PATCTL_ERROR"
+
+
+def sources():
+    return sources_detailed()[0]
 
 
 def room():
     return shutil.disk_usage(root()).free > 512 * 1024**2
+
+
+def wanted_sources(c):
+    """Sources voulues et cause de non-capture (#156).
+
+    Retourne ``(wanted, cause)`` où ``cause`` distingue arrêt volontaire
+    (``stopped``), espace insuffisant (``no_space``), échec d'énumération
+    (``enum_error``) et absence de source (``no_source``) ; ``None`` quand des
+    sources sont capturables.
+    """
+    if not c.record:
+        return set(), "stopped"
+    if not room():
+        return set(), "no_space"
+    names, enum_error = sources_detailed()
+    wanted = set(c.sources) & set(names)
+    if enum_error:
+        return wanted, "enum_error"
+    if not wanted:
+        return wanted, "no_source"
+    return wanted, None
 
 
 def save(pcm, source, start, sid=None, aid=None, reference: AudioReference | None = None):
@@ -326,13 +356,15 @@ class Track:
             self.p.kill()
 
 
-def publish_capture_stats(tracks, retired, recording, wanted):
-    """#96 : publie les compteurs de capture dans runtime pour doctor/API.
+def publish_capture_stats(tracks, retired, recording, wanted, cause=None):
+    """#96/#156 : publie les compteurs de capture dans runtime pour doctor/API.
 
     ``tracks`` sont les pistes actives, ``retired`` celles retirées (compteurs
     conservés). Les compteurs sont cumulatifs depuis le démarrage de la
     capture ; ``state`` distingue capture active, dégradée, sans source ou
-    arrêtée.
+    arrêtée. ``cause`` précise la raison de non-capture (#156) : arrêt
+    volontaire, espace insuffisant, échec d'énumération, absence de source ;
+    à défaut elle est déduite des compteurs (écriture, perte, redémarrage).
     """
     active = list(tracks.values())
     frames_read = sum(t.frames_read for t in active)
@@ -344,6 +376,13 @@ def publish_capture_stats(tracks, retired, recording, wanted):
         frames_lost += r["frames_lost"]
         write_errors += r["write_errors"]
         restarts += r["restarts"]
+    if cause is None and recording and wanted:
+        if write_errors:
+            cause = "write_error"
+        elif frames_lost:
+            cause = "frame_loss"
+        elif restarts:
+            cause = "restart"
     if not recording:
         state = "stopped"
     elif not wanted:
@@ -354,6 +393,7 @@ def publish_capture_stats(tracks, retired, recording, wanted):
         state = "ok"
     stats = {
         "state": state,
+        "cause": cause,
         "frames_read": frames_read,
         "frames_lost": frames_lost,
         "track_restarts": restarts,
@@ -388,7 +428,7 @@ def capture():
             workers.heartbeat("capture")
             with db() as d:
                 c = settings(d)
-            wanted = set(c.sources) & set(sources()) if c.record and room() else set()
+            wanted, cause = wanted_sources(c)
             for name, t in list(tracks.items()):
                 if (
                     name not in wanted
@@ -410,7 +450,7 @@ def capture():
                     t.restarts = 1  # #96 : recréation après perte de la piste
                 seen.add(name)
                 tracks[name] = t
-            publish_capture_stats(tracks, retired, c.record, wanted)
+            publish_capture_stats(tracks, retired, c.record, wanted, cause)
             with db(True) as d:
                 d.execute(
                     "insert or replace into runtime values('pcm',?)",

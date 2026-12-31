@@ -772,6 +772,8 @@ export interface components {
         };
         /** CaptureStats */
         CaptureStats: {
+            /** Cause */
+            cause?: ("stopped" | "no_space" | "enum_error" | "no_source" | "write_error" | "frame_loss" | "restart") | null;
             /** Frames Lost */
             frames_lost: number;
             /** Frames Read */
@@ -933,7 +935,7 @@ export interface components {
              * Capture Assessment
              * @enum {string}
              */
-            capture_assessment: "capture_stopped" | "unknown" | "no_source" | "capture_degraded" | "stt_failure" | "capture_ok" | "capture_stale" | "capture_starting" | "capture_blocked";
+            capture_assessment: "capture_stopped" | "unknown" | "no_source" | "capture_degraded" | "stt_failure" | "capture_ok" | "capture_stale" | "capture_starting" | "capture_blocked" | "capture_no_space" | "capture_enum_error";
             /** Disk Free */
             disk_free: number;
             /** Ffmpeg */

@@ -656,6 +656,8 @@ const captureAlert = computed(() =>
     "stt_failure",
     "capture_stale",
     "capture_blocked",
+    "capture_no_space",
+    "capture_enum_error",
   ].includes(health.value?.capture_assessment),
 );
 const samplesAlert = computed(
@@ -692,6 +694,8 @@ const captureLabel = computed(() => {
     capture_stale: "périmée",
     capture_starting: "démarrage",
     capture_blocked: "bloquée",
+    capture_no_space: "disque plein (libérer de l'espace)",
+    capture_enum_error: "sources audio illisibles (vérifier PipeWire)",
     no_source: "aucune source",
     stt_failure: "échec STT",
     unknown: "indisponible",
