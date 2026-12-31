@@ -52,6 +52,14 @@ Nano traite les extraits finalisés localement sur CPU, sans envoyer l’audio �
 
 Le [script d’installation](deploy/cohere.sh) vérifie les empreintes SHA-256 du moteur [CrispASR v0.8.61](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.61) (MIT et notices tierces fournies) et des poids [Cohere Transcribe 2 Nano, conversion cstr GGUF Q4_K](https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/tree/e6ea048e799a67d0d41085ccb48d72f34a6aaecb) (Apache-2.0). Seule l’installation nécessite de télécharger ces fichiers.
 
+#### Fusionner ou scinder des sessions via l’API
+
+`POST /api/v1/sessions/{id}/merge` avec `{"source_sid": 2}` ajoute le texte de la source sur une nouvelle ligne et conserve son journal pour consultation. `POST /api/v1/sessions/{id}/split` avec `{"pos": 3}` déplace le texte à partir du quatrième caractère Unicode vers une nouvelle session. Par exemple, pour `un\ndeux`, le second WAV suit « deux », que la coupure précède ou suive le saut de ligne. Les extraits sans ancrage restent dans la première session lors d’une scission.
+
+Les travaux, résultats, versions et attributions de locuteur restent liés à leur extrait audio. Les deux opérations renvoient un conflit HTTP 409 si une session est encore active (moins de cinq minutes depuis sa dernière activité). Une scission au milieu des mots d’un même extrait est refusée pour éviter de rattacher le WAV au mauvais texte. Choisir une limite entre deux extraits.
+
+Les changements de texte sont journalisés comme des modifications manuelles. Pour reprendre après une déconnexion, utiliser le dernier identifiant reçu dans `Last-Event-ID` sur `GET /api/v1/sessions/{id}/events`. Les clients peuvent relire la session pour retrouver les plages audio et les corrections après une opération structurelle.
+
 ### Exploitation
 
 - Vérifier `pending_clips` dans `ambient doctor --json` après un redémarrage. Si le nombre persiste entre deux contrôles espacés de 15 secondes, conserver les répertoires concernés pour diagnostic local. Ils contiennent des données confidentielles.
