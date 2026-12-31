@@ -361,41 +361,308 @@ def test_get_user_version(tmp_path):
     assert update.get_user_version(db_path) == 2
 
 
-def test_run_schema_migrations_compatible(tmp_path):
-    """run_schema_migrations accepte des schémas identiques (user_version=1)."""
-    live_db = root() / "hot/db"
-    make_sqlite_db(live_db, schema_version=1)
+def make_schema_db(path: Path, ddls: list[str], inserts: list[str] = (), version: int = 1):
+    """Crée une base factice avec les DDL fournis, dans une racine isolée."""
+    if path.exists():
+        path.unlink()
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(path) + suffix)
+        if sidecar.exists():
+            sidecar.unlink()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as d:
+        d.execute("pragma journal_mode=wal")
+        d.execute(f"pragma user_version={version}")
+        for sql in ddls:
+            d.execute(sql)
+        for sql in inserts:
+            d.execute(sql)
+        d.commit()
+
+
+BASE_DDL = [
+    "create table config(id integer primary key, value text)",
+    "create table sessions(id integer primary key, title text)",
+]
+BASE_INSERTS = [
+    "insert into config values(1, '{}')",
+    "insert into sessions values(1, 'Test')",
+]
+ADDITIVE_DDL = BASE_DDL + [
+    "create table job_versions(id integer primary key, job_id integer, result text)",
+    "create index ready on sessions(title)",
+]
+
+
+def schema_names(path: Path) -> set[str]:
+    with sqlite3.connect(path) as d:
+        return {r[0] for r in d.execute("select name from sqlite_master")}
+
+
+def test_prepare_schema_migration_identical(tmp_path):
+    """Schémas identiques : aucun plan, snapshot créé, base live intacte."""
+    live_db = tmp_path / "live.db"
     source_db = tmp_path / "source.db"
-    make_sqlite_db(source_db, schema_version=1)
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(source_db, BASE_DDL)
     snapshot = tmp_path / "snapshot.db"
 
-    # Ne doit pas lever d'exception
-    update.run_schema_migrations(live_db, source_db, snapshot)
+    assert (
+        update.prepare_schema_migration(live_db, source_db, snapshot, tmp_path / "mig.db")
+        is None
+    )
     assert snapshot.is_file()
+    assert schema_names(live_db) == {"config", "sessions"}
 
 
-def test_run_schema_migrations_incompatible_version(tmp_path):
-    """run_schema_migrations refuse user_version différent de 1."""
-    live_db = root() / "hot/db"
-    make_sqlite_db(live_db, schema_version=1)
+def test_prepare_schema_migration_incompatible_version(tmp_path):
+    """user_version différent de 1 reste refusé."""
+    live_db = tmp_path / "live.db"
     source_db = tmp_path / "source.db"
-    make_sqlite_db(source_db, schema_version=2)
-    snapshot = tmp_path / "snapshot.db"
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(source_db, BASE_DDL, version=2)
 
     with pytest.raises(RuntimeError, match="Migration non compatible"):
-        update.run_schema_migrations(live_db, source_db, snapshot)
+        update.prepare_schema_migration(
+            live_db, source_db, tmp_path / "snapshot.db", tmp_path / "mig.db"
+        )
 
 
-def test_run_schema_migrations_different_schema(tmp_path):
-    """run_schema_migrations refuse les schémas différents."""
-    live_db = root() / "hot/db"
-    make_sqlite_db(live_db, schema_version=1, with_table=True)
+def test_prepare_schema_migration_refuses_removal(tmp_path):
+    """Un objet présent dans la base live mais absent de la source est refusé."""
+    live_db = tmp_path / "live.db"
     source_db = tmp_path / "source.db"
-    make_sqlite_db(source_db, schema_version=1, with_table=False)
-    snapshot = tmp_path / "snapshot.db"
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(source_db, BASE_DDL[:1])
 
-    with pytest.raises(RuntimeError, match="Schéma différent"):
-        update.run_schema_migrations(live_db, source_db, snapshot)
+    with pytest.raises(RuntimeError, match="migration destructive refusée") as err:
+        update.prepare_schema_migration(
+            live_db, source_db, tmp_path / "snapshot.db", tmp_path / "mig.db"
+        )
+    assert "table sessions supprimé" in str(err.value)
+    assert schema_names(live_db) == {"config", "sessions"}
+
+
+def test_prepare_schema_migration_refuses_modification(tmp_path):
+    """Un objet existant dont le DDL change est refusé avec diagnostic."""
+    live_db = tmp_path / "live.db"
+    source_db = tmp_path / "source.db"
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(
+        source_db,
+        [
+            BASE_DDL[0],
+            "create table sessions(id integer primary key, title text, body text)",
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="migration destructive refusée") as err:
+        update.prepare_schema_migration(
+            live_db, source_db, tmp_path / "snapshot.db", tmp_path / "mig.db"
+        )
+    assert "table sessions modifié" in str(err.value)
+
+
+def test_prepare_schema_migration_additive_preserves_live(tmp_path):
+    """Ajouts additifs : plan préparé sur copie, base live non modifiée au staging."""
+    live_db = tmp_path / "live.db"
+    source_db = tmp_path / "source.db"
+    migrated = tmp_path / "migrated.db"
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(source_db, ADDITIVE_DDL)
+
+    plan = update.prepare_schema_migration(
+        live_db, source_db, tmp_path / "snapshot.db", migrated
+    )
+    assert plan is not None
+    # Staging : la base live n'a pas été écrite.
+    assert schema_names(live_db) == {"config", "sessions"}
+    # La copie migrée a les nouveaux objets et conserve les données.
+    assert {"job_versions", "ready"} <= schema_names(migrated)
+    with sqlite3.connect(migrated) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+        assert d.execute("select value from config").fetchone()[0] == "{}"
+    assert update.compare_schemas(migrated, source_db) is True
+
+
+def test_apply_schema_migration_preserves_data(tmp_path):
+    """Application en activation : objets ajoutés, données et corrections conservées."""
+    live_db = tmp_path / "live.db"
+    source_db = tmp_path / "source.db"
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(source_db, ADDITIVE_DDL)
+    plan = update.prepare_schema_migration(
+        live_db, source_db, tmp_path / "snapshot.db", tmp_path / "migrated.db"
+    )
+    assert plan is not None
+
+    update.apply_schema_migration(plan, live_db)
+
+    assert {"job_versions", "ready"} <= schema_names(live_db)
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+        assert d.execute("select value from config").fetchone()[0] == "{}"
+    assert update.compare_schemas(live_db, source_db) is True
+
+
+def test_restore_schema_snapshot_rolls_back(tmp_path):
+    """Restauration du snapshot après échec : schéma et données d'origine."""
+    live_db = tmp_path / "live.db"
+    source_db = tmp_path / "source.db"
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(source_db, ADDITIVE_DDL)
+    plan = update.prepare_schema_migration(
+        live_db, source_db, tmp_path / "snapshot.db", tmp_path / "migrated.db"
+    )
+    assert plan is not None
+    update.apply_schema_migration(plan, live_db)
+    assert "job_versions" in schema_names(live_db)
+
+    update.restore_schema_snapshot(plan, live_db)
+
+    assert schema_names(live_db) == {"config", "sessions"}
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+
+
+def test_apply_failure_then_restore(tmp_path):
+    """Interruption pendant l'application : le snapshot permet la restauration."""
+    live_db = tmp_path / "live.db"
+    source_db = tmp_path / "source.db"
+    make_schema_db(live_db, BASE_DDL, BASE_INSERTS)
+    make_schema_db(source_db, ADDITIVE_DDL)
+    plan = update.prepare_schema_migration(
+        live_db, source_db, tmp_path / "snapshot.db", tmp_path / "migrated.db"
+    )
+    assert plan is not None
+    plan.migrated_path.write_bytes(b"x" * 4096)
+
+    with pytest.raises(sqlite3.DatabaseError):
+        update.apply_schema_migration(plan, live_db)
+    update.restore_schema_snapshot(plan, live_db)
+
+    assert schema_names(live_db) == {"config", "sessions"}
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+
+
+def test_migration_additive_reelle_tables_29_30(monkeypatch, tmp_path):
+    """Scénario #142 : installation ancienne sans les tables additives #29/#30."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "old"))
+    init()
+    live = root() / "hot/db"
+    with sqlite3.connect(live) as d:
+        for table in ("job_versions", "speaker_assignments", "speaker_profiles"):
+            d.execute(f"drop table {table}")
+        d.execute(
+            "insert into sessions(title,body) values('Session 11','correction humaine')"
+        )
+        d.commit()
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "new"))
+    init()
+    source = root() / "hot/db"
+
+    plan = update.prepare_schema_migration(
+        live, source, tmp_path / "snapshot.db", tmp_path / "migrated.db"
+    )
+    assert plan is not None
+    assert {n for _, n, _, _ in plan.added} == {
+        "job_versions",
+        "speaker_profiles",
+        "speaker_assignments",
+    }
+    # Staging : la base live n'est pas écrite.
+    assert "job_versions" not in schema_names(live)
+
+    update.apply_schema_migration(plan, live)
+    assert update.compare_schemas(live, source) is True
+    with sqlite3.connect(live) as d:
+        assert (
+            d.execute("select body from sessions").fetchone()[0] == "correction humaine"
+        )
+
+    update.restore_schema_snapshot(plan, live)
+    assert "job_versions" not in schema_names(live)
+    with sqlite3.connect(live) as d:
+        assert (
+            d.execute("select body from sessions").fetchone()[0] == "correction humaine"
+        )
+
+
+def _additive_plan(tmp_path: Path, probe: str = "migration_probe"):
+    """Plan additif sur la base live initialisée du fixture isolé."""
+    live = root() / "hot/db"
+    source = tmp_path / "source.db"
+    with sqlite3.connect(live) as d, sqlite3.connect(source) as s:
+        d.backup(s)
+    with sqlite3.connect(source) as s:
+        s.execute(f"create table {probe}(id integer primary key)")
+        s.commit()
+    with sqlite3.connect(live) as d:
+        d.execute("insert into sessions(title,body) values('Conservé','texte humain')")
+        d.commit()
+    plan = update.prepare_schema_migration(
+        live, source, tmp_path / "snapshot.db", tmp_path / "migrated.db"
+    )
+    assert plan is not None
+    return plan
+
+
+def test_activate_applies_additive_migration(monkeypatch, tmp_path):
+    """activate applique la base migrée après l'arrêt des services (#142)."""
+    events = []
+    _mock_activate(monkeypatch, events)
+    plan = _additive_plan(tmp_path)
+    original_apply = update.apply_schema_migration
+
+    def spy_apply(migration, live_db):
+        events.append(("apply",))
+        original_apply(migration, live_db)
+
+    monkeypatch.setattr(update, "apply_schema_migration", spy_apply)
+
+    update.activate(_stage(), lambda: None, schema_migration=plan)
+
+    stop_idx = events.index(("system", "stop", *update.UNITS))
+    assert events.index(("apply",)) > stop_idx
+    assert events.index(("apply",)) < events.index(("system", "start", "ambient-api"))
+    live = root() / "hot/db"
+    assert "migration_probe" in schema_names(live)
+    with sqlite3.connect(live) as d:
+        assert (
+            d.execute("select body from sessions where title='Conservé'").fetchone()[0]
+            == "texte humain"
+        )
+
+
+def test_activate_rollback_restores_schema_snapshot(monkeypatch, tmp_path):
+    """Échec de la bascule : le snapshot SQLite est restauré (#142)."""
+    events = []
+    _mock_activate(monkeypatch, events)
+    plan = _additive_plan(tmp_path)
+    original_restore = update.restore_schema_snapshot
+
+    def spy_restore(migration, live_db):
+        events.append(("restore",))
+        original_restore(migration, live_db)
+
+    monkeypatch.setattr(update, "restore_schema_snapshot", spy_restore)
+
+    def failing_check():
+        raise RuntimeError("Validation API impossible")
+
+    with pytest.raises(RuntimeError, match="Validation API impossible"):
+        update.activate(_stage(), failing_check, schema_migration=plan)
+
+    assert ("restore",) in events
+    assert events.index(("restore",)) > events.index(("system", "stop", *update.UNITS))
+    live = root() / "hot/db"
+    assert "migration_probe" not in schema_names(live)
+    with sqlite3.connect(live) as d:
+        assert (
+            d.execute("select body from sessions where title='Conservé'").fetchone()[0]
+            == "texte humain"
+        )
 
 
 # ---------------------------------------------------------------------------

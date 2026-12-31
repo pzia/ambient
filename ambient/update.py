@@ -29,6 +29,7 @@ import tempfile
 import time
 import tomllib
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -182,7 +183,9 @@ def system(*args):
     sp.run(["systemctl", "--user", *args], check=True, timeout=45)
 
 
-def activate(stage, check, initial_states=None, initial_record=False):
+def activate(
+    stage, check, initial_states=None, initial_record=False, schema_migration=None
+):
     """Bascule atomique du lien current avec retour arrière.
 
     Sans ``initial_states``, comportement historique : tous les services sont
@@ -191,7 +194,9 @@ def activate(stage, check, initial_states=None, initial_record=False):
     services, seuls les services initialement actifs sont redémarrés, l'api
     est remise arrêtée si elle l'était. ``initial_record`` restaure la capture
     avant le redémarrage de core. Seule une extension GNOME déjà installée
-    est actualisée, une fois la bascule validée.
+    est actualisée, une fois la bascule validée. ``schema_migration`` (#142) est
+    un plan additif préparé pendant le staging : la base migrée est appliquée
+    après l'arrêt des services, et le snapshot est restauré si la bascule échoue.
     """
     if initial_states is None:
         initial_states = {unit: True for unit in UNITS}
@@ -205,6 +210,8 @@ def activate(stage, check, initial_states=None, initial_record=False):
         set_record(False)
     system("stop", *UNITS)
     try:
+        if schema_migration is not None:
+            apply_schema_migration(schema_migration, root() / "hot/db")
         switch(stage)
         system("start", "ambient-api")
         check()
@@ -223,6 +230,8 @@ def activate(stage, check, initial_states=None, initial_record=False):
             system("is-active", *UNITS)
     except BaseException:
         system("stop", *UNITS)
+        if schema_migration is not None:
+            restore_schema_snapshot(schema_migration, root() / "hot/db")
         if manage_initial_state and initial_record:
             set_record(True)
         switch(old)
@@ -421,10 +430,10 @@ def fetch_models(client: httpx.Client, models: list[dict], models_dir: Path) -> 
             (models_dir / f"LICENSE.{name}").write_text(license_name + "\n")
 
 
-def snapshot_database(snapshot_path: Path) -> None:
+def snapshot_database(snapshot_path: Path, live_db: Path | None = None) -> None:
     """Crée un snapshot SQLite cohérent de la base live."""
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(root() / "hot/db") as live:
+    with sqlite3.connect(live_db or root() / "hot/db") as live:
         with sqlite3.connect(snapshot_path) as snap:
             live.backup(snap)
 
@@ -443,16 +452,67 @@ def get_user_version(db_path: Path) -> int:
         return d.execute("pragma user_version").fetchone()[0]
 
 
-def run_schema_migrations(
-    live_db: Path, source_db: Path, snapshot_path: Path
-) -> None:
-    """Applique les migrations SQLite de façon transactionnelle.
+def schema_objects(db_path: Path) -> dict[tuple[str, str], str]:
+    """Objets du schéma ``(type, nom) -> sql``, hors index automatiques."""
+    with sqlite3.connect(db_path) as d:
+        return {
+            (r[0], r[1]): r[2]
+            for r in d.execute(
+                "select type,name,sql from sqlite_master where sql is not null"
+            )
+        }
 
-    - Vérifie que ``user_version`` de la source est supportée (== 1).
-    - Crée un snapshot avant migration.
-    - Si les schémas diffèrent, refuse (pas de migration automatique interschéma
-      dans cette alpha ; les migrations seront versionnées via user_version).
-    - En cas d'échec, le snapshot est conservé pour rollback manuel.
+
+def classify_schema_diff(
+    live_db: Path, source_db: Path
+) -> tuple[list[tuple], list[tuple], list[tuple]]:
+    """Distingue ajouts additifs, modifications et suppressions (#142).
+
+    Retourne ``(ajouts, modifications, suppressions)`` ; chaque entrée est
+    ``(type, nom, sql_live, sql_source)`` avec ``None`` du côté absent.
+    """
+    live = schema_objects(live_db)
+    source = schema_objects(source_db)
+    added = [(t, n, None, source[(t, n)]) for (t, n) in source.keys() - live.keys()]
+    removed = [(t, n, live[(t, n)], None) for (t, n) in live.keys() - source.keys()]
+    modified = [
+        (t, n, live[(t, n)], source[(t, n)])
+        for (t, n) in live.keys() & source.keys()
+        if live[(t, n)] != source[(t, n)]
+    ]
+    return sorted(added), sorted(modified), sorted(removed)
+
+
+@dataclass(frozen=True)
+class SchemaMigration:
+    """Migration additive préparée pendant le staging (#142).
+
+    ``migrated_path`` est une copie cohérente de la base live augmentée des
+    seuls objets ajoutés ; ``snapshot_path`` permet la restauration.
+    """
+
+    snapshot_path: Path
+    migrated_path: Path
+    added: tuple[tuple, ...]
+
+
+_DDL_ORDER = {"table": 0, "view": 1, "index": 2, "trigger": 3}
+
+
+def prepare_schema_migration(
+    live_db: Path, source_db: Path, snapshot_path: Path, migrated_path: Path
+) -> SchemaMigration | None:
+    """Prépare une migration additive sur une copie, sans écrire dans la base live.
+
+    - ``user_version`` doit rester supporté (== 1) des deux côtés ;
+    - un snapshot cohérent de la base live est créé avant toute opération ;
+    - seuls les ajouts d'objets sont migrés : la copie est construite puis
+      vérifiée identique au schéma source ;
+    - toute modification ou suppression d'objet existant est refusée avec un
+      diagnostic explicite, avant l'arrêt des services.
+
+    Retourne ``None`` si les schémas sont identiques, sinon le plan à appliquer
+    pendant l'activation, services arrêtés.
     """
     source_version = get_user_version(source_db)
     live_version = get_user_version(live_db)
@@ -460,10 +520,70 @@ def run_schema_migrations(
         raise RuntimeError(
             f"Migration non compatible : live={live_version}, source={source_version}"
         )
-    snapshot_database(snapshot_path)
-    if not compare_schemas(live_db, source_db):
-        raise RuntimeError("Schéma différent : migration interschéma refusée")
-    # Schémas identiques : aucune migration nécessaire, les données sont conservées.
+    snapshot_database(snapshot_path, live_db)
+    added, modified, removed = classify_schema_diff(live_db, source_db)
+    if modified or removed:
+        details = "; ".join(
+            [f"{t} {n} modifié" for t, n, _, _ in modified]
+            + [f"{t} {n} supprimé" for t, n, _, _ in removed]
+        )
+        raise RuntimeError(f"Schéma différent : migration destructive refusée ({details})")
+    if not added:
+        return None
+    migrated_path.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", "-wal", "-shm"):
+        sidecar = Path(str(migrated_path) + suffix)
+        if sidecar.exists():
+            sidecar.unlink()
+    with sqlite3.connect(live_db) as live, sqlite3.connect(migrated_path) as target:
+        live.backup(target)
+    order = sorted(
+        added,
+        key=lambda r: (
+            _DDL_ORDER.get(r[0], 4),
+            0 if "VIRTUAL" in r[3].upper() else 1,
+            r[1],
+        ),
+    )
+    with sqlite3.connect(migrated_path) as d:
+        d.execute("begin immediate")
+        for _, _, _, sql in order:
+            try:
+                d.execute(sql)
+            except sqlite3.OperationalError as err:
+                # Objets implicites (ex. tables ombre FTS5) déjà créés par une
+                # table virtuelle : la vérification finale arbitre.
+                if "already exists" not in str(err):
+                    raise
+        d.execute("commit")
+        # Copie autonome en fichier unique, sans annexes WAL résiduelles.
+        d.execute("pragma wal_checkpoint(truncate)")
+        d.execute("pragma journal_mode=delete")
+    if not compare_schemas(migrated_path, source_db):
+        raise RuntimeError(
+            "Migration additive incomplète : le schéma migré diffère de la source"
+        )
+    return SchemaMigration(snapshot_path, migrated_path, tuple(added))
+
+
+def apply_schema_migration(migration: SchemaMigration, live_db: Path) -> None:
+    """Applique la base migrée pendant l'activation, services arrêtés (#142)."""
+    with (
+        sqlite3.connect(migration.migrated_path) as source,
+        sqlite3.connect(live_db) as live,
+    ):
+        source.backup(live)
+        live.execute("pragma wal_checkpoint(truncate)")
+
+
+def restore_schema_snapshot(migration: SchemaMigration, live_db: Path) -> None:
+    """Restaure le snapshot si l'activation échoue (#142)."""
+    with (
+        sqlite3.connect(migration.snapshot_path) as snap,
+        sqlite3.connect(live_db) as live,
+    ):
+        snap.backup(live)
+        live.execute("pragma wal_checkpoint(truncate)")
 
 
 def tech_backups_dir() -> Path:
@@ -773,12 +893,17 @@ def update_from_git(
                     create_tech_backup(f"before-{old_version}")
                     snapshot_path = folder_path / "schema-snapshot.db"
 
-                    # 7. Vérifier la compatibilité du schéma SQLite
+                    # 7. Préparer la migration additive du schéma SQLite (#142)
                     # Crée une base de référence depuis la source pour comparaison
                     env = dict(os.environ, XDG_DATA_HOME=folder)
                     sp.run([stage / "launcher", "setup"], env=env, check=True)
                     source_db = folder_path / "ambient/hot/db"
-                    run_schema_migrations(root() / "hot/db", source_db, snapshot_path)
+                    schema_migration = prepare_schema_migration(
+                        root() / "hot/db",
+                        source_db,
+                        snapshot_path,
+                        folder_path / "schema-migrated.db",
+                    )
 
                     if not (stage / "frontend/dist/index.html").is_file():
                         raise ValueError("Frontend non compilé")
@@ -811,12 +936,13 @@ def update_from_git(
                             time.sleep(0.5)
                         raise RuntimeError("Validation API impossible")
 
-                    # 8. Arrêter les services, basculer, restaurer l'état initial
+                    # 8. Arrêter les services, appliquer la migration, basculer
                     activate(
                         stage,
                         check,
                         initial_states=initial_states,
                         initial_record=initial_record,
+                        schema_migration=schema_migration,
                     )
 
                     # 9. Rétention des sauvegardes techniques (après succès)
