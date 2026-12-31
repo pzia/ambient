@@ -942,7 +942,7 @@ export interface components {
              * Heavy Admission
              * @enum {string}
              */
-            heavy_admission: "POWER_OR_LOAD" | "IDLE_UNAVAILABLE" | "DESKTOP_ACTIVE" | "OK";
+            heavy_admission: "POWER_OR_LOAD" | "IDLE_UNAVAILABLE" | "DESKTOP_ACTIVE" | "OK" | "RESOURCE_BUDGET";
             /** Integrity */
             integrity: string;
             /** Jobs */
@@ -961,6 +961,7 @@ export interface components {
             purge_blocked: number;
             /** Record */
             record: boolean;
+            resource_budget?: components["schemas"]["ResourceBudget"] | null;
             /** Sources */
             sources: number;
             /** Space */
@@ -1484,6 +1485,23 @@ export interface components {
              * @enum {string}
              */
             profile: "tiny" | "nano" | "2b" | "small" | "turbo" | "parakeet";
+        };
+        /** ResourceBudget */
+        ResourceBudget: {
+            /** Budget Bytes */
+            budget_bytes: number;
+            /** Over Budget */
+            over_budget: boolean;
+            /** Preempt Requested */
+            preempt_requested: boolean;
+            /** Processes */
+            processes: number;
+            /** Reserved Bytes */
+            reserved_bytes: number;
+            /** Rss Bytes */
+            rss_bytes: number;
+        } & {
+            [key: string]: unknown;
         };
         /** SampleRange */
         SampleRange: {
