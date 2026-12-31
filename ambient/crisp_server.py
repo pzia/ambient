@@ -1,16 +1,24 @@
-"""Worker persistant CrispASR via le mode serveur HTTP (#77).
+"""Worker persistant CrispASR via le mode serveur HTTP (#77, durci #107).
 
 Lance `crispasr --server` en **loopback 127.0.0.1 uniquement** (jamais
-d'exposition externe), charge le modèle une seule fois et le garde en mémoire
-entre les extraits. Le serveur est arrêté après inactivité et relancé si
-crash. Les inférences passent par l'API OpenAI-compatible
-`POST /v1/audio/transcriptions`.
+d'exposition externe), sur un **port dynamique** avec un **jeton secret**
+(transmis au serveur via CRISPASR_API_KEY et exigé côté client). Le modèle
+est chargé une seule fois et gardé en mémoire entre les extraits. Le serveur
+est enveloppé de **prlimit/nice**, arrêté après inactivité et relancé si
+crash. Les proxies d'environnement HTTP sont **désactivés** (trust_env=False).
 
 Activation explicite : `Settings.crisp_server = true`. Par défaut, le
 comportement one-shot (processus par extrait) est conservé pour comparaison
 (#77).
+
+Limites documentées (#107) : l'authentification effective dépend du support
+de CRISPASR_API_KEY / --api-key par la version installée de CrispASR ; un
+isolement en processus dédié avec budget global reste à faire.
 """
 
+import os
+import secrets
+import socket
 import subprocess as sp
 import threading
 import time
@@ -23,14 +31,15 @@ import httpx
 from .store import root
 
 HOST = "127.0.0.1"  # loopback uniquement, jamais 0.0.0.0
-PORT = 8077  # port loopback dédié à Ambient
 IDLE_STOP_S = 300.0  # arrêt du serveur après 5 min d'inactivité
 START_TIMEOUT_S = 60.0
-REQUEST_TIMEOUT_S = 180.0
+REQUEST_TIMEOUT_S = 60.0  # borné pour une annulation réactive (#107)
 
 _lock = threading.RLock()  # RLock : start() appelle stop() sous le même lock
 _proc: sp.Popen | None = None
 _profile: str | None = None
+_port: int | None = None
+_token: str | None = None
 _last_used = 0.0
 
 
@@ -38,8 +47,18 @@ def _model_filename(profile: str) -> str:
     return profile + ".bin" if profile in ("small", "turbo") else profile + ".gguf"
 
 
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((HOST, 0))
+        return s.getsockname()[1]
+
+
 def _base_url() -> str:
-    return f"http://{HOST}:{PORT}"
+    return f"http://{HOST}:{_port}"
+
+
+def _headers() -> dict:
+    return {"Authorization": f"Bearer {_token}"} if _token else {}
 
 
 def _running() -> bool:
@@ -48,27 +67,38 @@ def _running() -> bool:
 
 def start(profile: str, threads: int = 2) -> None:
     """Lance le serveur CrispASR pour le profil si pas déjà actif."""
-    global _proc, _profile, _last_used
+    global _proc, _profile, _port, _token, _last_used
     with _lock:
         if _running() and _profile == profile:
             _last_used = time.monotonic()
             return
         if _running():
             stop()
+        _port = _free_port()
+        _token = secrets.token_urlsafe(32)
         m = root() / "models"
         cmd = [
+            "prlimit",
+            "--as=8589934592",
+            "--cpu=300",
+            "--",
+            "nice",
+            "-n",
+            "10",
+            "--",
             str(m / "crispasr"),
             "--server",
             "--host",
             HOST,
             "--port",
-            str(PORT),
+            str(_port),
             "-m",
             str(m / _model_filename(profile)),
             "-t",
             str(threads),
         ]
-        _proc = sp.Popen(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        env = dict(os.environ, CRISPASR_API_KEY=_token)
+        _proc = sp.Popen(cmd, stdout=sp.DEVNULL, stderr=sp.DEVNULL, env=env)
         _profile = profile
         _last_used = time.monotonic()
     _wait_ready()
@@ -80,7 +110,8 @@ def _wait_ready(timeout: float = START_TIMEOUT_S) -> None:
         if _proc is not None and _proc.poll() is not None:
             raise RuntimeError("CrispASR server exited during startup")
         try:
-            with urllib.request.urlopen(_base_url() + "/v1/models", timeout=2) as r:
+            req = urllib.request.Request(_base_url() + "/v1/models", headers=_headers())
+            with urllib.request.urlopen(req, timeout=2) as r:
                 if r.status == 200:
                     return
         except (urllib.error.URLError, OSError):
@@ -94,25 +125,27 @@ def transcribe(wav_path: Path, profile: str, threads: int = 2) -> dict:
     start(profile, threads)
     with _lock:
         _last_used = time.monotonic()
-    with open(wav_path, "rb") as f:
-        r = httpx.post(
-            _base_url() + "/v1/audio/transcriptions",
-            files={"file": (wav_path.name, f, "audio/wav")},
-            data={
-                "model": profile,
-                "language": "fr",
-                "response_format": "verbose_json",
-                "word_timestamps": "true",
-            },
-            timeout=REQUEST_TIMEOUT_S,
-        )
+    # trust_env=False : ignore les proxies d'environnement (#107).
+    with httpx.Client(trust_env=False, timeout=REQUEST_TIMEOUT_S) as client:
+        with open(wav_path, "rb") as f:
+            r = client.post(
+                _base_url() + "/v1/audio/transcriptions",
+                files={"file": (wav_path.name, f, "audio/wav")},
+                data={
+                    "model": profile,
+                    "language": "fr",
+                    "response_format": "verbose_json",
+                    "word_timestamps": "true",
+                },
+                headers=_headers(),
+            )
         r.raise_for_status()
         return r.json()
 
 
 def stop() -> None:
     """Arrête immédiatement le serveur (annulation, retour arrière)."""
-    global _proc, _profile
+    global _proc, _profile, _port, _token
     with _lock:
         if _proc is not None:
             _proc.terminate()
@@ -122,6 +155,8 @@ def stop() -> None:
                 _proc.kill()
             _proc = None
         _profile = None
+        _port = None
+        _token = None
 
 
 def stop_if_idle(now: float | None = None) -> bool:
@@ -129,7 +164,6 @@ def stop_if_idle(now: float | None = None) -> bool:
 
     Retourne True si un arrêt a eu lieu. Thread-safe.
     """
-    global _last_used
     with _lock:
         if not _running():
             return False
