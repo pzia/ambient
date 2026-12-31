@@ -532,6 +532,21 @@ def compare(aid: str) -> dict:
     return jobs.compare_engines(aid)
 
 
+class RenameRequest(BaseModel):
+    title: str
+
+
+@app.put(P + "/sessions/{sid}/title")
+def rename_session(sid: int, req: RenameRequest) -> dict:
+    """#115 : renommage manuel (titre seul, body/rev intacts)."""
+    with db(True) as d:
+        try:
+            title = core.rename(d, sid, req.title)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return {"id": sid, "title": title}
+
+
 @app.put(P + "/sessions/{sid}/pin")
 def pin(sid: int, value: bool) -> bool:
     with db(True) as d:

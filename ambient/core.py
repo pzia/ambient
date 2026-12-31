@@ -50,6 +50,31 @@ def session(d, sid):
     return dict(row)
 
 
+MAX_TITLE_CHARS = 200  # #115 : longueur bornée du titre manuel
+
+
+def rename(d, sid, title: str) -> str:
+    """#115 : renomme manuellement une session (titre seul).
+
+    ``body`` et ``rev`` ne sont pas modifiés. Titre non vide et borné ;
+    trace d'audit structurée sans le titre (contenu potentiellement privé).
+    Retourne le titre validé.
+    """
+    title = title.strip()
+    if not title:
+        raise ValueError("Titre vide")
+    if len(title) > MAX_TITLE_CHARS:
+        raise ValueError(f"Titre trop long (>{MAX_TITLE_CHARS} caractères)")
+    session(d, sid)  # KeyError si la session n'existe pas
+    d.execute("update sessions set title=? where id=?", (title, sid))
+    from . import observability
+
+    observability.log_event(
+        "SESSION.RENAMED", component="core", ids={"sid": sid}
+    )
+    return title
+
+
 def rebase_position(pos: int, before: str, op: Edit) -> int:
     end = pos + len(before)
     op_end = op.pos + len(op.before)
