@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, ref, onMounted, nextTick } from "vue";
 import { basicSetup, EditorView } from "codemirror";
 import { keymap } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
@@ -45,6 +45,11 @@ const list = ref<any[]>([]),
   raw = ref<any[]>([]),
   audio = ref(""),
   showDecorations = ref(true);
+const apiConnected = ref(false),
+  sseConnected = ref(false),
+  diagnosticsOpen = ref(false),
+  diagnosticSection = ref("");
+let diagnosticTrigger: HTMLElement | undefined;
 const clips = computed<any[]>(() => doc.value?.passages ?? []);
 const clipIndex = computed(() =>
   Math.max(
@@ -198,6 +203,7 @@ function dispatchTo(text: string) {
 }
 function reconnect() {
   if (!doc.value) return;
+  sseConnected.value = false;
   controller?.abort();
   controller = new AbortController();
   listen(doc.value.id, controller.signal);
@@ -331,6 +337,7 @@ async function listen(id: number, signal: AbortSignal) {
         { headers, signal },
       );
       if (!r.ok) throw Error(String(r.status));
+      if (!signal.aborted) sseConnected.value = true;
       const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
       while (!signal.aborted) {
@@ -346,10 +353,14 @@ async function listen(id: number, signal: AbortSignal) {
           buf = buf.slice(end + 2);
           if (!data) continue;
           receive(JSON.parse(data.slice(6)), signal);
-          if (blocked || signal.aborted) return;
+          if (blocked || signal.aborted) {
+            if (blocked && !signal.aborted) sseConnected.value = false;
+            return;
+          }
         }
       }
     } catch {}
+    if (!signal.aborted) sseConnected.value = false;
     await new Promise((resolve) => setTimeout(resolve, 450));
   }
 }
@@ -412,6 +423,7 @@ async function select(id: number) {
   )
     return;
   controller?.abort();
+  sseConnected.value = false;
   view?.destroy();
   controller = new AbortController();
   doc.value = s;
@@ -536,52 +548,14 @@ async function configure() {
   await check();
 }
 async function check() {
-  health.value = await request("/status");
-}
-// #85 : indicateurs synthétiques de l'en-tête. Une métrique absente est
-// « indisponible », jamais zéro ou OK. Aucun texte privé n'est affiché.
-const statusBadges = computed(() => {
-  const h = health.value;
-  if (!h) return [{ key: "api", label: "API : indisponible", alert: true }];
-  const badges: { key: string; label: string; alert: boolean }[] = [];
-  const queue = (h.jobs || [])
-    .filter((j: any) => ["pending", "running"].includes(j.state))
-    .reduce((s: number, j: any) => s + j.count, 0);
-  badges.push({
-    key: "queue",
-    label: `File STT : ${queue} en cours`,
-    alert: queue > 0,
-  });
-  const lat = h.latency_ms || {};
-  const p95 = [lat.first_partial?.p95, lat.tiny_final?.p95].filter(
-    (v: any) => typeof v === "number",
-  );
-  badges.push({
-    key: "latency",
-    label: p95.length
-      ? `Retard STT p95 : ${Math.round(Math.max(...p95))} ms`
-      : "Retard STT : indisponible",
-    alert: false,
-  });
-  const pending = h.pending_clips ?? 0;
-  const tinyEmpty = h.tiny_empty ?? 0;
-  if (pending > 0 || tinyEmpty > 0) {
-    badges.push({
-      key: "alerts",
-      label: `Alertes : ${pending} extraits en attente, ${tinyEmpty} finales Tiny vides`,
-      alert: true,
-    });
+  try {
+    health.value = await request("/status");
+    apiConnected.value = true;
+  } catch (e) {
+    health.value = null;
+    apiConnected.value = false;
+    throw e;
   }
-  badges.push({
-    key: "storage",
-    label: h.mounted ? "Stockage accessible" : "Volume déconnecté",
-    alert: !h.mounted,
-  });
-  return badges;
-});
-function openDiagnostics() {
-  panel.value = true;
-  advanced.value = true;
 }
 function toggleDecorations() {
   if (view && doc.value?.decorations) {
@@ -608,6 +582,129 @@ const jobLabels: Record<string, string> = {
   cancelled: "Annulé",
   failed: "Échec",
 };
+function numberOrNull(value: any) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+function formatMetric(value: any, suffix = "") {
+  const number = numberOrNull(value);
+  return number === null ? "indisponible" : `${number}${suffix}`;
+}
+function formatSeconds(value: any) {
+  return formatMetric(value, " s");
+}
+function jobCount(states: string[]) {
+  if (!Array.isArray(health.value?.jobs)) return null;
+  let total = 0;
+  for (const job of health.value.jobs) {
+    if (!states.includes(job.state)) continue;
+    const count = numberOrNull(job.count);
+    if (count === null) return null;
+    total += count;
+  }
+  return total;
+}
+const pendingJobs = computed(() => jobCount(["pending"]));
+const runningJobs = computed(() => jobCount(["running"]));
+const cancellingJobs = computed(() => jobCount(["cancelling"]));
+const captureAlert = computed(() =>
+  ["unknown", "no_source", "capture_degraded", "stt_failure"].includes(
+    health.value?.capture_assessment,
+  ),
+);
+const samplesAlert = computed(
+  () =>
+    (numberOrNull(health.value?.pending_clips) ?? 0) > 0 ||
+    (numberOrNull(health.value?.tiny_empty) ?? 0) > 0,
+);
+const storageAlert = computed(
+  () =>
+    !!health.value &&
+    (health.value.mounted === false || health.value.space === false),
+);
+const connectivityLabel = computed(() => {
+  const sse = !doc.value
+    ? "indisponible"
+    : sseConnected.value
+      ? "connecté"
+      : "reconnexion";
+  return `API : ${apiConnected.value ? "connectée" : "indisponible"} · SSE : ${sse}`;
+});
+const recordLabel = computed(() => {
+  if (
+    typeof health.value?.record !== "boolean" ||
+    typeof health.value?.live !== "boolean"
+  )
+    return "Record/Live : indisponible";
+  return `Record : ${health.value.record ? "actif" : "arrêté"} · Live : ${health.value.live ? "actif" : "inactif"}`;
+});
+const captureLabel = computed(() => {
+  const labels: Record<string, string> = {
+    capture_stopped: "arrêtée",
+    capture_ok: "active",
+    capture_degraded: "dégradée",
+    no_source: "aucune source",
+    stt_failure: "échec STT",
+    unknown: "indisponible",
+  };
+  if (!health.value) return "Capture : indisponible";
+  return `Capture : ${labels[health.value.capture_assessment] ?? "indisponible"}`;
+});
+const streamsLabel = computed(() => {
+  const streams = numberOrNull(health.value?.streams);
+  return streams === null ? "Flux : indisponible" : `${streams} flux actifs`;
+});
+const queueLabel = computed(() => {
+  if (pendingJobs.value === null || runningJobs.value === null)
+    return "File STT : indisponible";
+  const cancelling = cancellingJobs.value;
+  return `File STT : ${pendingJobs.value} en attente · ${runningJobs.value} en cours${cancelling ? ` · ${cancelling} arrêt en cours` : ""}`;
+});
+const latencyLabel = computed(() => {
+  const final = health.value?.latency_ms?.tiny_final;
+  const count = numberOrNull(final?.count);
+  const p95 = numberOrNull(final?.p95);
+  return !count || p95 === null
+    ? "Latence STT : indisponible"
+    : `STT final : p95 ${p95} ms`;
+});
+const samplesLabel = computed(() => {
+  const pending = numberOrNull(health.value?.pending_clips);
+  const empty = numberOrNull(health.value?.tiny_empty);
+  if (pending === null || empty === null) return "Extraits : indisponibles";
+  return `Extraits : ${samplesAlert.value ? "attention · " : ""}${pending} à récupérer · ${empty} Tiny vide`;
+});
+const storageLabel = computed(() => {
+  if (
+    typeof health.value?.mounted !== "boolean" ||
+    typeof health.value?.space !== "boolean"
+  )
+    return "Stockage : indisponible";
+  return `${health.value.mounted ? "Stockage accessible" : "Alerte : volume déconnecté"}${health.value.space ? "" : " · espace insuffisant"}`;
+});
+const diagnosticTitles: Record<string, string> = {
+  connectivity: "Connectivité",
+  record: "Record et Live",
+  capture: "Capture",
+  streams: "Flux actifs",
+  queue: "File STT",
+  latency: "Latence moteur hors affichage",
+  samples: "Extraits et stockage",
+};
+const diagnosticTitle = computed(
+  () => diagnosticTitles[diagnosticSection.value] ?? "Diagnostic",
+);
+async function openDiagnostic(section: string, event: MouseEvent) {
+  diagnosticTrigger = event.currentTarget as HTMLElement;
+  diagnosticSection.value = section;
+  diagnosticsOpen.value = true;
+  await nextTick();
+  document.getElementById(`diagnostic-${section}`)?.focus();
+}
+async function closeDiagnostic() {
+  diagnosticsOpen.value = false;
+  await nextTick();
+  diagnosticTrigger?.focus();
+}
 async function controlJob(jid: number, action: "cancel" | "retry") {
   const { error } = await client.POST("/api/v1/jobs/{jid}/{action}", {
     params: { path: { jid, action } },
@@ -706,7 +803,7 @@ onMounted(async () => {
           })
           .catch(() => {});
       }
-      check().catch(() => (health.value = null));
+      check().catch(() => {});
     }, 4000);
   } catch {
     message.value = "Connexion impossible · lancez ambient open";
@@ -714,64 +811,248 @@ onMounted(async () => {
 });
 </script>
 <template>
-  <header>
-    <button @click="nav = !nav" aria-label="Basculer la liste des sessions">
-      ☰</button
-    ><strong>∿ Ambient</strong>
-    <template v-if="cfg"
-      ><button
-        :class="{ red: cfg.record }"
-        :aria-label="
-          cfg.record
-            ? 'Suspendre l’enregistrement'
-            : 'Démarrer l’enregistrement'
-        "
-        @click="
-          cfg.record = !cfg.record;
-          toggle();
-        "
+  <div class="topbar">
+    <header>
+      <button @click="nav = !nav" aria-label="Basculer la liste des sessions">
+        ☰</button
+      ><strong>∿ Ambient</strong>
+      <template v-if="cfg"
+        ><button
+          :class="{ red: cfg.record }"
+          :aria-label="
+            cfg.record
+              ? 'Suspendre l’enregistrement'
+              : 'Démarrer l’enregistrement'
+          "
+          @click="
+            cfg.record = !cfg.record;
+            toggle();
+          "
+        >
+          {{ cfg.record ? "■ Suspendre" : "● Enregistrer" }}
+        </button>
+        <label
+          ><input
+            type="checkbox"
+            v-model="cfg.live"
+            @change="toggle"
+          />Transcription</label
+        >
+        <label
+          ><input
+            type="checkbox"
+            v-model="showDecorations"
+            @change="toggleDecorations"
+          />Couleurs</label
+        >
+        <button
+          @click="
+            panel = !panel;
+            advanced = false;
+          "
+          :aria-expanded="panel"
+          aria-label="Basculer les réglages"
+        >
+          Réglages
+        </button></template
       >
-        {{ cfg.record ? "■ Suspendre" : "● Enregistrer" }}
-      </button>
-      <label
-        ><input
-          type="checkbox"
-          v-model="cfg.live"
-          @change="toggle"
-        />Transcription</label
-      >
-      <span aria-live="polite">{{
-        health ? health.streams + " flux actifs" : "Déconnecté"
-      }}</span>
-      <button
-        v-for="b in statusBadges"
-        :key="b.key"
-        class="badge"
-        :class="{ alert: b.alert }"
-        :aria-label="b.label + ' — ouvrir le diagnostic détaillé'"
-        @click="openDiagnostics"
-      >
-        {{ b.label }}
-      </button>
-      <label
-        ><input
-          type="checkbox"
-          v-model="showDecorations"
-          @change="toggleDecorations"
-        />Couleurs</label
-      >
-      <button
-        @click="
-          panel = !panel;
-          advanced = false;
-        "
-        :aria-expanded="panel"
-        aria-label="Basculer les réglages"
-      >
-        Réglages
-      </button></template
+    </header>
+    <nav
+      class="health-bar"
+      aria-label="État du fonctionnement"
+      aria-live="polite"
     >
-  </header>
+      <button
+        type="button"
+        :class="{ warning: !apiConnected }"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'connectivity'"
+        aria-controls="diagnostic-connectivity"
+        @click="openDiagnostic('connectivity', $event)"
+      >
+        {{ connectivityLabel }}
+      </button>
+      <button
+        type="button"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'record'"
+        aria-controls="diagnostic-record"
+        @click="openDiagnostic('record', $event)"
+      >
+        {{ recordLabel }}
+      </button>
+      <button
+        type="button"
+        :class="{ warning: captureAlert }"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'capture'"
+        aria-controls="diagnostic-capture"
+        @click="openDiagnostic('capture', $event)"
+      >
+        {{ captureLabel }}
+      </button>
+      <button
+        type="button"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'streams'"
+        aria-controls="diagnostic-streams"
+        @click="openDiagnostic('streams', $event)"
+      >
+        {{ streamsLabel }}
+      </button>
+      <button
+        type="button"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'queue'"
+        aria-controls="diagnostic-queue"
+        @click="openDiagnostic('queue', $event)"
+      >
+        {{ queueLabel }}
+      </button>
+      <button
+        type="button"
+        title="Mesure moteur hors affichage"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'latency'"
+        aria-controls="diagnostic-latency"
+        @click="openDiagnostic('latency', $event)"
+      >
+        {{ latencyLabel }}
+      </button>
+      <button
+        type="button"
+        :class="{ warning: samplesAlert }"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'samples'"
+        aria-controls="diagnostic-samples"
+        @click="openDiagnostic('samples', $event)"
+      >
+        {{ samplesLabel }}
+      </button>
+      <button
+        type="button"
+        :class="{ warning: storageAlert }"
+        :aria-expanded="diagnosticsOpen && diagnosticSection === 'samples'"
+        aria-controls="diagnostic-samples"
+        @click="openDiagnostic('samples', $event)"
+      >
+        {{ storageLabel }}
+      </button>
+    </nav>
+  </div>
+  <section
+    v-if="diagnosticsOpen"
+    class="diagnostics"
+    aria-label="Diagnostics détaillés"
+    @keydown.esc="closeDiagnostic"
+  >
+    <div class="diagnostics-header">
+      <b>{{ diagnosticTitle }}</b>
+      <button
+        type="button"
+        aria-label="Fermer les diagnostics"
+        @click="closeDiagnostic"
+      >
+        Fermer
+      </button>
+    </div>
+    <div
+      :id="`diagnostic-${diagnosticSection}`"
+      class="diagnostic-target"
+      tabindex="-1"
+    >
+      <template v-if="diagnosticSection === 'connectivity'">
+        <p>API : {{ apiConnected ? "connectée" : "indisponible" }}</p>
+        <p>
+          SSE :
+          {{
+            !doc ? "indisponible" : sseConnected ? "connecté" : "reconnexion"
+          }}
+        </p>
+      </template>
+      <template v-else-if="diagnosticSection === 'record'">
+        <template v-if="health">
+          <p>
+            Record :
+            {{
+              typeof health.record === "boolean"
+                ? health.record
+                  ? "actif"
+                  : "arrêté"
+                : "indisponible"
+            }}
+          </p>
+          <p>
+            Live :
+            {{
+              typeof health.live === "boolean"
+                ? health.live
+                  ? "actif"
+                  : "inactif"
+                : "indisponible"
+            }}
+          </p>
+        </template>
+        <p v-else>Record/Live : indisponible</p>
+      </template>
+      <template v-else-if="diagnosticSection === 'capture'">
+        <template v-if="health">
+          <p>{{ captureLabel }}</p>
+          <p>État publié : {{ health.capture_assessment ?? "indisponible" }}</p>
+          <p>Sources détectées : {{ formatMetric(health.sources) }}</p>
+        </template>
+        <p v-else>Capture : indisponible</p>
+      </template>
+      <template v-else-if="diagnosticSection === 'streams'">
+        <p>{{ streamsLabel }}</p>
+      </template>
+      <template v-else-if="diagnosticSection === 'queue'">
+        <template v-if="health">
+          <p>En attente : {{ formatMetric(pendingJobs) }}</p>
+          <p>En cours : {{ formatMetric(runningJobs) }}</p>
+          <p>Arrêt en cours : {{ formatMetric(cancellingJobs) }}</p>
+          <p>Audio en attente : {{ formatSeconds(health.backlog_seconds) }}</p>
+          <p>
+            Plus ancien extrait :
+            {{ formatSeconds(health.pending_oldest_age_s) }}
+          </p>
+        </template>
+        <p v-else>File STT : indisponible</p>
+      </template>
+      <template v-else-if="diagnosticSection === 'latency'">
+        <template v-if="health">
+          <p>Mesures moteur hors affichage, sans latence UI déduite.</p>
+          <p
+            v-for="(label, key) in {
+              first_partial: 'Premier texte',
+              tiny_final: 'Texte final',
+            }"
+            :key="key"
+          >
+            {{ label }} :
+            <template v-if="health.latency_ms?.[key]?.count">
+              dernière {{ formatMetric(health.latency_ms[key].last, " ms") }},
+              p95 {{ formatMetric(health.latency_ms[key].p95, " ms") }},
+              {{ health.latency_ms[key].count }} mesures
+            </template>
+            <template v-else>indisponible</template>
+          </p>
+        </template>
+        <p v-else>Latence STT : indisponible</p>
+      </template>
+      <template v-else-if="diagnosticSection === 'samples'">
+        <template v-if="health">
+          <p>Extraits à récupérer : {{ formatMetric(health.pending_clips) }}</p>
+          <p>Tiny sans texte final : {{ formatMetric(health.tiny_empty) }}</p>
+          <p v-if="samplesAlert">
+            Alerte : des extraits à récupérer ou des finales Tiny vides sont
+            présents.
+          </p>
+          <p>{{ storageLabel }}</p>
+          <p>Purge bloquée : {{ formatMetric(health.purge_blocked) }}</p>
+        </template>
+        <p v-else>Extraits et stockage : indisponibles</p>
+      </template>
+    </div>
+    <details v-if="health">
+      <summary>Diagnostic technique</summary>
+      <pre>{{ JSON.stringify(health, null, 2) }}</pre>
+    </details>
+    <p v-else>Diagnostic technique indisponible</p>
+  </section>
   <div role="status" aria-live="polite" aria-atomic="true">{{ message }}</div>
   <main>
     <aside v-show="nav">
@@ -1128,6 +1409,61 @@ onMounted(async () => {
 body {
   margin: 0;
 }
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  flex-shrink: 0;
+}
+.health-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 52px;
+  min-height: 52px;
+  padding: 4px 20px;
+  overflow-x: scroll;
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.health-bar button {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.warning {
+  border-color: #9b5d00;
+  background: var(--ambient-annotation-bg);
+}
+.diagnostics {
+  flex-shrink: 0;
+  max-height: 40dvh;
+  padding: 8px 20px;
+  overflow: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.diagnostics-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.diagnostics p {
+  padding: 4px 0;
+}
+.diagnostic-target:focus-visible {
+  outline: 2px solid #168372;
+  outline-offset: 4px;
+}
 header,
 .bar {
   display: flex;
@@ -1179,19 +1515,10 @@ select:focus-visible,
   background: #aa2837;
   color: white;
 }
-.badge {
-  font-size: 13px;
-  padding: 4px 8px;
-  border-radius: 12px;
-}
-.badge.alert {
-  border-color: #aa2837;
-  color: #aa2837;
-  font-weight: 600;
-}
 main {
   display: flex;
-  height: calc(100dvh - 100px);
+  flex: 1;
+  min-height: 0;
 }
 aside {
   width: 218px;
@@ -1294,6 +1621,7 @@ p,
 }
 [role="status"] {
   min-height: 20px;
+  flex-shrink: 0;
 }
 pre {
   white-space: pre-wrap;
