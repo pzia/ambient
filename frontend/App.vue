@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, nextTick } from "vue";
+import { computed, ref, onMounted, onUnmounted, nextTick } from "vue";
 import { basicSetup, EditorView } from "codemirror";
 import { keymap } from "@codemirror/view";
 import { Transaction } from "@codemirror/state";
 import createClient from "openapi-fetch";
 import type { paths, components } from "./schema";
-import { ambientDecorations, setDecorations } from "./decorations";
+import {
+  ambientDecorations,
+  setDecorations,
+  legendEntries,
+} from "./decorations";
 const secret = ref(""),
   documents = ref<any[]>([]);
 const baseUrl = "/api/v1";
@@ -44,12 +48,16 @@ const list = ref<any[]>([]),
   message = ref(""),
   raw = ref<any[]>([]),
   audio = ref(""),
-  showDecorations = ref(true);
+  showDecorations = ref(true),
+  speakerAssignments = ref<any[]>([]),
+  speakerConflicts = ref<any[]>([]);
 const apiConnected = ref(false),
   sseConnected = ref(false),
   diagnosticsOpen = ref(false),
-  diagnosticSection = ref("");
+  diagnosticSection = ref(""),
+  legendOpen = ref(false);
 let diagnosticTrigger: HTMLElement | undefined;
+let legendTrigger: HTMLElement | undefined;
 const clips = computed<any[]>(() => doc.value?.passages ?? []);
 const clipIndex = computed(() =>
   Math.max(
@@ -739,6 +747,41 @@ async function closeDiagnostic() {
   await nextTick();
   diagnosticTrigger?.focus();
 }
+// #115 phase 3 : légende en panneau superposé. Les kinds affichés sont ceux
+// réellement présents dans les décorations du document courant ; le référentiel
+// (label + classe CSS) est partagé avec decorations.ts. La session est
+// rechargée à l'ouverture car doc.decorations est figé depuis le select.
+const legendKinds = ref<ReturnType<typeof legendEntries>>([]);
+async function openLegend(event: MouseEvent) {
+  legendTrigger = event.currentTarget as HTMLElement;
+  if (doc.value) {
+    try {
+      const fresh = await request("/sessions/" + doc.value.id);
+      legendKinds.value = legendEntries(
+        (fresh.decorations ?? []).map((d: any) => d.kind),
+      );
+    } catch {
+      legendKinds.value = [];
+    }
+  } else {
+    legendKinds.value = [];
+  }
+  legendOpen.value = true;
+  await nextTick();
+  document.getElementById("legend-panel")?.focus();
+}
+async function closeLegend() {
+  legendOpen.value = false;
+  await nextTick();
+  legendTrigger?.focus();
+}
+function onDocumentClick(event: MouseEvent) {
+  if (!legendOpen.value) return;
+  const target = event.target as HTMLElement;
+  if (target.closest(".legend-panel") || target.closest(".legend-button"))
+    return;
+  closeLegend();
+}
 async function controlJob(jid: number, action: "cancel" | "retry") {
   const { error } = await client.POST("/api/v1/jobs/{jid}/{action}", {
     params: { path: { jid, action } },
@@ -750,16 +793,65 @@ async function controlJob(jid: number, action: "cancel" | "retry") {
 async function details() {
   const id = doc.value.id;
   const path = "/sessions/" + id;
-  const [docs, versions, current] = await Promise.all([
+  const [docs, versions, current, assignments, conflicts] = await Promise.all([
     request(path + "/documents"),
     request(path + "/raw"),
     request(path),
+    request(path + "/speakers/assignments").catch(() => []),
+    request(path + "/speakers/conflicts").catch(() => []),
   ]);
   if (id !== doc.value.id) return;
   documents.value = docs;
   raw.value = versions;
   doc.value = current;
+  speakerAssignments.value = assignments;
+  speakerConflicts.value = conflicts;
 }
+// #115 phase 4 : locuteurs. Réutilise les services existants (confirmation,
+// conflits, réassignation) ; aucune action simulée.
+async function confirmSpeaker(alias: string) {
+  await request(
+    "/sessions/" +
+      doc.value.id +
+      "/speakers?alias=" +
+      encodeURIComponent(alias),
+    "POST",
+  );
+  await details();
+}
+async function reassignAsset(asset: string, newAlias: string) {
+  const alias = newAlias.trim();
+  if (!alias) {
+    message.value = "Alias de réassignation vide";
+    return;
+  }
+  try {
+    await request("/sessions/" + doc.value.id + "/speakers/reassign", "POST", {
+      asset,
+      new_alias: alias,
+    });
+    message.value = "Asset réassigné à @" + alias;
+    await details();
+  } catch {
+    message.value = "Réassignation refusée (asset introuvable)";
+  }
+}
+function reassignFromEvent(asset: string, event: Event) {
+  const input = event.target as HTMLInputElement;
+  reassignAsset(asset, input.value);
+  input.value = "";
+}
+const speakerStates = computed(() => {
+  const profiles: Record<string, number | null> = doc.value?.profiles ?? {};
+  const conflictAliases = new Set(
+    speakerConflicts.value.map((c: any) => String(c.alias).toLowerCase()),
+  );
+  return Object.keys(profiles).map((alias) => ({
+    alias,
+    confirmed: profiles[alias] != null,
+    conflict: conflictAliases.has(alias.toLowerCase()),
+  }));
+});
 async function preview() {
   if (!view || blocked) return;
   await save();
@@ -842,6 +934,11 @@ onMounted(async () => {
   } catch {
     message.value = "Connexion impossible · lancez ambient open";
   }
+  document.addEventListener("click", onDocumentClick);
+});
+
+onUnmounted(() => {
+  document.removeEventListener("click", onDocumentClick);
 });
 </script>
 <template>
@@ -1087,6 +1184,29 @@ onMounted(async () => {
     </details>
     <p v-else>Diagnostic technique indisponible</p>
   </section>
+  <section
+    v-if="legendOpen"
+    id="legend-panel"
+    class="legend-panel"
+    role="dialog"
+    aria-label="Légende des décorations"
+    tabindex="-1"
+    @keydown.esc="closeLegend"
+  >
+    <div class="legend-header">
+      <b>Légende</b>
+      <button type="button" aria-label="Fermer la légende" @click="closeLegend">
+        Fermer
+      </button>
+    </div>
+    <ul v-if="legendKinds.length" class="legend-list">
+      <li v-for="entry in legendKinds" :key="entry.kind">
+        <span :class="entry.className" class="legend-swatch">Aperçu</span>
+        {{ entry.label }}
+      </li>
+    </ul>
+    <p v-else>Aucune décoration dans ce document.</p>
+  </section>
   <div role="status" aria-live="polite" aria-atomic="true">{{ message }}</div>
   <main>
     <aside v-show="nav">
@@ -1147,6 +1267,16 @@ onMounted(async () => {
         >
           ✎
         </button>
+        <button
+          class="legend-button"
+          aria-label="Afficher la légende"
+          title="Légende"
+          :aria-expanded="legendOpen"
+          aria-controls="legend-panel"
+          @click="openLegend"
+        >
+          (i)
+        </button>
         <span aria-live="polite">{{ state }}</span><template v-if="blocked"
           ><button @click="resolveKeep">Garder ma correction</button
           ><button @click="resolveRemote">Utiliser le texte distant</button
@@ -1179,26 +1309,64 @@ onMounted(async () => {
           doc?.speakers.length
         "
       >
-        <button
-          v-for="(value, alias) in doc.profiles"
-          :disabled="!!value"
-          :aria-label="
-            value
-              ? `Locuteur ${alias} confirmé`
-              : `Confirmer le locuteur ${alias}`
-          "
-          @click="
-            request(
-              '/sessions/' +
-                doc.id +
-                '/speakers?alias=' +
-                encodeURIComponent(String(alias)),
-              'POST',
-            ).then(details)
-          "
-        >
-          {{ value ? "✓" : "Confirmer" }} @{{ alias }}
-        </button>
+        <details v-if="speakerStates.length" class="speakers-panel">
+          <summary>
+            Locuteurs ({{ speakerStates.length }})
+            <span v-if="speakerConflicts.length" class="speakers-alert">
+              {{ speakerConflicts.length }} conflit(s)
+            </span>
+          </summary>
+          <ul class="speakers-list">
+            <li v-for="s in speakerStates" :key="s.alias">
+              <span>
+                @{{ s.alias }}
+                <span v-if="s.confirmed" class="speakers-ok">confirmé</span>
+                <span v-else class="speakers-proposed">proposé</span>
+                <span v-if="s.conflict" class="speakers-alert">conflit</span>
+              </span>
+              <button
+                v-if="!s.confirmed"
+                :aria-label="`Confirmer le locuteur ${s.alias}`"
+                @click="confirmSpeaker(s.alias)"
+              >
+                Confirmer
+              </button>
+            </li>
+          </ul>
+          <div v-if="speakerConflicts.length" class="speakers-conflicts">
+            <p
+              v-for="(c, i) in speakerConflicts"
+              :key="i"
+              class="speakers-conflict"
+            >
+              <template v-if="c.type === 'multiple_profiles'">
+                @{{ c.alias }} assigné à plusieurs profils (
+                {{ c.assets.join(", ") }}).
+                <span
+                  v-for="asset in c.assets"
+                  :key="asset"
+                  class="speakers-reassign"
+                >
+                  {{ asset }}
+                  <input
+                    :aria-label="`Nouvel alias pour ${asset}`"
+                    placeholder="nouvel @alias"
+                    @keydown.enter="reassignFromEvent(asset, $event)"
+                  />
+                </span>
+              </template>
+              <template v-else>
+                {{ c.message || `@${c.alias} : ${c.type}` }}
+              </template>
+            </p>
+          </div>
+          <div v-if="speakerAssignments.length" class="speakers-assignments">
+            <p v-for="a in speakerAssignments" :key="a.id">
+              @{{ a.alias }} · {{ a.asset }} · {{ a.origin }} ·
+              {{ a.provenance }}
+            </p>
+          </div>
+        </details>
         <div
           v-if="clip"
           class="player"
@@ -1569,6 +1737,96 @@ select:focus-visible,
 .title-input {
   max-width: 240px;
   padding: 4px 8px;
+}
+.legend-panel {
+  position: fixed;
+  top: 48px;
+  right: 16px;
+  z-index: 20;
+  max-width: 340px;
+  max-height: 70dvh;
+  overflow: auto;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 18%);
+}
+.legend-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.legend-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.legend-swatch {
+  display: inline-block;
+  min-width: 56px;
+  margin-right: 8px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  text-align: center;
+}
+.speakers-panel {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.speakers-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.speakers-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.speakers-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.speakers-ok {
+  color: #168372;
+  font-weight: 600;
+}
+.speakers-proposed {
+  opacity: 0.7;
+}
+.speakers-alert {
+  color: #aa2837;
+  font-weight: 600;
+}
+.speakers-conflicts {
+  margin: 8px 0;
+}
+.speakers-conflict {
+  margin: 4px 0;
+}
+.speakers-reassign {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+.speakers-reassign input {
+  width: 120px;
+  padding: 2px 6px;
+}
+.speakers-assignments p {
+  margin: 2px 0;
+  opacity: 0.8;
+  font-size: 13px;
 }
 main {
   display: flex;
