@@ -356,15 +356,31 @@ class Track:
             self.p.kill()
 
 
+def retire_track(retired, name, t):
+    """Cumule les compteurs d'une piste retirée sans écraser les totaux (#155).
+
+    Une même source peut être retirée puis recréée plusieurs fois : les
+    compteurs de chaque incarnation s'ajoutent aux totaux cumulés depuis le
+    démarrage, sans double comptage (une piste est soit active, soit retired).
+    """
+    previous = retired.get(name)
+    retired[name] = {
+        key: getattr(t, key) + (previous[key] if previous else 0)
+        for key in ("frames_read", "frames_lost", "write_errors", "restarts")
+    }
+
+
 def publish_capture_stats(tracks, retired, recording, wanted, cause=None):
     """#96/#156 : publie les compteurs de capture dans runtime pour doctor/API.
 
     ``tracks`` sont les pistes actives, ``retired`` celles retirées (compteurs
-    conservés). Les compteurs sont cumulatifs depuis le démarrage de la
-    capture ; ``state`` distingue capture active, dégradée, sans source ou
-    arrêtée. ``cause`` précise la raison de non-capture (#156) : arrêt
-    volontaire, espace insuffisant, échec d'énumération, absence de source ;
-    à défaut elle est déduite des compteurs (écriture, perte, redémarrage).
+    conservés et cumulés, #155). Les compteurs de premier niveau sont cumulatifs
+    depuis le démarrage de la capture (toutes incarnations confondues) ; le
+    dictionnaire ``tracks`` ne mesure que les connexions courantes. ``state``
+    distingue capture active, dégradée, sans source ou arrêtée. ``cause``
+    précise la raison de non-capture (#156) : arrêt volontaire, espace
+    insuffisant, échec d'énumération, absence de source ; à défaut elle est
+    déduite des compteurs (écriture, perte, redémarrage).
     """
     active = list(tracks.values())
     frames_read = sum(t.frames_read for t in active)
@@ -437,12 +453,7 @@ def capture():
                 ):
                     t.p.kill()
                     t.thread.join(2)
-                    retired[name] = {
-                        "frames_read": t.frames_read,
-                        "frames_lost": t.frames_lost,
-                        "write_errors": t.write_errors,
-                        "restarts": t.restarts,
-                    }
+                    retire_track(retired, name, t)
                     del tracks[name]
             for name in wanted - tracks.keys():
                 t = Track(name, clock)
