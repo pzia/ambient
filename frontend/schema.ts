@@ -790,6 +790,21 @@ export interface components {
              */
             version: number;
         };
+        /**
+         * CaptureSource
+         * @description #175 : fraîcheur/présence d'une source (statut par source de doctor).
+         */
+        CaptureSource: {
+            /** Silent S */
+            silent_s?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "starting" | "blocked" | "lost";
+        } & {
+            [key: string]: unknown;
+        };
         /** CaptureStats */
         CaptureStats: {
             /** Cause */
@@ -811,6 +826,8 @@ export interface components {
             };
             /** Updated */
             updated: number;
+            /** Wanted */
+            wanted?: string[] | null;
             /** Write Errors */
             write_errors: number;
         } & {
@@ -827,6 +844,8 @@ export interface components {
             frames_lost: number;
             /** Frames Read */
             frames_read: number;
+            /** Last */
+            last?: number | null;
             /** Restarts */
             restarts: number;
             /** Write Errors */
@@ -955,7 +974,11 @@ export interface components {
              * Capture Assessment
              * @enum {string}
              */
-            capture_assessment: "capture_stopped" | "unknown" | "no_source" | "capture_degraded" | "stt_failure" | "capture_ok" | "capture_stale" | "capture_starting" | "capture_blocked" | "capture_no_space" | "capture_enum_error";
+            capture_assessment: "capture_stopped" | "unknown" | "no_source" | "capture_degraded" | "stt_failure" | "capture_ok" | "capture_stale" | "capture_starting" | "capture_blocked" | "capture_no_space" | "capture_enum_error" | "capture_source_lost" | "capture_source_blocked";
+            /** Capture Sources */
+            capture_sources?: {
+                [key: string]: components["schemas"]["CaptureSource"];
+            } | null;
             /** Disk Free */
             disk_free: number;
             /** Ffmpeg */
@@ -967,6 +990,7 @@ export interface components {
             heavy_admission: "POWER_OR_LOAD" | "IDLE_UNAVAILABLE" | "DESKTOP_ACTIVE" | "OK" | "RESOURCE_BUDGET";
             /** Integrity */
             integrity: string;
+            job_errors?: components["schemas"]["JobErrors"] | null;
             /** Jobs */
             jobs: components["schemas"]["JobCount"][];
             latency_ms: components["schemas"]["LatencySummaries"];
@@ -1215,6 +1239,45 @@ export interface components {
              * @enum {string}
              */
             state: "pending" | "running" | "completed" | "cancelling" | "cancelled" | "failed";
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * JobErrors
+         * @description #137 : compteurs par code stable, dernier événement, tries des échecs.
+         *
+         *     ``by_code`` compte les événements d'erreur (retries et échecs terminaux,
+         *     comme le journal) depuis l'activation de l'instrumentation ; ``failed_tries``
+         *     est la distribution des ``tries`` des jobs en état failed (base courante).
+         */
+        JobErrors: {
+            /** By Code */
+            by_code?: {
+                [key: string]: number;
+            };
+            /** Failed Tries */
+            failed_tries?: {
+                [key: string]: number;
+            };
+            last?: components["schemas"]["JobLastError"] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * JobLastError
+         * @description #137 : dernier événement d'erreur de job (borné, sans texte ni chemin).
+         */
+        JobLastError: {
+            /** At */
+            at: number;
+            /** Attempt */
+            attempt: number;
+            /** Code */
+            code: string;
+            /** Job */
+            job: number;
+            /** Profile */
+            profile: string;
         } & {
             [key: string]: unknown;
         };

@@ -30,6 +30,27 @@ def doctor(deep=False):
         failed = d.execute(
             "select count(*) from jobs where state='failed'"
         ).fetchone()[0]
+        # #137 (suite de #147) : codes d'erreur stables persistés dans runtime
+        # par jobs._record_error — le journal JSONL seul est éphémère.
+        error_counts = {}
+        for rec in rows(
+            d, "select key,value from runtime where key like 'job-error-count:%'"
+        ):
+            try:
+                error_counts[rec["key"][len("job-error-count:") :]] = int(rec["value"])
+            except (TypeError, ValueError):
+                continue
+        last_error_row = d.execute(
+            "select value from runtime where key='job-last-error'"
+        ).fetchone()
+        failed_tries = {
+            str(r["tries"]): r["n"]
+            for r in rows(
+                d,
+                "select tries,count(*) as n from jobs where state='failed'"
+                " group by tries",
+            )
+        }
         # #103 : purges bloquées par protection du seul exemplaire local.
         blocked = d.execute(
             "select value from runtime where key='purge:blocked'"
@@ -39,6 +60,10 @@ def doctor(deep=False):
             "pragma quick_check" if deep else "select 'unchecked'"
         ).fetchone()[0]
     now = time.time()
+    try:
+        last_error = json.loads(last_error_row[0]) if last_error_row else None
+    except ValueError:
+        last_error = None
     streams = (
         sum(
             0 <= audio.elapsed() - t < CAPTURE_FRAME_WINDOW_S
@@ -47,6 +72,36 @@ def doctor(deep=False):
         if r
         else 0
     )
+    # #175 : fraîcheur et présence par source. Une source configurée absente
+    # des sources voulues a disparu (débranchée, énumération muette) ; une
+    # piste active sans trame dans la fenêtre est bloquée, sans jamais avoir
+    # produit de trame elle est en démarrage. Les statistiques anciennes (sans
+    # ``wanted`` ni ``last``) ne produisent aucun statut par source. Une source
+    # vient d'être activée peut apparaître « lost » jusqu'à la publication
+    # suivante (~1 s) : le statut se corrige de lui-même.
+    capture_sources = {}
+    lost = []
+    if capture_stats and c.record:
+        tick = audio.elapsed()
+        tracks = capture_stats.get("tracks") or {}
+        wanted = set(capture_stats.get("wanted") or ())
+        for name, t in tracks.items():
+            last = t.get("last") if isinstance(t, dict) else None
+            if last is None:
+                continue
+            age = tick - last
+            if age <= CAPTURE_FRAME_WINDOW_S:
+                status = "ok" if t.get("frames_read") else "starting"
+            else:
+                status = "blocked"
+            capture_sources[name] = {
+                "status": status,
+                "silent_s": round(max(0.0, age), 1),
+            }
+        if wanted and capture_stats.get("cause") is None:
+            lost = sorted(set(c.sources or ()) - wanted - set(tracks))
+            for name in lost:
+                capture_sources[name] = {"status": "lost", "silent_s": None}
     if not c.record:
         assessment = "capture_stopped"  # arrêt volontaire
     elif capture_stats is None:
@@ -63,6 +118,10 @@ def doctor(deep=False):
         assessment = "capture_enum_error"  # #156 : vérifier PipeWire / pactl
     elif capture_stats["state"] == "no_source":
         assessment = "no_source"
+    elif lost:
+        # #175 : une source configurée a disparu pendant que les autres
+        # capturent — invisible dans les compteurs agrégés.
+        assessment = "capture_source_lost"
     elif capture_stats["state"] == "degraded":
         assessment = "capture_degraded"  # trames perdues, redémarrages, écritures
     elif not capture_stats["frames_read"]:
@@ -71,6 +130,10 @@ def doctor(deep=False):
         # #153 : statistiques fraîches mais aucune trame dans la fenêtre :
         # les trames ne circulent plus, ce n'est pas une capture saine.
         assessment = "capture_blocked"
+    elif any(s["status"] == "blocked" for s in capture_sources.values()):
+        # #175 : blocage partiel — une source muette au-delà de la fenêtre
+        # pendant que d'autres circulent (sinon capture_blocked ci-dessus).
+        assessment = "capture_source_blocked"
     elif failed:
         assessment = "stt_failure"  # capture saine mais jobs STT en échec
     else:
@@ -86,6 +149,12 @@ def doctor(deep=False):
         pending_oldest_age_s=spool.pending_oldest_age(),  # #96 : âge de la file
         capture=capture_stats,  # #96 : compteurs frames/tracks/écritures
         capture_assessment=assessment,  # #96 : silence/dégradé/échec STT
+        capture_sources=capture_sources or None,  # #175 : statut par source
+        job_errors={  # #137 : codes stables, dernier événement, tries des échecs
+            "by_code": error_counts,
+            "last": last_error,
+            "failed_tries": failed_tries,
+        },
         backlog_seconds=jobs.backlog_seconds(),  # #92 : file d'attente STT
         suggested_profiles=jobs.suggest_profiles(),  # #92 : profils bornés proposés
         space=audio.room(),
@@ -285,9 +354,10 @@ def collect_recent_logs(
 def device_aliases(parts, extra_names=()):
     """Associe chaque nom de périphérique connu à un alias cohérent (#157).
 
-    Les noms sont collectés dans les pistes du diagnostic, les identifiants
-    ``track`` des journaux et les sources configurées ; l'alias est déterministe
-    (tri par nom) donc cohérent dans tout le rapport et entre exports.
+    Les noms sont collectés dans les pistes du diagnostic, les sources voulues
+    et les statuts par source (#175), les identifiants ``track`` des journaux
+    et les sources configurées ; l'alias est déterministe (tri par nom) donc
+    cohérent dans tout le rapport et entre exports.
     """
     names = set(extra_names)
     for part in parts:
@@ -299,9 +369,16 @@ def device_aliases(parts, extra_names=()):
                 report = json.loads(content)
             except ValueError:
                 continue
-            tracks = (report.get("capture") or {}).get("tracks") or {}
+            capture = report.get("capture") or {}
+            tracks = capture.get("tracks") or {}
             if isinstance(tracks, dict):
                 names.update(tracks)
+            wanted = capture.get("wanted") or []
+            if isinstance(wanted, list):
+                names.update(w for w in wanted if isinstance(w, str))
+            sources = report.get("capture_sources") or {}
+            if isinstance(sources, dict):
+                names.update(sources)
         elif part["name"] == "logs.jsonl":
             for line in content.splitlines():
                 try:

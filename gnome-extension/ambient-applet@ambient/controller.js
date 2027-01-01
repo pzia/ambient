@@ -1,5 +1,5 @@
 // Ce module ne conserve que les valeurs confirmées nécessaires au menu.
-function captureState({record, live, streams}) {
+function captureState({record, live, streams, capture_assessment}) {
     if (typeof record !== 'boolean' || typeof live !== 'boolean' ||
         !Number.isSafeInteger(streams) || streams < 0)
         throw new Error('État invalide');
@@ -10,6 +10,12 @@ function captureState({record, live, streams}) {
         return {record, live, icon: 'media-playback-pause-symbolic', title: 'Enregistrement en pause'};
     if (!streams)
         return {record, live, icon: 'dialog-warning-symbolic', title: 'Capture demandée, aucun flux'};
+    // #175 : une source se perd ou devient muette pendant que les autres
+    // capturent. Titre générique — jamais de nom de source (donnée privée).
+    if (capture_assessment === 'capture_source_lost')
+        return {record, live, icon: 'dialog-warning-symbolic', title: 'Enregistrement · source audio perdue'};
+    if (capture_assessment === 'capture_source_blocked')
+        return {record, live, icon: 'dialog-warning-symbolic', title: 'Enregistrement · source audio muette'};
     return {record, live, icon: 'media-record-symbolic', title: `Enregistrement · ${streams} flux`};
 }
 

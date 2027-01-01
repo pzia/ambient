@@ -175,6 +175,7 @@ class CaptureTrack(ResponseModel):
     frames_lost: int
     write_errors: int
     restarts: int
+    last: float | None = None  # #175 : tick de dernière trame (CLOCK_BOOTTIME)
 
 
 class CaptureStats(ResponseModel):
@@ -193,7 +194,15 @@ class CaptureStats(ResponseModel):
     track_restarts: int
     write_errors: int
     tracks: dict[str, CaptureTrack]
+    wanted: list[str] | None = None  # #175 : sources voulues à la publication
     updated: float
+
+
+class CaptureSource(ResponseModel):
+    """#175 : fraîcheur/présence d'une source (statut par source de doctor)."""
+
+    status: Literal["ok", "starting", "blocked", "lost"]
+    silent_s: float | None = None
 
 
 class LatencySummary(ResponseModel):
@@ -242,6 +251,29 @@ class ResourceBudget(ResponseModel):
     over_budget: bool
 
 
+class JobLastError(ResponseModel):
+    """#137 : dernier événement d'erreur de job (borné, sans texte ni chemin)."""
+
+    code: str
+    attempt: int
+    profile: str
+    job: int
+    at: float
+
+
+class JobErrors(ResponseModel):
+    """#137 : compteurs par code stable, dernier événement, tries des échecs.
+
+    ``by_code`` compte les événements d'erreur (retries et échecs terminaux,
+    comme le journal) depuis l'activation de l'instrumentation ; ``failed_tries``
+    est la distribution des ``tries`` des jobs en état failed (base courante).
+    """
+
+    by_code: dict[str, int] = Field(default_factory=dict)
+    last: JobLastError | None = None
+    failed_tries: dict[str, int] = Field(default_factory=dict)
+
+
 class DoctorResponse(ResponseModel):
     version: str
     revision: str = REVISION_UNKNOWN
@@ -265,7 +297,11 @@ class DoctorResponse(ResponseModel):
         "capture_blocked",
         "capture_no_space",
         "capture_enum_error",
+        "capture_source_lost",
+        "capture_source_blocked",
     ]
+    capture_sources: dict[str, CaptureSource] | None = None
+    job_errors: JobErrors | None = None
     backlog_seconds: float
     suggested_profiles: list[STTProfile]
     space: bool

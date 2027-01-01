@@ -350,6 +350,38 @@
         "title": "CanonicalSpan",
         "type": "object"
       },
+      "CaptureSource": {
+        "additionalProperties": true,
+        "description": "#175 : fra\u00eecheur/pr\u00e9sence d'une source (statut par source de doctor).",
+        "properties": {
+          "silent_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Silent S"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "starting",
+              "blocked",
+              "lost"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "CaptureSource",
+        "type": "object"
+      },
       "CaptureStats": {
         "additionalProperties": true,
         "properties": {
@@ -406,6 +438,20 @@
             "title": "Updated",
             "type": "number"
           },
+          "wanted": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wanted"
+          },
           "write_errors": {
             "title": "Write Errors",
             "type": "integer"
@@ -446,6 +492,17 @@
           "frames_read": {
             "title": "Frames Read",
             "type": "integer"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last"
           },
           "restarts": {
             "title": "Restarts",
@@ -785,10 +842,26 @@
               "capture_starting",
               "capture_blocked",
               "capture_no_space",
-              "capture_enum_error"
+              "capture_enum_error",
+              "capture_source_lost",
+              "capture_source_blocked"
             ],
             "title": "Capture Assessment",
             "type": "string"
+          },
+          "capture_sources": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CaptureSource"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capture Sources"
           },
           "disk_free": {
             "title": "Disk Free",
@@ -812,6 +885,16 @@
           "integrity": {
             "title": "Integrity",
             "type": "string"
+          },
+          "job_errors": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobErrors"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "jobs": {
             "items": {
@@ -1525,6 +1608,73 @@
           "count"
         ],
         "title": "JobCount",
+        "type": "object"
+      },
+      "JobErrors": {
+        "additionalProperties": true,
+        "description": "#137 : compteurs par code stable, dernier \u00e9v\u00e9nement, tries des \u00e9checs.\n\n``by_code`` compte les \u00e9v\u00e9nements d'erreur (retries et \u00e9checs terminaux,\ncomme le journal) depuis l'activation de l'instrumentation ; ``failed_tries``\nest la distribution des ``tries`` des jobs en \u00e9tat failed (base courante).",
+        "properties": {
+          "by_code": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Code",
+            "type": "object"
+          },
+          "failed_tries": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Failed Tries",
+            "type": "object"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobLastError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "JobErrors",
+        "type": "object"
+      },
+      "JobLastError": {
+        "additionalProperties": true,
+        "description": "#137 : dernier \u00e9v\u00e9nement d'erreur de job (born\u00e9, sans texte ni chemin).",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "number"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "job": {
+            "title": "Job",
+            "type": "integer"
+          },
+          "profile": {
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "attempt",
+          "profile",
+          "job",
+          "at"
+        ],
+        "title": "JobLastError",
         "type": "object"
       },
       "JobListResponse": {

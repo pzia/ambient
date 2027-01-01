@@ -191,3 +191,65 @@ def test_configured_sources_are_aliases_too(tmp_path, monkeypatch):
         content = b"".join(z.read(n) for n in z.namelist()).decode()
     assert USB not in content
     assert "piste-1" in content
+
+
+def test_wanted_and_per_source_status_are_anonymized(tmp_path, monkeypatch):
+    """#175 : les noms dans ``capture.wanted`` et ``capture_sources`` (statut
+    par source) sont aliasés dans l'export, comme les pistes."""
+    import time
+
+    from ambient import audio, update
+
+    update.set_record(True)
+    with store.db(True) as d:
+        d.execute(
+            "update config set value=json_set(value,'$.sources',json(?)) where id=1",
+            (json.dumps([USB, BT]),),
+        )
+    now = audio.elapsed()
+    tracks = {
+        name: {
+            "frames_read": 100,
+            "frames_lost": 0,
+            "write_errors": 0,
+            "restarts": 0,
+            "last": now - 1,
+        }
+        for name in (USB, BT)
+    }
+    stats = {
+        "state": "ok",
+        "cause": None,
+        "frames_read": 200,
+        "frames_lost": 0,
+        "track_restarts": 0,
+        "write_errors": 0,
+        "wanted": [USB, BT],
+        "tracks": tracks,
+        "updated": time.time(),
+    }
+    with store.db(True) as d:
+        d.execute(
+            "insert or replace into runtime values('capture:stats',?)",
+            (json.dumps(stats),),
+        )
+        d.execute(
+            "insert or replace into runtime values('pcm',?)",
+            (json.dumps([now - 1, now - 1]),),
+        )
+    fake_journalctl(monkeypatch, "")
+    bundle = tmp_path / "support.zip"
+    support_bundle(bundle)
+    with zipfile.ZipFile(bundle) as z:
+        content = b"".join(z.read(n) for n in z.namelist()).decode()
+        report = json.loads(z.read("doctor.json"))
+    assert USB not in content
+    assert BT not in content
+    assert "AA_BB_CC_DD_EE_FF" not in content
+    assert sorted(report["capture"]["wanted"]) == ["piste-1", "piste-2"]
+    assert sorted(report["capture_sources"]) == ["piste-1", "piste-2"]
+    assert sorted(report["capture"]["tracks"]) == ["piste-1", "piste-2"]
+    # Le diagnostic local conserve les vrais noms.
+    local = diagnostics.doctor()
+    assert USB in local["capture"]["wanted"]
+    assert USB in local["capture_sources"]
