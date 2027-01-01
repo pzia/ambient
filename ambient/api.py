@@ -14,6 +14,7 @@ from pydantic import BaseModel, StrictBool
 
 from . import analysis as analysis_mod
 from . import api_models, archive, audio, core, model_catalog, observability, providers
+from . import pipeline as pipeline_mod
 from .access import authorize
 from .config import Settings, STTProfile
 from .diagnostics import doctor
@@ -929,6 +930,63 @@ def analysis_run_status(
 def cancel_analysis_run(pattern_id: str, sid: int) -> bool:
     with db(True) as d:
         return analysis_mod.cancel_analysis(d, pattern_id, sid)
+
+
+# --- #180 phase 1 : file orchestrée de pipeline (socle) ---
+@app.post(
+    P + "/sessions/{sid}/pipeline",
+    response_model=list[pipeline_mod.PipelineStepState],
+)
+def define_session_pipeline(
+    sid: int, req: pipeline_mod.PipelineDefineRequest
+) -> list[pipeline_mod.PipelineStepState]:
+    """Snapshotte la définition du pipeline (étapes + dépendances) et
+    enfile les étapes sans dépendances. Refuse de remplacer un pipeline
+    actif (409)."""
+    with db(True) as d:
+        try:
+            pipeline_mod.define_pipeline(d, sid, req.steps)
+        except KeyError:
+            raise HTTPException(404) from None
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+        pipeline_mod.enqueue_ready(d, sid)
+        return pipeline_mod.pipeline_status(d, sid)
+
+
+@app.get(
+    P + "/sessions/{sid}/pipeline",
+    response_model=list[pipeline_mod.PipelineStepState],
+)
+def get_session_pipeline(sid: int) -> list[pipeline_mod.PipelineStepState]:
+    with db() as d:
+        if not d.execute("select 1 from sessions where id=?", (sid,)).fetchone():
+            raise HTTPException(404)
+        return pipeline_mod.pipeline_status(d, sid)
+
+
+@app.post(
+    P + "/sessions/{sid}/pipeline/{step_key}/cancel",
+    response_model=pipeline_mod.PipelineStepState,
+)
+def cancel_pipeline_step(sid: int, step_key: str) -> pipeline_mod.PipelineStepState:
+    with db(True) as d:
+        if not pipeline_mod.cancel_step(d, sid, step_key):
+            raise HTTPException(409, "Étape absente ou déjà terminée")
+        states = {s.key: s for s in pipeline_mod.pipeline_status(d, sid)}
+        return states[step_key]
+
+
+@app.post(
+    P + "/sessions/{sid}/pipeline/{step_key}/retry",
+    response_model=pipeline_mod.PipelineStepState,
+)
+def retry_pipeline_step(sid: int, step_key: str) -> pipeline_mod.PipelineStepState:
+    with db(True) as d:
+        if not pipeline_mod.retry_step(d, sid, step_key):
+            raise HTTPException(409, "Étape absente ou encore active")
+        states = {s.key: s for s in pipeline_mod.pipeline_status(d, sid)}
+        return states[step_key]
 
 
 # #96 : documente les réponses d'erreur typées dans le contrat OpenAPI.
