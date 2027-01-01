@@ -5,7 +5,7 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from . import observability
+from . import observability, reconciliation
 from .config import PROFILE_PRIORITY
 from .store import rows
 from .timeline import get_reference
@@ -758,6 +758,17 @@ def merge(d, target_sid, source_sid):
     )
     aids = [r[0] for r in d.execute("select id from assets where sid=?", (source_sid,))]
     move_assets(d, source_sid, target_sid, aids)
+    # #174 : fusionne les états de réconciliation dans la même transaction.
+    source_state = reconciliation.get_state(d, source_sid)
+    if source_state.assets or source_state.runs or source_state.hypotheses:
+        target_state = reconciliation.get_state(d, target_sid)
+        merged_state = reconciliation.merge_states(
+            target_state, source_state, target_sid
+        )
+        reconciliation.save_state(d, merged_state)
+        reconciliation.save_state(
+            d, reconciliation.ReconciliationState(sid=source_sid)
+        )
     if incoming:
         # Keep the source text for audit, but its clips now belong to the target.
         structural_change(
@@ -804,6 +815,17 @@ def split(d, sid, pos):
     structural_change(d, s, pos, body[pos:], "", left)
     structural_change(d, session(d, new_sid), 0, "", body[pos:], right)
     move_assets(d, sid, new_sid, right.anchors)
+    # #174 : synchronise l'état de réconciliation avec la scission, dans la
+    # même transaction. La partition refuse les cas ambigus (références des
+    # deux côtés, cartes temporelles partagées) avant toute perte ; en cas
+    # de Conflict, la transaction est annulée atomiquement.
+    rec_state = reconciliation.get_state(d, sid)
+    if rec_state.assets or rec_state.runs or rec_state.hypotheses:
+        old_rec, new_rec = reconciliation.partition_for_split(
+            rec_state, set(right.anchors), new_sid
+        )
+        reconciliation.save_state(d, old_rec)
+        reconciliation.save_state(d, new_rec)
     d.execute(
         "insert into runtime values(?,?)",
         (f"split:{sid}:{new_sid}", str(pos)),
