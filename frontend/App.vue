@@ -766,6 +766,27 @@ function jobCount(states: string[]) {
 const pendingJobs = computed(() => jobCount(["pending"]));
 const runningJobs = computed(() => jobCount(["running"]));
 const cancellingJobs = computed(() => jobCount(["cancelling"]));
+// #206 : ventilation de la file par modèle (profil) et état. Chaque segment
+// garde ses propres valeurs (arriéré audio, ancienneté) : aucune addition
+// entre segments. Un profil configuré sans travail reste listé (contrairement
+// à un profil non configuré sans segment), et une métrique absente reste
+// « indisponible » via formatSeconds.
+const queueSegments = computed(() => {
+  if (!Array.isArray(health.value?.jobs)) return null;
+  const configured = new Set<string>(cfg.value?.profiles ?? []);
+  const labels: Record<string, string> = {};
+  for (const m of modelsCatalog.value) labels[m.profile] = m.label;
+  const profiles = new Set<string>(configured);
+  for (const j of health.value.jobs) profiles.add(j.profile);
+  return Array.from(profiles)
+    .sort()
+    .map((profile) => ({
+      profile,
+      label: labels[profile] ?? profile,
+      configured: configured.has(profile),
+      segments: health.value.jobs.filter((j: any) => j.profile === profile),
+    }));
+});
 const captureAlert = computed(() =>
   [
     "unknown",
@@ -1318,12 +1339,53 @@ onUnmounted(() => {
       </template>
       <template v-else-if="diagnosticSection === 'queue'">
         <template v-if="health">
-          <p>En attente : {{ formatMetric(pendingJobs) }}</p>
-          <p>En cours : {{ formatMetric(runningJobs) }}</p>
-          <p>Arrêt en cours : {{ formatMetric(cancellingJobs) }}</p>
-          <p>Audio en attente : {{ formatSeconds(health.backlog_seconds) }}</p>
           <p>
-            Plus ancien extrait :
+            Live / Retraitement : indisponible — le backend n'expose pas
+            l'origine des jobs.
+          </p>
+          <p>
+            <small
+              >En attente : job créé non commencé · En cours : traitement en
+              cours · Arrêt en cours : annulation demandée · Arriéré audio :
+              durée audio restant à traiter · Ancienneté : temps depuis la
+              création du plus ancien job non terminé du segment. Une métrique
+              absente reste « indisponible ».</small
+            >
+          </p>
+          <div
+            v-for="g in queueSegments ?? []"
+            :key="g.profile"
+            class="queue-profile"
+          >
+            <p>
+              <b>{{ g.label }}</b>
+              ({{ g.profile }}) ·
+              {{ g.configured ? "configuré" : "non configuré" }}
+            </p>
+            <p v-if="!g.segments.length">
+              <small>Aucun travail pour ce modèle.</small>
+            </p>
+            <p v-for="s in g.segments" :key="s.state">
+              {{ jobLabels[s.state] ?? s.state }} : {{ s.count }} · arriéré
+              audio {{ formatSeconds(s.backlog_seconds) }} · plus ancien
+              {{ formatSeconds(s.oldest_age_s) }}
+            </p>
+          </div>
+          <p>
+            Total (tous modèles) : {{ formatMetric(pendingJobs) }} en attente ·
+            {{ formatMetric(runningJobs) }} en cours ·
+            {{ formatMetric(cancellingJobs) }} arrêt en cours
+          </p>
+          <p>
+            Audio en attente (total) :
+            {{ formatSeconds(health.backlog_seconds) }}
+          </p>
+          <p>
+            Plus ancien travail (total) :
+            {{ formatSeconds(health.oldest_job_age) }}
+          </p>
+          <p>
+            Plus ancien extrait en capture :
             {{ formatSeconds(health.pending_oldest_age_s) }}
           </p>
         </template>

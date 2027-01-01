@@ -232,6 +232,10 @@ class JobCount(ResponseModel):
     profile: STTProfile
     state: JobStatus
     count: int
+    # #206 : arriéré audio (s) et ancienneté (s) du segment (profil, état).
+    # None quand la donnée n'existe pas (jamais convertie en zéro).
+    backlog_seconds: float | None = None
+    oldest_age_s: float | None = None
 
 
 class DoctorWorker(ResponseModel):

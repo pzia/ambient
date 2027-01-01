@@ -542,10 +542,29 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
         pending_oldest_age_s: 4,
         mounted: false,
         jobs: [
-          { profile: "tiny", state: "pending", count: 2 },
-          { profile: "nano", state: "running", count: 1 },
-          { profile: "2b", state: "cancelling", count: 1 },
+          {
+            profile: "tiny",
+            state: "pending",
+            count: 2,
+            backlog_seconds: 12.5,
+            oldest_age_s: 30,
+          },
+          {
+            profile: "nano",
+            state: "running",
+            count: 1,
+            backlog_seconds: 7,
+            oldest_age_s: 45,
+          },
+          {
+            profile: "2b",
+            state: "cancelling",
+            count: 1,
+            backlog_seconds: 3,
+            oldest_age_s: 60,
+          },
         ],
+        oldest_job_age: 60,
         latency_ms: {
           first_partial: { count: 0, last: null, p50: null, p95: null },
           tiny_final: { count: 2, last: 120, p50: 110, p95: 180 },
@@ -629,11 +648,27 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
   }
 
   await queue.click();
-  await expect(page.locator("#diagnostic-queue")).toContainText(
-    "Audio en attente : 12.5 s",
+  const queuePanel = page.locator("#diagnostic-queue");
+  // #206 : la distinction Live/Retraitement reste honnêtement indisponible
+  await expect(queuePanel).toContainText("Live / Retraitement : indisponible");
+  // Ventilation par modèle : valeurs distinctes par segment, aucune addition
+  await expect(queuePanel).toContainText(
+    "En attente : 2 · arriéré audio 12.5 s · plus ancien 30 s",
   );
-  await expect(page.locator("#diagnostic-queue")).toContainText(
-    "Plus ancien extrait : 4 s",
+  await expect(queuePanel).toContainText(
+    "En cours : 1 · arriéré audio 7 s · plus ancien 45 s",
+  );
+  await expect(queuePanel).toContainText(
+    "Annulation en cours : 1 · arriéré audio 3 s · plus ancien 60 s",
+  );
+  // Le total global est identifié comme total et ne remplace pas la ventilation
+  await expect(queuePanel).toContainText(
+    "Total (tous modèles) : 2 en attente · 1 en cours · 1 arrêt en cours",
+  );
+  await expect(queuePanel).toContainText("Audio en attente (total) : 12.5 s");
+  await expect(queuePanel).toContainText("Plus ancien travail (total) : 60 s");
+  await expect(queuePanel).toContainText(
+    "Plus ancien extrait en capture : 4 s",
   );
   await page.getByRole("button", { name: "Fermer les diagnostics" }).click();
   await expect(queue).toBeFocused();

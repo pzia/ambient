@@ -1933,9 +1933,31 @@
       "JobCount": {
         "additionalProperties": true,
         "properties": {
+          "backlog_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backlog Seconds"
+          },
           "count": {
             "title": "Count",
             "type": "integer"
+          },
+          "oldest_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Age S"
           },
           "profile": {
             "enum": [

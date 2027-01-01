@@ -1809,8 +1809,12 @@ export interface components {
         };
         /** JobCount */
         JobCount: {
+            /** Backlog Seconds */
+            backlog_seconds?: number | null;
             /** Count */
             count: number;
+            /** Oldest Age S */
+            oldest_age_s?: number | null;
             /**
              * Profile
              * @enum {string}

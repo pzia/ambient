@@ -16,8 +16,19 @@ def doctor(deep=False):
     with db() as d:
         c = settings(d)
         timings = latency.summary(d)
+        # #206 : ventilation par segment (profil, état) avec arriéré audio et
+        # ancienneté du plus ancien job non terminé du segment. Les segments
+        # terminés/échoués n'ont pas d'arriéré ni d'ancienneté (None).
         stats = rows(
-            d, "select profile,state,count(*) as count from jobs group by profile,state"
+            d,
+            "select jobs.profile as profile, jobs.state as state,"
+            " count(*) as count,"
+            " coalesce(sum(case when jobs.state in ('pending','running','cancelling')"
+            " then assets.ms else 0 end),0) as backlog_ms,"
+            " min(case when jobs.state in ('pending','running','cancelling')"
+            " then jobs.created end) as oldest_created"
+            " from jobs left join assets on assets.id=jobs.asset"
+            " group by jobs.profile, jobs.state",
         )
         empty = d.execute(
             "select count(*) from jobs where profile='tiny' and state='completed' and trim(coalesce(result,''))=''"
@@ -60,6 +71,12 @@ def doctor(deep=False):
             "pragma quick_check" if deep else "select 'unchecked'"
         ).fetchone()[0]
     now = time.time()
+    for rec in stats:  # #206 : secondes lisibles pour l'UI
+        rec["backlog_seconds"] = rec.pop("backlog_ms") / 1000.0
+        created = rec.pop("oldest_created")
+        rec["oldest_age_s"] = (
+            max(0.0, now - created) if created is not None else None
+        )
     try:
         last_error = json.loads(last_error_row[0]) if last_error_row else None
     except ValueError:
