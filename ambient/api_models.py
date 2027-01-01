@@ -45,6 +45,20 @@ class SessionTitleSuggestResponse(ResponseModel):
     title: str | None = None
 
 
+class GlossaryEntryResponse(ResponseModel):
+    """#94 : entrée du glossaire local (terme + correction optionnelle)."""
+
+    id: int
+    term: str
+    replacement: str
+    provenance: str
+    created: float
+
+
+class GlossaryListResponse(ResponseModel):
+    entries: list[GlossaryEntryResponse]
+
+
 class SessionTargetResponse(ResponseModel):
     """#115 phase 1 : état de la cible d'acquisition d'une session."""
 

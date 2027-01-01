@@ -618,6 +618,68 @@ async function installModel(profile: string) {
     await loadModels();
   }
 }
+// #94 phase 1 : glossaire local (réglages). CRUD tracé et réversible ;
+// aucune modification automatique du document canonique, aucun envoi distant.
+const glossaryEntries = ref<any[]>([]);
+const newGlossaryTerm = ref("");
+const newGlossaryReplacement = ref("");
+const editingGlossaryId = ref<number | null>(null);
+const editGlossaryTerm = ref("");
+const editGlossaryReplacement = ref("");
+const glossaryError = ref("");
+async function loadGlossary() {
+  try {
+    const r: any = await request("/glossary");
+    glossaryEntries.value = r.entries ?? [];
+  } catch {
+    glossaryEntries.value = [];
+  }
+}
+async function addGlossaryEntry() {
+  glossaryError.value = "";
+  try {
+    await request("/glossary", "POST", {
+      term: newGlossaryTerm.value,
+      replacement: newGlossaryReplacement.value,
+    });
+    newGlossaryTerm.value = "";
+    newGlossaryReplacement.value = "";
+    await loadGlossary();
+    message.value = "Terme ajouté au glossaire";
+  } catch {
+    glossaryError.value = "Terme refusé (vide ou trop long)";
+  }
+}
+function startGlossaryEdit(e: any) {
+  editingGlossaryId.value = e.id;
+  editGlossaryTerm.value = e.term;
+  editGlossaryReplacement.value = e.replacement;
+}
+async function saveGlossaryEdit(id: number) {
+  glossaryError.value = "";
+  try {
+    await request("/glossary/" + id, "PUT", {
+      term: editGlossaryTerm.value,
+      replacement: editGlossaryReplacement.value,
+    });
+    editingGlossaryId.value = null;
+    await loadGlossary();
+    message.value = "Entrée du glossaire modifiée";
+  } catch {
+    glossaryError.value = "Modification refusée";
+  }
+}
+async function removeGlossaryEntry(id: number) {
+  glossaryError.value = "";
+  try {
+    await request("/glossary/" + id, "DELETE");
+    if (editingGlossaryId.value === id) editingGlossaryId.value = null;
+    await loadGlossary();
+    message.value = "Entrée du glossaire supprimée";
+  } catch {
+    glossaryError.value = "Suppression refusée";
+  }
+}
 async function toggleModelActive(profile: string, active: boolean) {
   modelsError.value = "";
   try {
@@ -1121,6 +1183,7 @@ onMounted(async () => {
     if (list.value.length) await select(list.value[0].id);
     await check();
     await loadModels();
+    await loadGlossary(); // #94 phase 1 : glossaire local
     setInterval(() => {
       if (panel.value)
         request("/devices")
@@ -1879,6 +1942,59 @@ onUnmounted(() => {
             {{ m.active ? "Désactiver" : "Activer" }}
           </button>
         </div>
+        <h3>Glossaire</h3>
+        <p>
+          <small
+            >Termes et corrections locaux, soumis à validation humaine. Aucune
+            modification automatique du document.</small
+          >
+        </p>
+        <p v-if="glossaryError" role="alert" class="badge alert">
+          {{ glossaryError }}
+        </p>
+        <div
+          v-for="e in glossaryEntries"
+          :key="e.id"
+          class="model-row glossary-row"
+        >
+          <template v-if="editingGlossaryId === e.id">
+            <input
+              v-model="editGlossaryTerm"
+              aria-label="Terme en cours d’édition"
+            />
+            <input
+              v-model="editGlossaryReplacement"
+              aria-label="Correction en cours d’édition"
+              placeholder="Correction"
+            />
+            <button @click="saveGlossaryEdit(e.id)">Enregistrer</button>
+            <button @click="editingGlossaryId = null">Annuler</button>
+          </template>
+          <template v-else>
+            <b>{{ e.term }}</b>
+            <small v-if="e.replacement">→ {{ e.replacement }}</small>
+            <button @click="startGlossaryEdit(e)">Modifier</button>
+            <button
+              :aria-label="`Supprimer le terme ${e.term}`"
+              @click="removeGlossaryEntry(e.id)"
+            >
+              Supprimer
+            </button>
+          </template>
+        </div>
+        <form class="glossary-add" @submit.prevent="addGlossaryEntry">
+          <input
+            v-model="newGlossaryTerm"
+            placeholder="Terme"
+            aria-label="Nouveau terme du glossaire"
+          />
+          <input
+            v-model="newGlossaryReplacement"
+            placeholder="Correction (optionnel)"
+            aria-label="Correction du nouveau terme"
+          />
+          <button type="submit">Ajouter</button>
+        </form>
       </div>
       <div id="advanced-options" class="options" v-show="advanced">
         <h3>Diagnostic</h3>
@@ -2461,6 +2577,11 @@ section {
 }
 .model-row button {
   justify-self: start;
+}
+.glossary-add {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
 }
 .badge {
   display: inline-block;
