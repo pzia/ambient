@@ -1244,3 +1244,45 @@ test("synchronisation Record/Live après action externe (#193)", async () => {
   await expect(recordButton).toHaveText("● Enregistrer", { timeout: 15000 });
   await browser.close();
 });
+
+test("légende : les aperçus restituent les styles des décorations (#201)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  // Crée une session avec des kinds de décorations variés
+  await page.getByRole("button", { name: /Nouvelle session/ }).click();
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText(
+    "! Note de réunion\n@Amelie : Bonjour #projet\nDu **gras** ici",
+  );
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await page.getByRole("button", { name: "Afficher la légende" }).click();
+  const panel = page.getByRole("dialog", { name: "Légende des décorations" });
+  await expect(panel).toBeVisible();
+  // Chaque aperçu visible applique un style non neutre (couleur ou fond)
+  const swatches = panel.locator(".legend-swatch");
+  await expect(swatches.first()).toBeVisible();
+  const count = await swatches.count();
+  expect(count).toBeGreaterThan(0);
+  for (let i = 0; i < count; i++) {
+    const style = await swatches.nth(i).evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { color: s.color, background: s.backgroundColor };
+    });
+    const neutral =
+      style.color === "rgb(0, 0, 0)" && style.background === "rgba(0, 0, 0, 0)";
+    expect(neutral).toBeFalsy();
+  }
+  // Les libellés texte restent présents (la couleur n'est pas le seul indice)
+  await expect(panel).toContainText("Locuteur (@nom : en début de ligne)");
+  await expect(panel).toContainText("Tag (#projet)");
+  await browser.close();
+});

@@ -2110,6 +2110,63 @@ select:focus-visible,
   border-radius: 4px;
   text-align: center;
 }
+/* #201 : styles globaux des décorations, partagés avec le baseTheme
+   CodeMirror (decorations.ts) via les MÊMES variables --ambient-*. Sans
+   ces règles, les aperçus de la légende (hors CodeMirror) sont neutres. */
+.ambient-annotation {
+  background: var(--ambient-annotation-bg);
+  border-left: 3px solid var(--ambient-annotation-border);
+}
+.ambient-tag {
+  color: var(--ambient-tag-color);
+}
+.ambient-speaker {
+  font-weight: 600;
+  color: var(--ambient-speaker-color);
+}
+.ambient-human {
+  background: var(--ambient-human-bg);
+}
+.ambient-partial {
+  background: var(--ambient-partial-bg);
+  text-decoration: underline dotted;
+}
+.ambient-consolidated {
+  color: var(--ambient-consolidated-color);
+}
+.ambient-upgrade {
+  background: var(--ambient-upgrade-bg);
+}
+.ambient-md-heading,
+.ambient-md-bold,
+.ambient-md-italic,
+.ambient-md-code,
+.ambient-md-bullet,
+.ambient-md-numbered,
+.ambient-md-link,
+.ambient-md-quote {
+  color: var(--ambient-md-color);
+}
+.ambient-md-heading {
+  font-weight: 700;
+}
+.ambient-md-bold {
+  font-weight: 600;
+}
+.ambient-md-italic {
+  font-style: italic;
+}
+.ambient-md-code {
+  font-family: monospace;
+  background: var(--ambient-code-bg, #f8f9fa);
+}
+.ambient-md-link {
+  text-decoration: underline;
+}
+.ambient-md-quote {
+  border-left: 2px solid var(--ambient-md-color);
+  padding-left: 8px;
+}
 .speakers-panel {
   width: 100%;
   margin-bottom: 10px;
