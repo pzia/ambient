@@ -342,3 +342,9 @@ def step(now: float, limit: int = 4) -> int:
                 )
                 executed += 1
     return executed
+
+
+# Enregistrement des handlers d'étapes par défaut (#180 phase 2 : export,
+# llm, stt). Import en bas de module pour éviter l'import circulaire :
+# pipeline_steps importe pipeline pour register_handler.
+from . import pipeline_steps as _pipeline_steps  # noqa: E402,F401

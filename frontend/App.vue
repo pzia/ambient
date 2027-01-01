@@ -54,7 +54,10 @@ const list = ref<any[]>([]),
   // #93 phase 2 : catalogue des modèles (installation explicite, activation).
   modelsCatalog = ref<any[]>([]),
   modelsError = ref(""),
-  installing = ref("");
+  installing = ref(""),
+  // #180 phase 3 : états du pipeline de la session courante.
+  pipelineSteps = ref<any[]>([]),
+  pipelineOpen = ref(false);
 const apiConnected = ref(false),
   sseConnected = ref(false),
   diagnosticsOpen = ref(false),
@@ -440,6 +443,7 @@ async function select(id: number) {
   view?.destroy();
   controller = new AbortController();
   doc.value = s;
+  await loadPipeline(); // #180 phase 3 : états du pipeline de la session
   rev = s.rev;
   shadow = s.body;
   pending = undefined;
@@ -656,6 +660,44 @@ async function toggleTarget() {
       : "Conversation fermée";
   } catch {
     message.value = "Action refusée";
+  }
+}
+// #180 phase 3 : états du pipeline de la session courante.
+async function loadPipeline() {
+  if (!doc.value) {
+    pipelineSteps.value = [];
+    return;
+  }
+  try {
+    pipelineSteps.value = await request(
+      "/sessions/" + doc.value.id + "/pipeline",
+    );
+  } catch {
+    pipelineSteps.value = [];
+  }
+}
+async function cancelPipelineStep(key: string) {
+  try {
+    await request(
+      "/sessions/" + doc.value.id + "/pipeline/" + key + "/cancel",
+      "POST",
+    );
+    await loadPipeline();
+    message.value = "Étape annulée";
+  } catch {
+    message.value = "Annulation refusée";
+  }
+}
+async function retryPipelineStep(key: string) {
+  try {
+    await request(
+      "/sessions/" + doc.value.id + "/pipeline/" + key + "/retry",
+      "POST",
+    );
+    await loadPipeline();
+    message.value = "Étape relancée";
+  } catch {
+    message.value = "Relance refusée";
   }
 }
 function toggleDecorations() {
@@ -1360,6 +1402,43 @@ onUnmounted(() => {
         >
           {{ doc.is_open ? "● Ouverte" : "○ Fermée" }}
         </button>
+        <button
+          class="pipeline-toggle"
+          aria-label="États du pipeline de la session"
+          :aria-expanded="pipelineOpen"
+          aria-controls="pipeline-panel"
+          @click="
+            pipelineOpen = !pipelineOpen;
+            loadPipeline();
+          "
+        >
+          ⛓ Pipeline
+          <span v-if="pipelineSteps.length" class="target-badge">{{
+            pipelineSteps.length
+          }}</span>
+        </button>
+        <div v-if="pipelineOpen" id="pipeline-panel" class="pipeline-panel">
+          <p v-if="!pipelineSteps.length">Aucun pipeline défini.</p>
+          <div v-for="s in pipelineSteps" :key="s.key" class="pipeline-row">
+            <b>{{ s.key }}</b>
+            <small>{{ s.kind }}</small>
+            <span class="pipeline-state" :data-state="s.state">{{
+              s.state
+            }}</span>
+            <button
+              v-if="['pending', 'retry', 'waiting'].includes(s.state)"
+              @click="cancelPipelineStep(s.key)"
+            >
+              Annuler
+            </button>
+            <button
+              v-if="['failed', 'cancelled', 'blocked'].includes(s.state)"
+              @click="retryPipelineStep(s.key)"
+            >
+              Relancer
+            </button>
+          </div>
+        </div>
         <button
           class="legend-button"
           aria-label="Afficher la légende"
@@ -2144,6 +2223,28 @@ section {
 }
 .target-toggle {
   font-variant-numeric: tabular-nums;
+}
+.pipeline-panel {
+  flex-basis: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.pipeline-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pipeline-state[data-state="completed"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.pipeline-state[data-state="failed"],
+.pipeline-state[data-state="stale"] {
+  font-weight: 600;
+  text-decoration: underline;
 }
 .provider-entry {
   display: grid;
