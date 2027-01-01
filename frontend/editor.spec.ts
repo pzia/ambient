@@ -1119,3 +1119,51 @@ test("pipeline : états des étapes visibles et actions (#180 phase 3)", async (
   await expect(page.getByText("Étape relancée")).toBeVisible();
   await browser.close();
 });
+
+test("diagnostics : deuxième clic replie, autre section change (#194)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const region = page.getByRole("region", { name: "Diagnostics détaillés" });
+  const connectivity = page.getByRole("button", { name: /API :/ });
+  const record = page.getByRole("button", { name: /Record :/ });
+  // 1er clic : ouvre la section connectivity
+  await connectivity.click();
+  await expect(region).toBeVisible();
+  await expect(page.locator("#diagnostic-connectivity")).toBeFocused();
+  await expect(connectivity).toHaveAttribute("aria-expanded", "true");
+  // 2e clic sur le MÊME bouton : replie et rend le focus au bouton
+  await connectivity.click();
+  await expect(region).toHaveCount(0);
+  await expect(connectivity).toBeFocused();
+  await expect(connectivity).toHaveAttribute("aria-expanded", "false");
+  // Clic sur une AUTRE section pendant ouverte : change de section
+  await connectivity.click();
+  await expect(region).toBeVisible();
+  await record.click();
+  await expect(region).toBeVisible();
+  await expect(page.locator("#diagnostic-record")).toBeFocused();
+  await expect(record).toHaveAttribute("aria-expanded", "true");
+  await expect(connectivity).toHaveAttribute("aria-expanded", "false");
+  // 2e clic sur record replie
+  await record.click();
+  await expect(region).toHaveCount(0);
+  await expect(record).toBeFocused();
+  // Parcours clavier : Entrée ouvre (le focus va dans le panneau), puis on
+  // revient au bouton pour la deuxième Entrée qui replie
+  await record.focus();
+  await page.keyboard.press("Enter");
+  await expect(region).toBeVisible();
+  await record.focus();
+  await page.keyboard.press("Enter");
+  await expect(region).toHaveCount(0);
+  await expect(record).toBeFocused();
+  await browser.close();
+});

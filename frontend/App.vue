@@ -853,6 +853,12 @@ const diagnosticTitle = computed(
   () => diagnosticTitles[diagnosticSection.value] ?? "Diagnostic",
 );
 async function openDiagnostic(section: string, event: MouseEvent) {
+  // #194 : le deuxième clic sur le bouton de la section ouverte replie le
+  // panneau ; un clic sur une autre section change de section sans replier.
+  if (diagnosticsOpen.value && diagnosticSection.value === section) {
+    await closeDiagnostic();
+    return;
+  }
   diagnosticTrigger = event.currentTarget as HTMLElement;
   diagnosticSection.value = section;
   diagnosticsOpen.value = true;
