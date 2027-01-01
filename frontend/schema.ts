@@ -77,6 +77,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analysis/patterns/{pattern_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Analysis Pattern
+         * @description Rejet d'un template : → rejected (inactif).
+         */
+        post: operations["reject_analysis_pattern_api_v1_analysis_patterns__pattern_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analysis/patterns/{pattern_id}/run": {
         parameters: {
             query?: never;
@@ -126,6 +146,26 @@ export interface paths {
         put?: never;
         /** Cancel Analysis Run */
         post: operations["cancel_analysis_run_api_v1_analysis_patterns__pattern_id__runs__sid__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analysis/patterns/{pattern_id}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Analysis Pattern
+         * @description Validation humaine explicite : proposed → validated (actif).
+         */
+        post: operations["validate_analysis_pattern_api_v1_analysis_patterns__pattern_id__validate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -540,6 +580,27 @@ export interface paths {
         get: operations["documents_api_v1_sessions__sid__documents_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sid}/documents/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Session Document
+         * @description Génère un document traçable depuis un template validé et un provider
+         *     consenti. Le transcript canonique n'est jamais modifié.
+         */
+        post: operations["generate_session_document_api_v1_sessions__sid__documents_generate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -997,6 +1058,12 @@ export interface components {
              * @default json
              */
             output_structure: string;
+            /**
+             * Status
+             * @default proposed
+             * @enum {string}
+             */
+            status: "proposed" | "validated" | "rejected";
             /**
              * Temperature
              * @default 0.2
@@ -1503,6 +1570,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** DocumentGenerateRequest */
+        DocumentGenerateRequest: {
+            /**
+             * Format
+             * @default txt
+             */
+            format: string;
+            /** Pattern Id */
+            pattern_id: string;
+            /**
+             * Provider
+             * @default
+             */
+            provider: string;
+        };
         /** DocumentVersion */
         DocumentVersion: {
             /** Kind */
@@ -1660,6 +1742,37 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "completed" | "rejected";
+        };
+        /**
+         * GeneratedDocument
+         * @description Document généré traçable (#31) : template validé, provider consenti,
+         *     snapshot d'entrée borné. Le brut (transcript canonique) reste disponible
+         *     hors ligne, jamais modifié.
+         */
+        GeneratedDocument: {
+            /** Created At */
+            created_at?: number;
+            /** Format */
+            format: string;
+            /** Input Sha256 */
+            input_sha256: string;
+            /** Model */
+            model: string;
+            /** Pattern Id */
+            pattern_id: string;
+            /** Pattern Version */
+            pattern_version: number;
+            /** Provider */
+            provider: string;
+            /** Sid */
+            sid: number;
+            /**
+             * Status
+             * @default proposed
+             */
+            status: string;
+            /** Text */
+            text: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -3005,6 +3118,82 @@ export interface operations {
             };
         };
     };
+    reject_analysis_pattern_api_v1_analysis_patterns__pattern_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pattern_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisPattern"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Accès refusé */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ressource introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Paramètres invalides */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     run_analysis_pattern_api_v1_analysis_patterns__pattern_id__run_post: {
         parameters: {
             query?: never;
@@ -3181,6 +3370,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": boolean;
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Accès refusé */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ressource introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Paramètres invalides */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    validate_analysis_pattern_api_v1_analysis_patterns__pattern_id__validate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pattern_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisPattern"];
                 };
             };
             /** @description Non authentifié */
@@ -5175,6 +5440,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentVersion"][];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Accès refusé */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ressource introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Paramètres invalides */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    generate_session_document_api_v1_sessions__sid__documents_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentGenerateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GeneratedDocument"];
                 };
             };
             /** @description Non authentifié */

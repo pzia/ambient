@@ -44,7 +44,9 @@ def test_pattern_crud_and_versioning():
     assert response.status_code == 200
     created = response.json()
     assert created["version"] == 1
-    assert created["active"] is True
+    # #31 : toute création est « proposed » et inactive, validation requise
+    assert created["active"] is False
+    assert created["status"] == "proposed"
 
     # Listing
     patterns = c.get("/api/v1/analysis/patterns").json()
@@ -55,13 +57,15 @@ def test_pattern_crud_and_versioning():
     got = c.get(f"/api/v1/analysis/patterns/{created['id']}").json()
     assert got["id"] == created["id"]
 
-    # Nouvelle version du même pattern (même id)
+    # Nouvelle version du même pattern (même id) : re-proposée, à re-valider
     response = c.post(
         "/api/v1/analysis/patterns",
         json=make_pattern(id=created["id"], instruction="Nouvelle consigne"),
     )
     assert response.status_code == 200
     assert response.json()["version"] == 2
+    assert response.json()["status"] == "proposed"
+    assert response.json()["active"] is False
     # La dernière version est celle listée
     patterns = c.get("/api/v1/analysis/patterns").json()
     assert len(patterns) == 1
@@ -69,14 +73,33 @@ def test_pattern_crud_and_versioning():
 
 
 def test_pattern_activation():
-    """Activation/désactivation d'un pattern."""
+    """#31 : validation humaine puis activation/désactivation d'un template."""
     c = client()
     created = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
-    response = c.put(f"/api/v1/analysis/patterns/{created['id']}/active", json={"active": False})
+    # Activation refusée sans validation humaine
+    response = c.put(
+        f"/api/v1/analysis/patterns/{created['id']}/active", json={"active": True}
+    )
+    assert response.status_code == 409
+    # Validation humaine explicite
+    response = c.post(f"/api/v1/analysis/patterns/{created['id']}/validate")
+    assert response.status_code == 200
+    assert response.json()["status"] == "validated"
+    assert response.json()["active"] is True
+    # Désactivation / réactivation après validation
+    response = c.put(
+        f"/api/v1/analysis/patterns/{created['id']}/active", json={"active": False}
+    )
     assert response.status_code == 200
     assert response.json()["active"] is False
-    response = c.put(f"/api/v1/analysis/patterns/{created['id']}/active", json={"active": True})
+    response = c.put(
+        f"/api/v1/analysis/patterns/{created['id']}/active", json={"active": True}
+    )
     assert response.json()["active"] is True
+    # Rejet → inactif
+    response = c.post(f"/api/v1/analysis/patterns/{created['id']}/reject")
+    assert response.json()["status"] == "rejected"
+    assert response.json()["active"] is False
 
 
 def test_pattern_not_found():
@@ -173,6 +196,7 @@ def test_analysis_run_enqueue_and_process(monkeypatch):
         )
     )
     pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    c.post(f"/api/v1/analysis/patterns/{pattern['id']}/validate")  # #31 : validation humaine
     with store.db(True) as d:
         sid = core.create(d, "Session")
         core.change(
@@ -213,6 +237,7 @@ def test_analysis_run_requires_consent():
     """#138 : sans consentement explicite, l'enqueue est refusé (403)."""
     c = client()
     pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    c.post(f"/api/v1/analysis/patterns/{pattern['id']}/validate")  # #31 : validation humaine
     with store.db(True) as d:
         sid = core.create(d, "Session")
         core.change(
@@ -241,6 +266,7 @@ def test_analysis_cancel_pending(monkeypatch):
         )
     )
     pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    c.post(f"/api/v1/analysis/patterns/{pattern['id']}/validate")  # #31 : validation humaine
     with store.db(True) as d:
         sid = core.create(d, "Session")
         core.change(
@@ -273,6 +299,7 @@ def test_analysis_stale_result_rejected(monkeypatch):
         )
     )
     pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    c.post(f"/api/v1/analysis/patterns/{pattern['id']}/validate")  # #31 : validation humaine
     with store.db(True) as d:
         sid = core.create(d, "Session")
         core.change(

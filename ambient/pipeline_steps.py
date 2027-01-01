@@ -71,11 +71,20 @@ def export_step(sid: int, step: PipelineStep) -> dict[str, Any]:
     with db() as d:
         session = core.session(d, sid)
         # Production finalisée : résultat de l'étape llm si elle existe,
-        # sinon le transcript canonique (consultation en lecture seule).
+        # sinon un document généré (#31), sinon le transcript canonique
+        # (consultation en lecture seule, jamais modifié).
         production = None
         for s in pipeline.pipeline_status(d, sid):
             if s.key == "llm" and s.state == "completed" and s.result:
                 production = s.result.get("result", {}).get("text")
+        if production is None:
+            row = d.execute(
+                "select value from documents where sid=? and kind='document'"
+                " order by rev desc limit 1",
+                (sid,),
+            ).fetchone()
+            if row:
+                production = json.loads(row[0]).get("text")
         if production is None:
             production = session["body"]
         content = production if isinstance(production, str) else json.dumps(production)
@@ -116,8 +125,8 @@ def llm_step(sid: int, step: PipelineStep) -> dict[str, Any]:
             pattern = analysis_mod.get_pattern(d, pattern_id)
         except KeyError:
             raise ValueError("LLM.TemplateInconnu: pattern invalide") from None
-        if not pattern.active:
-            raise ValueError("LLM.TemplateInactif")
+        if pattern.status != "validated" or not pattern.active:
+            raise ValueError("LLM.TemplateNonValide: validation humaine requise (#31)")
         c = settings(d)
         name = provider_name or c.usage_provider.get("summary", "")
         entry = providers.registry(c).get(name)

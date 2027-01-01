@@ -121,6 +121,8 @@ def configure_llm(monkeypatch):
                 name="résumé", instruction="Résume en français."
             ),
         )
+        # #31 : validation humaine requise avant usage
+        pattern = api_mod.analysis_mod.validate_pattern(d, pattern.id)
     return pattern
 
 

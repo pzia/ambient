@@ -775,6 +775,25 @@ def documents(sid: int) -> list[api_models.DocumentVersion]:
         )
 
 
+# --- #31 : génération d'un document depuis un template validé ---
+@app.post(
+    P + "/sessions/{sid}/documents/generate",
+    response_model=analysis_mod.GeneratedDocument,
+)
+def generate_session_document(
+    sid: int, req: analysis_mod.DocumentGenerateRequest
+) -> analysis_mod.GeneratedDocument:
+    """Génère un document traçable depuis un template validé et un provider
+    consenti. Le transcript canonique n'est jamais modifié."""
+    with db(True) as d:
+        try:
+            return analysis_mod.generate_document(d, sid, req)
+        except KeyError:
+            raise HTTPException(404) from None
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+
+
 @app.post(P + "/sessions/{sid}/stt/{aid}")
 def external(sid: int, aid: str) -> bool:
     with db(True) as d:
@@ -832,6 +851,35 @@ def set_analysis_pattern_active(
     with db(True) as d:
         try:
             return analysis_mod.set_pattern_active(d, pattern_id, req.active)
+        except KeyError:
+            raise HTTPException(404) from None
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+
+
+# --- #31 : validation humaine des templates avant activation ---
+@app.post(
+    P + "/analysis/patterns/{pattern_id}/validate",
+    response_model=analysis_mod.AnalysisPattern,
+)
+def validate_analysis_pattern(pattern_id: str) -> analysis_mod.AnalysisPattern:
+    """Validation humaine explicite : proposed → validated (actif)."""
+    with db(True) as d:
+        try:
+            return analysis_mod.validate_pattern(d, pattern_id)
+        except KeyError:
+            raise HTTPException(404) from None
+
+
+@app.post(
+    P + "/analysis/patterns/{pattern_id}/reject",
+    response_model=analysis_mod.AnalysisPattern,
+)
+def reject_analysis_pattern(pattern_id: str) -> analysis_mod.AnalysisPattern:
+    """Rejet d'un template : → rejected (inactif)."""
+    with db(True) as d:
+        try:
+            return analysis_mod.reject_pattern(d, pattern_id)
         except KeyError:
             raise HTTPException(404) from None
 
@@ -894,8 +942,9 @@ def run_analysis_pattern(
             pattern = analysis_mod.get_pattern(d, pattern_id)
         except KeyError:
             raise HTTPException(404) from None
-        if not pattern.active:
-            raise HTTPException(409, "Pattern inactif")
+        if pattern.status != "validated" or not pattern.active:
+            # #31 : seule une validation humaine active un template
+            raise HTTPException(409, "Template non validé (validation humaine requise)")
         if not d.execute("select 1 from sessions where id=?", (req.sid,)).fetchone():
             raise HTTPException(404)
         # Résout le provider : celui demandé par nom dans le registre, ou
