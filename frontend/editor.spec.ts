@@ -1470,3 +1470,61 @@ test("proposition de titre locale depuis le transcript (#187)", async () => {
     .toBe("Réunion produit");
   await browser.close();
 });
+
+test("glossaire local : ajout, modification, suppression (#94)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Réglages" }).click();
+  // Section Glossaire visible dans les réglages
+  await expect(page.getByRole("heading", { name: "Glossaire" })).toBeVisible();
+  const termInput = page.getByRole("textbox", {
+    name: "Nouveau terme du glossaire",
+  });
+  const replacementInput = page.getByRole("textbox", {
+    name: "Correction du nouveau terme",
+  });
+  // Ajout d'une entrée (Unicode/accents, #94)
+  await termInput.fill("Caféafé");
+  await replacementInput.fill("café accentué");
+  await page.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await expect(page.getByText("Terme ajouté au glossaire")).toBeVisible();
+  await expect(
+    page.locator(".glossary-row").filter({ hasText: "Caféafé" }),
+  ).toBeVisible();
+  // La liste est persistée côté API
+  const listed = await (
+    await page.request.get(url + "/api/v1/glossary", { headers: auth })
+  ).json();
+  expect(listed.entries.some((e: any) => e.term === "Caféafé")).toBe(true);
+  // Modification de la correction
+  const row = page.locator(".glossary-row").filter({ hasText: "Caféafé" });
+  await row.getByRole("button", { name: "Modifier" }).click();
+  await page
+    .getByRole("textbox", { name: "Correction en cours d’édition" })
+    .fill("correction modifiée");
+  // En mode édition le terme est dans la valeur de l'input : le row filtré
+  // par hasText ne matche plus, on utilise le bouton global unique.
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(page.getByText("Entrée du glossaire modifiée")).toBeVisible();
+  await expect(
+    page.locator(".glossary-row").filter({ hasText: "correction modifiée" }),
+  ).toBeVisible();
+  // Suppression
+  await page
+    .getByRole("button", { name: "Supprimer le terme Caféafé" })
+    .click();
+  await expect(page.getByText("Entrée du glossaire supprimée")).toBeVisible();
+  await expect(
+    page.locator(".glossary-row").filter({ hasText: "Caféafé" }),
+  ).toHaveCount(0);
+  await browser.close();
+});

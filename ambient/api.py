@@ -13,7 +13,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
 from . import analysis as analysis_mod
-from . import api_models, archive, audio, core, model_catalog, observability, providers
+from . import (
+    api_models,
+    archive,
+    audio,
+    core,
+    glossary,
+    model_catalog,
+    observability,
+    providers,
+)
 from . import pipeline as pipeline_mod
 from .access import authorize
 from .config import Settings, STTProfile
@@ -669,6 +678,58 @@ def suggest_session_title(sid: int) -> api_models.SessionTitleSuggestResponse:
         return api_models.SessionTitleSuggestResponse(
             id=sid, title=core.suggest_title(s["body"] or "")
         )
+
+
+# --- #94 phase 1 : glossaire local (table runtime, aucun changement de schéma) ---
+class GlossaryEntryRequest(BaseModel):
+    term: str
+    replacement: str = ""
+
+
+@app.get(P + "/glossary")
+def glossary_list() -> api_models.GlossaryListResponse:
+    """#94 : liste locale des entrées du glossaire."""
+    with db() as d:
+        return api_models.GlossaryListResponse(
+            entries=[api_models.GlossaryEntryResponse(**e) for e in glossary.list_entries(d)]
+        )
+
+
+@app.post(P + "/glossary")
+def glossary_add(req: GlossaryEntryRequest) -> api_models.GlossaryEntryResponse:
+    """#94 : ajoute une entrée validée (terme + correction optionnelle)."""
+    with db(True) as d:
+        try:
+            entry = glossary.add_entry(d, req.term, req.replacement)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return api_models.GlossaryEntryResponse(**entry)
+
+
+@app.put(P + "/glossary/{entry_id}")
+def glossary_update(
+    entry_id: int, req: GlossaryEntryRequest
+) -> api_models.GlossaryEntryResponse:
+    """#94 : modifie une entrée existante."""
+    with db(True) as d:
+        try:
+            entry = glossary.update_entry(d, entry_id, req.term, req.replacement)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        except KeyError:
+            raise HTTPException(404, "Entrée introuvable") from None
+        return api_models.GlossaryEntryResponse(**entry)
+
+
+@app.delete(P + "/glossary/{entry_id}")
+def glossary_delete(entry_id: int) -> bool:
+    """#94 : supprime une entrée existante."""
+    with db(True) as d:
+        try:
+            glossary.delete_entry(d, entry_id)
+        except KeyError:
+            raise HTTPException(404, "Entrée introuvable") from None
+        return True
 
 
 # --- #115 phase 1 : état ouvert/fermé de la cible d'acquisition ---
