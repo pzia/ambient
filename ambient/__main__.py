@@ -1,17 +1,14 @@
-import hashlib
 import json
 import os
 import signal
-import sqlite3
 import subprocess as sp
 import sys
 import threading
 import time
 import webbrowser
-import zipfile
 
 from . import access
-from .store import init, root
+from .store import init
 
 units = ["ambient-api.service", "ambient-core.service"]
 
@@ -105,28 +102,35 @@ def main():
         audio.capture()
         return
     if cmd == "backup":
-        with (
-            sqlite3.connect(root() / "hot/db") as d,
-            zipfile.ZipFile(args[0], "x", zipfile.ZIP_DEFLATED) as z,
-        ):
-            with sqlite3.connect(":memory:") as target:
-                d.backup(target)
-                target.execute(
-                    """update config set value=json_set(value,'$.record',json('false'),'$.allow_summary',json('false'),'$.allow_stt',json('false'))"""
-                )
-                target.commit()
-                data = target.serialize()
-                z.writestr("database", data)
-                z.writestr("sha256", hashlib.sha256(data).hexdigest())
+        from . import backup
+
+        if not args:
+            sys.exit("Usage : ambient backup <chemin.zip>")
+        manifest = backup.create_backup(args[0])
+        print(
+            json.dumps(
+                {
+                    "backup": args[0],
+                    "version": manifest["version"],
+                    "categories": manifest["categories"],
+                    "counts": manifest["counts"],
+                },
+                ensure_ascii=False,
+            )
+        )
         return
     if cmd == "restore":
-        with zipfile.ZipFile(args[0]) as z:
-            data = z.read("database")
-            if hashlib.sha256(data).hexdigest() != z.read("sha256").decode():
-                raise ValueError
-            (root() / "hot").mkdir(parents=True, exist_ok=True)
-            with (root() / "hot/db").open("xb") as f:
-                f.write(data)
+        from . import backup
+
+        if not args:
+            sys.exit("Usage : ambient restore <chemin.zip>")
+        manifest = backup.restore_backup(args[0])
+        print(
+            json.dumps(
+                {"restored": args[0], "counts": manifest["counts"]},
+                ensure_ascii=False,
+            )
+        )
         return
     if cmd == "doctor":
         from .diagnostics import doctor
