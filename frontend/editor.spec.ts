@@ -1206,3 +1206,41 @@ test("diagnostics : copier le diagnostic dans le presse-papiers (#203)", async (
   ).toBeVisible();
   await browser.close();
 });
+
+test("synchronisation Record/Live après action externe (#193)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  // État initial : Record arrêté, Live actif
+  const recordButton = page.getByRole("button", {
+    name: /enregistrement/i,
+  });
+  await expect(recordButton).toHaveText("● Enregistrer");
+  const liveCheckbox = page.getByRole("checkbox", { name: "Transcription" });
+  await expect(liveCheckbox).toBeChecked();
+  // Action EXTERNE (simule GNOME/CLI/autre UI) : active Record via l'API
+  await page.request.put(url + "/api/v1/capture/record", {
+    headers: auth,
+    data: { enabled: true },
+  });
+  // Convergence automatique sans rechargement (polling 4 s)
+  await expect(recordButton).toHaveText("■ Suspendre", { timeout: 15000 });
+  // Action externe : désactive Live
+  await page.request.put(url + "/api/v1/capture/live", {
+    headers: auth,
+    data: { enabled: false },
+  });
+  await expect(liveCheckbox).not.toBeChecked({ timeout: 15000 });
+  // L'action locale reste fonctionnel : le bouton bascule à nouveau
+  await recordButton.click();
+  await expect(recordButton).toHaveText("● Enregistrer", { timeout: 15000 });
+  await browser.close();
+});
