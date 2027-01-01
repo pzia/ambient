@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
 from . import analysis as analysis_mod
-from . import api_models, archive, audio, core, observability, providers
+from . import api_models, archive, audio, core, model_catalog, observability, providers
 from .access import authorize
 from .config import Settings, STTProfile
 from .diagnostics import doctor
@@ -198,6 +198,49 @@ def configure(c: Settings) -> Settings:
     with db(True) as d:
         d.execute("update config set value=?", (c.model_dump_json(),))
     return c
+
+
+# #93 : catalogue des modèles STT, installation explicite et activation.
+@app.get(P + "/models", response_model=list[model_catalog.ModelStatus])
+def list_models() -> list[model_catalog.ModelStatus]:
+    with db() as d:
+        return model_catalog.list_models(d)
+
+
+@app.post(
+    P + "/models/{profile}/install",
+    response_model=model_catalog.ModelInstallResponse,
+)
+def install_model(profile: str) -> model_catalog.ModelInstallResponse:
+    """#93 : installation sur action explicite, checksum vérifié, atomique.
+
+    Exécuté HORS transaction (téléchargement réseau + filesystem).
+    """
+    if profile not in model_catalog.CATALOG:
+        raise HTTPException(404)
+    if profile not in model_catalog.INSTALLABLE:
+        raise HTTPException(409, "Installation par téléchargement non disponible")
+    try:
+        return model_catalog.install_model(profile)
+    except model_catalog.ModelInstallError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@app.put(
+    P + "/models/{profile}/active",
+    response_model=model_catalog.ModelStatus,
+)
+def set_model_active(
+    profile: str, req: model_catalog.ProfileActiveRequest
+) -> model_catalog.ModelStatus:
+    """#93 : active/désactive un profil dans Settings.profiles (aucune installation)."""
+    if profile not in model_catalog.CATALOG:
+        raise HTTPException(404)
+    try:
+        with db(True) as d:
+            return model_catalog.set_profile_active(d, profile, req.active)
+    except model_catalog.ModelInstallError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 class CaptureToggle(BaseModel):
