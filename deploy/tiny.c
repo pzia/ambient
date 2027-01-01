@@ -9,7 +9,9 @@ int main(int argc, char **argv) {
     tinyasr_models *model = tinyasr_load_file(argv[1], argv[2], err, sizeof(err));
     if (!model) return 2;
     tinyasr_set_threads(model, atoi(argv[3]));
-    tinyasr_session *session = tinyasr_session_new(model, "fr", NULL, 4, 0, err, sizeof(err));
+    const char *option = getenv("AMBIENT_TINY_BEAM");
+    unsigned beam = option && option[0] == '1' && !option[1] ? 1 : 4;
+    tinyasr_session *session = tinyasr_session_new(model, "fr", NULL, beam, 0, err, sizeof(err));
     if (!session) return 3;
     int16_t input[3200];
     float pcm[3200];

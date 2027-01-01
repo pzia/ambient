@@ -78,7 +78,7 @@ CATALOG: dict[str, ModelSpec] = {
         profile="tiny",
         label="TinyASR FR-DE INT4",
         licence="Apache-2.0 (modèle), VAD Silero MIT",
-        source="dkaraush/tinyasr @ c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+        source="dkaraush/tinyasr @ 82df8aaa266baacd80f54f80459028dd24e55b31",
         role="Défaut local, toujours disponible après installation initiale.",
         note="Exception CLI : construction depuis les sources (deploy/tiny.sh, toolchain Rust).",
     ),

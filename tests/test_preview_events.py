@@ -162,3 +162,63 @@ def test_preview_timeout_is_structured(tiny, monkeypatch, capfd):
     assert timeouts and timeouts[0]["error_code"] == "PREVIEW.TIMEOUT"
     preview.close()
 
+
+def test_deadline_is_per_exchange(tiny, monkeypatch, capfd):
+    monkeypatch.setattr(live, "PREVIEW_TIMEOUT", 0.6)
+    monkeypatch.setenv("PREVIEW_TEST", "ok")
+    preview = live.Preview(start=time.time())
+    try:
+        for i in range(8):
+            preview.feed(SPEECH)
+            assert wait_for(lambda i=i: len(preview.previous.split()) == i + 1)
+            time.sleep(0.1)
+    finally:
+        preview.close()
+    assert wait_for(lambda: not preview.started)
+    assert not any(e["event"] == "PREVIEW.TIMEOUT" for e in read_events(capfd))
+
+
+def test_hung_write_and_stop(tiny, monkeypatch, capfd):
+    monkeypatch.setattr(live, "PREVIEW_TIMEOUT", 0.5)
+    monkeypatch.setenv("PREVIEW_TEST", "slow")
+    preview = live.Preview(start=time.time())
+    preview.feed(SPEECH * 2000)
+    assert wait_for(lambda: preview.restarted)
+    preview.close()
+    assert wait_for(lambda: not preview.started)
+    events = read_events(capfd)
+    assert sum(e["event"] == "PREVIEW.TIMEOUT" for e in events) == 1
+    assert not any(e["event"] == "PREVIEW.ERROR" for e in events)
+
+
+def test_replay_does_not_duplicate_prefix(tiny, monkeypatch, capfd):
+    cli = tiny / "tiny"
+    cli.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys, time
+marker = Path(__file__).with_suffix('.marker')
+for index in range(2):
+    sys.stdin.buffer.read(1280)
+    if index == 1 and not marker.exists():
+        marker.touch()
+        time.sleep(20)
+    print('[{"type":"commit","words":[{"text":"mot"}]}]', flush=True)
+""")
+    digest = hashlib.sha256(cli.read_bytes()).hexdigest()
+    (tiny / "tiny.sha256").write_text(f"{digest}  tiny\n")
+    monkeypatch.setattr(live, "PREVIEW_TIMEOUT", 0.75)
+    preview = live.Preview(start=time.time())
+    try:
+        preview.feed(SPEECH)
+        preview.feed(SPEECH)
+        assert wait_for(lambda: preview.previous == "mot mot")
+        assert preview.restarted
+        with store.db() as d:
+            row = d.execute("select body,rev from sessions").fetchone()
+            assert tuple(row) == ("mot mot", 2)
+    finally:
+        preview.close()
+    assert wait_for(lambda: not preview.started)
+    events = read_events(capfd)
+    assert sum(e["event"] == "PREVIEW.TIMEOUT" for e in events) == 1
+    assert not any(e["event"] == "PREVIEW.ERROR" for e in events)

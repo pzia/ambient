@@ -199,3 +199,17 @@ def test_extract_rejects_invalid_zip(tmp_path):
 def test_download_url_scheme_validation_direct(tmp_path):
     with pytest.raises(bench.BenchError, match="URL de corpus non supportée"):
         bench._download_archive("ftp://example.test/corpus.zip", tmp_path / "c.zip")
+
+
+def test_rejected_nonempty_is_scored_separately(monkeypatch):
+    def truncated(job, threads):
+        raise bench.jobs.EmptyTranscript(
+            [{"type": "commit", "words": [{"text": "test"}]}],
+            "TINY.INCOMPLETE_TRANSCRIPT",
+        )
+
+    monkeypatch.setattr(bench.jobs, "available", lambda *a: True)
+    monkeypatch.setattr(bench.jobs, "infer", truncated)
+    segments = bench.run_bench(["tiny"])["profiles"][0]["segments"]
+    assert all(s["quality_code"] == "TINY.INCOMPLETE_TRANSCRIPT" for s in segments)
+    assert not any(s["empty_on_speech"] for s in segments)

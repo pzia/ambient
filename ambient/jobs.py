@@ -14,10 +14,19 @@ from pathlib import Path
 
 import psutil
 
-from . import crisp_server, latency, nano_group, observability, parakeet, resources
+from . import (
+    crisp_server,
+    latency,
+    nano_group,
+    observability,
+    parakeet,
+    resources,
+    tiny_quality,
+)
 from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings
+from .timeline import get_reference
 
 HASH = {
     "fr-de.tzf": "18d414e8063fc51930fde88790432d1072043f8a23962c494371471d3cdbb4dc",
@@ -217,11 +226,9 @@ DECODER_NOISE_RMS = 12.0  # très faible bruit de fond au signal du décodeur
 def add_decoder_noise(pcm: bytes, rms: float = DECODER_NOISE_RMS) -> bytes:
     """Ajoute un très faible bruit gaussien au PCM envoyé à TinyASR.
 
-    Contournement tinyasr #107 (#48) : le VAD Silero a besoin d'un signal non
-    trivial pour initialiser son état. Le silence numérique pur (zéros) ne
-    lui donne rien à analyser et la transcription reste vide sur parole
-    continue. Le bruit est ajouté à la volée, les assets stockés restent
-    intacts. Seed fixe pour un comportement déterministe.
+    Variante historique (#48), réservée au deuxième essai. Son effet sur
+    Silero reste à mesurer. La graine fixe permet des comparaisons appariées.
+    Les assets et le signal du contrôle de couverture restent intacts.
     """
     if rms <= 0:
         return pcm
@@ -235,15 +242,23 @@ def add_decoder_noise(pcm: bytes, rms: float = DECODER_NOISE_RMS) -> bytes:
 
 
 class EmptyTranscript(ValueError):
-    """Finale Tiny vide sur un extrait qui contient de la parole (#76).
+    """Finale Tiny vide ou suspecte, non publiable (#76, #227).
 
     Porte les événements partiels pour que l'appelant les préserve.
     """
 
+    @property
+    def hypothesis(self) -> str:
+        """Raw committed words for scoring only, never promote a partial."""
+        return " ".join(
+            w["text"] for e in self.events if e.get("type") == "commit" for w in e["words"]
+        )
+
     code = "TINY.EMPTY_TRANSCRIPT"
 
-    def __init__(self, events):
-        super().__init__("TINY.EMPTY_TRANSCRIPT")
+    def __init__(self, events, code="TINY.EMPTY_TRANSCRIPT"):
+        self.code = code
+        super().__init__(code)
         self.events = events
 
 
@@ -400,74 +415,21 @@ def _infer_crisp_server(j, audio: Path, profile: str, threads: int):
     return text, events
 
 
-def infer(j, threads):
-    m = root() / "models"
+def _run_decoder(j, cmd, env, inp, output, deadline):
     profile = j["profile"]
-    if not available(profile, True):
-        raise ValueError
-    audio = root() / "hot" / j["asset"]
-    if hashlib.sha256(audio.read_bytes()).hexdigest() != j["sha"]:
-        raise ValueError
-    if profile == "parakeet":
-        return _infer_parakeet(j, audio, threads)
-    if profile in ("nano", "2b", "small", "turbo"):
-        with db() as d:
-            use_server = settings(d).crisp_server
-        if use_server:
-            return _infer_crisp_server(j, audio, profile, threads)
     tiny = profile == "tiny"
-    env = None
-    nano_options = []
-    if profile == "nano":
-        with db() as d:
-            mode = settings(d).nano_mode
-        nano_options = ["--transcript-mode", mode]
-        # CrispASR also uses OpenBLAS, which otherwise creates its own pool.
-        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS=str(threads))
     # Hashing a large file may have taken seconds. Recheck before spawn.
     if should_yield(j):
-        return None
+        return False
     reserved_bytes = resources.reservation_bytes(profile)
     reservation = resources.acquire(profile, reserved_bytes)
     if reservation is None:
-        return None
+        return False
     stack = ExitStack()
     stack.callback(resources.release, reservation)
-    with (
-        stack,
-        tempfile.TemporaryDirectory() as tmp,
-        tempfile.TemporaryFile() as output,
-        audio.open("rb") as f,
-    ):
-        if tiny:
-            with wave.open(f, "rb") as wav:
-                pcm = wav.readframes(wav.getnframes())
-            pcm = add_decoder_noise(pcm)
-            inp = tempfile.TemporaryFile()
-            inp.write(pcm)
-            inp.seek(0)
-            cmd = [m / "tiny", m / "fr-de.tzf", m / "silero_vad.onnx", str(threads)]
-        else:
-            inp = tempfile.TemporaryFile()
-            whisper = profile in ("small", "turbo")
-            cmd = [
-                m / "crispasr",
-                "-m",
-                m / model_file(profile),
-                "-l",
-                "fr",
-                "-t",
-                str(threads),
-                "-f",
-                audio,
-                "-otxt",
-                # Les modèles Whisper (.bin) ne produisent que du texte (#98).
-                *([] if whisper else ["-ojf" if profile == "nano" else "-oj"]),
-                *nano_options,
-                "-of",
-                tmp + "/out",
-                "--no-gpu",
-            ]
+    with stack:
+        if time.monotonic() > deadline:
+            raise TinyTimeout
         try:
             proc = sp.Popen(
                 [
@@ -489,40 +451,123 @@ def infer(j, threads):
             # Binaire absent ou non exécutable (#137) : code stable, sans
             # journaliser str(exc) qui peut contenir un chemin privé.
             raise TinySpawnError from e
-        with (inp, proc as p,):
+        with proc as p:
             resources.attach(reservation, p)
-            deadline = time.monotonic() + 180
             try:
                 while p.poll() is None:
                     time.sleep(0.15 if tiny else 0.6)
                     if time.monotonic() > deadline:
                         raise TinyTimeout
                     if should_yield(j):
-                        return None
+                        return False
                 if p.returncode:
                     raise TinyNativeExit(p.returncode)
             finally:
                 if p.poll() is None:
                     p.kill()
-        if tiny:
+    return True
+
+
+def _infer_tiny(j, audio, cmd, deadline):
+    with wave.open(str(audio), "rb") as wav:
+        pcm = wav.readframes(wav.getnframes())
+    # Only acoustic failures advance the decode strategy.
+    history = json.loads(j["events"] or "[]") if "events" in j.keys() else []
+    prior = [e["events"] for e in history if e.get("type") == "tiny_attempt"]
+    if history:
+        prior.append([e for e in history if e.get("type") != "tiny_attempt"])
+    plan = tiny_quality.PLANS[min(len(prior), len(tiny_quality.PLANS) - 1)]
+    env = dict(os.environ, AMBIENT_TINY_BEAM=str(plan.beam))
+    with db() as d:
+        lead = get_reference(d, j["asset"]).lead_in_samples
+    sections = tiny_quality.sections(pcm, lead) if plan.prefix else [(0, len(pcm) // 2)]
+    events: list[dict] = []
+    for start, end in sections:
+        with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as output:
+            chunk = pcm[start * 2:end * 2]
+            inp.write(bytes(plan.prefix * 2))
+            inp.write(add_decoder_noise(chunk) if plan.noise else chunk)
+            inp.seek(0)
+            if not _run_decoder(j, cmd, env, inp, output, deadline):
+                return None
             output.seek(0)
             try:
-                events = [
-                    event for line in output for event in json.loads(line)
-                ]
-            except json.JSONDecodeError as e:
+                batch = [event for line in output for event in json.loads(line)]
+                tiny_quality.adjust_times(batch, plan.prefix, end - start, start)
+            except (ValueError, KeyError, TypeError, AttributeError) as e:
                 raise TinyInvalidJson from e
-            text = " ".join(
-                w["text"] for e in events if e["type"] == "commit" for w in e["words"]
-            )
-            if not text.strip() and _has_speech(pcm):
-                # Finale vide alors que l'extrait contient de la parole (#76) :
-                # ne pas valider comme un succès. Les partiels sont portés par
-                # l'exception pour être préservés ; la reprise est bornée par
-                # le compteur tries de step(). Un extrait réellement silencieux
-                # (_has_speech faux) reste une finale vide valide.
-                raise EmptyTranscript(events)
-            return text, events
+            if start:
+                events.append({"type": "tiny_section", "offset_samples": start})
+            events.extend(batch)
+    try:
+        text = " ".join(
+            w["text"] for e in events if e["type"] == "commit" for w in e["words"]
+        )
+        code = tiny_quality.classify(pcm, lead, events, prior)
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise TinyInvalidJson from e
+    # Keep rejected hypotheses separate from the winning commits.
+    events.extend({"type": "tiny_attempt", "events": old} for old in prior)
+    if code:
+        events.append({"type": "tiny_quality", "code": code, "beam": plan.beam,
+                       "noise": plan.noise, "prefix_samples": plan.prefix})
+        raise EmptyTranscript(events, code)
+    return text, events
+
+
+def infer(j, threads):
+    m = root() / "models"
+    profile = j["profile"]
+    if not available(profile, True):
+        raise ValueError
+    audio = root() / "hot" / j["asset"]
+    if hashlib.sha256(audio.read_bytes()).hexdigest() != j["sha"]:
+        raise ValueError
+    if profile == "parakeet":
+        return _infer_parakeet(j, audio, threads)
+    if profile in ("nano", "2b", "small", "turbo"):
+        with db() as d:
+            use_server = settings(d).crisp_server
+        if use_server:
+            return _infer_crisp_server(j, audio, profile, threads)
+    deadline = time.monotonic() + 180
+    if profile == "tiny":
+        cmd = [m / "tiny", m / "fr-de.tzf", m / "silero_vad.onnx", str(threads)]
+        return _infer_tiny(j, audio, cmd, deadline)
+    env = None
+    nano_options = []
+    if profile == "nano":
+        with db() as d:
+            mode = settings(d).nano_mode
+        nano_options = ["--transcript-mode", mode]
+        # CrispASR also uses OpenBLAS, which otherwise creates its own pool.
+        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS=str(threads))
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        tempfile.TemporaryFile() as output,
+        tempfile.TemporaryFile() as inp,
+    ):
+        whisper = profile in ("small", "turbo")
+        cmd = [
+            m / "crispasr",
+            "-m",
+            m / model_file(profile),
+            "-l",
+            "fr",
+            "-t",
+            str(threads),
+            "-f",
+            audio,
+            "-otxt",
+            # Les modèles Whisper (.bin) ne produisent que du texte (#98).
+            *([] if whisper else ["-ojf" if profile == "nano" else "-oj"]),
+            *nano_options,
+            "-of",
+            tmp + "/out",
+            "--no-gpu",
+        ]
+        if not _run_decoder(j, cmd, env, inp, output, deadline):
+            return None
         text = Path(tmp + "/out.txt").read_text().strip()
         if profile in ("small", "turbo"):
             # Whisper (.bin) : texte seul, pas d.events word-level (#98).
@@ -688,12 +733,13 @@ def step():
                 ).fetchone()
                 attempt = row["tries"]
                 failed = row["state"] == "failed"
-                _record_error(d, EmptyTranscript.code, attempt, j["profile"], j["id"])
+                _record_error(d, err.code, attempt, j["profile"], j["id"])
+            retry_event = "JOB.EMPTY_TRANSCRIPT" if err.code == EmptyTranscript.code else "JOB.INCOMPLETE"
             observability.log_event(
-                "JOB.FAILED" if failed else "JOB.EMPTY_TRANSCRIPT",
+                "JOB.FAILED" if failed else retry_event,
                 level="warning",
                 component="jobs",
-                error_code=EmptyTranscript.code,
+                error_code=err.code,
                 ids={"job": j["id"], "asset": j["asset"], "profile": j["profile"]},
                 attempt=attempt,
             )
@@ -784,7 +830,7 @@ def reprocess(asset: str, profile: str) -> int:
             prev = d.execute(
                 "select result,events from jobs where id=?", (existing["id"],)
             ).fetchone()
-            if prev and prev["result"] is not None:
+            if prev and (prev["result"] is not None or prev["events"]):
                 d.execute(
                     "insert into job_versions(job_id,asset,profile,result,events,created) values(?,?,?,?,?,?)",
                     (

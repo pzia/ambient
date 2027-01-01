@@ -46,6 +46,7 @@ def main():
             audio.decode(f)
         for p in profiles:
             texts = []
+            rejected: list[str] = []
             start = time.monotonic()
             with store.db() as d:
                 if p == "turbo":
@@ -90,10 +91,10 @@ def main():
                     continue
                 try:
                     result = jobs.infer(j, 2)
-                except jobs.EmptyTranscript:
-                    # Finale vide sur parole (#76) : compte comme clip vide,
-                    # ne fait pas planter le smoke.
-                    result = ("", [])
+                except jobs.EmptyTranscript as exc:
+                    rejected.append(exc.code)
+                    texts.append(exc.hypothesis)
+                    continue
                 if result is None:
                     sys.exit("Préemption")
                 with store.db(True) as d:
@@ -107,6 +108,7 @@ def main():
                     dict(
                         profile=p,
                         clips=len(texts),
+                        rejected=rejected,
                         empty_clips=sum(not t.strip() for t in texts),
                         recognized_words=len(hyp.split()),
                         wer=errors(ref.split(), hyp.split()) if ref else None,
