@@ -14,10 +14,11 @@ from pathlib import Path
 
 import psutil
 
-from . import crisp_server, latency, nano_group, observability, parakeet, resources
+from . import crisp_server, latency, nano_group, observability, parakeet, resources, tiny_quality
 from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings
+from .timeline import get_reference
 
 HASH = {
     "fr-de.tzf": "18d414e8063fc51930fde88790432d1072043f8a23962c494371471d3cdbb4dc",
@@ -242,8 +243,9 @@ class EmptyTranscript(ValueError):
 
     code = "TINY.EMPTY_TRANSCRIPT"
 
-    def __init__(self, events):
-        super().__init__("TINY.EMPTY_TRANSCRIPT")
+    def __init__(self, events, code="TINY.EMPTY_TRANSCRIPT"):
+        self.code = code
+        super().__init__(code)
         self.events = events
 
 
@@ -442,9 +444,19 @@ def infer(j, threads):
         if tiny:
             with wave.open(f, "rb") as wav:
                 pcm = wav.readframes(wav.getnframes())
-            pcm = add_decoder_noise(pcm)
+            # Only acoustic failures advance the decode strategy. Technical
+            # retries keep the same plan. Older binaries ignore the beam hint.
+            history = json.loads(j["events"] or "[]") if "events" in j.keys() else []
+            prior = [e["events"] for e in history if e.get("type") == "tiny_attempt"]
+            if history:
+                prior.append([e for e in history if e.get("type") != "tiny_attempt"])
+            plan = tiny_quality.PLANS[min(len(prior), 2)]
+            env = dict(os.environ, AMBIENT_TINY_BEAM=str(plan.beam))
+            with db() as d:
+                lead = get_reference(d, j["asset"]).lead_in_samples
             inp = tempfile.TemporaryFile()
-            inp.write(pcm)
+            inp.write(bytes(plan.prefix * 2))
+            inp.write(add_decoder_noise(pcm) if plan.noise else pcm)
             inp.seek(0)
             cmd = [m / "tiny", m / "fr-de.tzf", m / "silero_vad.onnx", str(threads)]
         else:
@@ -510,18 +522,20 @@ def infer(j, threads):
                 events = [
                     event for line in output for event in json.loads(line)
                 ]
-            except json.JSONDecodeError as e:
+                tiny_quality.adjust_times(events, plan.prefix, len(pcm) // 2)
+                text = " ".join(
+                    w["text"] for e in events if e["type"] == "commit" for w in e["words"]
+                )
+                code = tiny_quality.classify(pcm, lead, events, prior)
+            except (ValueError, KeyError, TypeError, AttributeError) as e:
                 raise TinyInvalidJson from e
-            text = " ".join(
-                w["text"] for e in events if e["type"] == "commit" for w in e["words"]
-            )
-            if not text.strip() and _has_speech(pcm):
-                # Finale vide alors que l'extrait contient de la parole (#76) :
-                # ne pas valider comme un succès. Les partiels sont portés par
-                # l'exception pour être préservés ; la reprise est bornée par
-                # le compteur tries de step(). Un extrait réellement silencieux
-                # (_has_speech faux) reste une finale vide valide.
-                raise EmptyTranscript(events)
+            # Keep raw failed hypotheses for diagnostics without exposing
+            # their words as commits of the winning pass.
+            events.extend({"type": "tiny_attempt", "events": old} for old in prior)
+            if code:
+                events.append({"type": "tiny_quality", "code": code, "beam": plan.beam,
+                               "noise": plan.noise, "prefix_samples": plan.prefix})
+                raise EmptyTranscript(events, code)
             return text, events
         text = Path(tmp + "/out.txt").read_text().strip()
         if profile in ("small", "turbo"):
@@ -688,12 +702,12 @@ def step():
                 ).fetchone()
                 attempt = row["tries"]
                 failed = row["state"] == "failed"
-                _record_error(d, EmptyTranscript.code, attempt, j["profile"], j["id"])
+                _record_error(d, err.code, attempt, j["profile"], j["id"])
             observability.log_event(
-                "JOB.FAILED" if failed else "JOB.EMPTY_TRANSCRIPT",
+                "JOB.FAILED" if failed else ("JOB.EMPTY_TRANSCRIPT" if err.code == EmptyTranscript.code else "JOB.INCOMPLETE"),
                 level="warning",
                 component="jobs",
-                error_code=EmptyTranscript.code,
+                error_code=err.code,
                 ids={"job": j["id"], "asset": j["asset"], "profile": j["profile"]},
                 attempt=attempt,
             )
@@ -784,7 +798,7 @@ def reprocess(asset: str, profile: str) -> int:
             prev = d.execute(
                 "select result,events from jobs where id=?", (existing["id"],)
             ).fetchone()
-            if prev and prev["result"] is not None:
+            if prev and (prev["result"] is not None or prev["events"]):
                 d.execute(
                     "insert into job_versions(job_id,asset,profile,result,events,created) values(?,?,?,?,?,?)",
                     (

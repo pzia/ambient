@@ -1,9 +1,12 @@
 """Best-effort streaming preview. Durable jobs replay the final VAD clip independently."""
 
 import json
+import os
 import queue
+import select
 import subprocess
 import threading
+import time
 import uuid
 from contextlib import ExitStack
 
@@ -57,6 +60,46 @@ def update_words(committed, events):
     return " ".join(committed + pending).strip()
 
 
+def exchange(p, frame: bytes, closed: threading.Event) -> list | None:
+    """One bounded pipe round trip. A healthy session can outlive the deadline."""
+    end = time.monotonic() + PREVIEW_TIMEOUT
+    poll = select.poll()
+
+    def ready():
+        while not closed.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            if poll.poll(min(100, max(1, int(left * 1000)))):
+                return not closed.is_set()
+        return False
+
+    src, dst = p.stdin.fileno(), p.stdout.fileno()
+    os.set_blocking(src, False)
+    poll.register(src, select.POLLOUT)
+    data = memoryview(frame)
+    while data:
+        if not ready():
+            return None
+        data = data[os.write(src, data):]
+    poll.unregister(src)
+    poll.register(dst, select.POLLIN)
+    line = bytearray()
+    while ready():
+        block = os.read(dst, 65536)
+        if not block:
+            raise BrokenPipeError
+        line.extend(block)
+        if len(line) > 1024 * 1024:
+            raise ValueError
+        if b"\n" in block:
+            events = json.loads(line)
+            if not isinstance(events, list):
+                raise ValueError
+            return events
+    return None
+
+
 class Preview:
     def __init__(self, start, first_tick=None):
         self.first_tick = first_tick
@@ -66,6 +109,10 @@ class Preview:
         self.start = start
         self.started = False
         self._lock = threading.Lock()
+        self.history: list[bytes] = []
+        self.restarted = False
+        self.sid = None
+        self.previous = ""
         self.try_start()
 
     def try_start(self):
@@ -95,46 +142,11 @@ class Preview:
 
     def process(self):
         try:
-            with db() as d:
-                c = settings(d)
-            if not c.live or "tiny" not in c.profiles or not available("tiny", True):
-                return
-            m = root() / "models"
-            reservation = resources.acquire("tiny", resources.PREVIEW_AS_BYTES)
-            if reservation is None:
-                return
-            stack = ExitStack()
-            stack.callback(resources.release, reservation)
-            cmd = [
-                "prlimit",
-                f"--as={resources.PREVIEW_AS_BYTES}",
-                "--cpu=30",
-                "--",
-                "nice",
-                m / "tiny",
-                m / "fr-de.tzf",
-                m / "silero_vad.onnx",
-                "1",
-            ]
-            with (
-                stack,
-                subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                ) as p,
-            ):
-                resources.attach(reservation, p)
-                assert p.stdin and p.stdout
-                observability.log_event(
-                    "PREVIEW.STARTED",
-                    component="preview",
-                    ids={"preview": self.id},
-                )
-
-                def expire():
-                    # #137 : timeout structuré, jamais de kill silencieux.
+            while not self.closed.is_set():
+                try:
+                    self._stream()
+                    return
+                except TimeoutError:
                     observability.log_event(
                         "PREVIEW.TIMEOUT",
                         level="warning",
@@ -142,49 +154,10 @@ class Preview:
                         error_code="PREVIEW.TIMEOUT",
                         ids={"preview": self.id},
                     )
-                    self.closed.set()
-                    p.kill()
-
-                deadline = threading.Timer(PREVIEW_TIMEOUT, expire)
-                deadline.start()
-                committed: list[str] = []
-                previous = ""
-                sid = None
-                try:
-                    while not self.closed.is_set():
-                        frame = self.frames.get(timeout=2)
-                        if not frame:
-                            observability.log_event(
-                                "PREVIEW.STOPPED",
-                                component="preview",
-                                ids={"preview": self.id},
-                                reason="closed",
-                            )
-                            return
-                        p.stdin.write(frame)
-                        p.stdin.flush()
-                        events = json.loads(p.stdout.readline())
-                        text = update_words(committed, events)
-                        if not text or text == previous:
-                            continue
-                        with db(True) as d:
-                            current = settings(d)
-                            if (
-                                self.closed.is_set()
-                                or not current.live
-                                or "tiny" not in current.profiles
-                            ):
-                                return
-                            if sid is None:
-                                sid = conversation(d, self.start)
-                            reconcile(d, sid, self.id, "partial", text, self.start)
-                            if self.first_tick is not None:
-                                latency.observe(d, "first_partial", self.first_tick)
-                                self.first_tick = None
-                        previous = text
-                finally:
-                    deadline.cancel()
-                    p.kill()
+                    if self.restarted:
+                        self.closed.set()
+                        return
+                    self.restarted = True
         except queue.Empty:
             # Aucune frame en 2 s : inactivité, la reprise est possible au
             # prochain feed (#137 : started est réarmé dans le finally).
@@ -214,7 +187,7 @@ class Preview:
                 ids={"preview": self.id},
             )
             return
-        except ValueError:
+        except (ValueError, KeyError, TypeError):
             observability.log_event(
                 "PREVIEW.ERROR",
                 level="warning",
@@ -229,3 +202,83 @@ class Preview:
             with self._lock:
                 self.started = False
                 slot.release()
+
+    def _stream(self):
+        with db() as d:
+            c = settings(d)
+        if not c.live or "tiny" not in c.profiles or not available("tiny", True):
+            return
+        m = root() / "models"
+        reservation = resources.acquire("tiny", resources.PREVIEW_AS_BYTES)
+        if reservation is None:
+            return
+        stack = ExitStack()
+        stack.callback(resources.release, reservation)
+        cmd = [
+            "prlimit",
+            f"--as={resources.PREVIEW_AS_BYTES}",
+            "--cpu=30",
+            "--",
+            "nice",
+            m / "tiny",
+            m / "fr-de.tzf",
+            m / "silero_vad.onnx",
+            "1",
+        ]
+        with (
+            stack,
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ) as p,
+        ):
+            resources.attach(reservation, p)
+            assert p.stdin and p.stdout
+            observability.log_event(
+                "PREVIEW.STARTED",
+                component="preview",
+                ids={"preview": self.id},
+            )
+
+            committed: list[str] = []
+            index = 0
+            try:
+                while not self.closed.is_set():
+                    with db() as d:
+                        current = settings(d)
+                    if not current.live or "tiny" not in current.profiles:
+                        self.closed.set()
+                        break
+                    # Replay from the same origin after a restart. Suppress
+                    # intermediate revisions until we have caught up.
+                    if index == len(self.history):
+                        frame = self.frames.get(timeout=2)
+                        if not frame:
+                            break
+                        self.history.append(frame)
+                    events = exchange(p, self.history[index], self.closed)
+                    if events is None:
+                        break
+                    index += 1
+                    text = update_words(committed, events)
+                    if index < len(self.history) or not text or text == self.previous:
+                        continue
+                    with db(True) as d:
+                        current = settings(d)
+                        if self.closed.is_set() or not current.live or "tiny" not in current.profiles:
+                            break
+                        if self.sid is None:
+                            self.sid = conversation(d, self.start)
+                        reconcile(d, self.sid, self.id, "partial", text, self.start)
+                        if self.first_tick is not None:
+                            latency.observe(d, "first_partial", self.first_tick)
+                            self.first_tick = None
+                    self.previous = text
+                observability.log_event(
+                    "PREVIEW.STOPPED", component="preview",
+                    ids={"preview": self.id}, reason="closed",
+                )
+            finally:
+                p.kill()

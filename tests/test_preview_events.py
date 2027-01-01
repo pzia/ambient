@@ -162,3 +162,30 @@ def test_preview_timeout_is_structured(tiny, monkeypatch, capfd):
     assert timeouts and timeouts[0]["error_code"] == "PREVIEW.TIMEOUT"
     preview.close()
 
+
+def test_deadline_is_per_exchange(tiny, monkeypatch, capfd):
+    monkeypatch.setattr(live, "PREVIEW_TIMEOUT", 0.6)
+    monkeypatch.setenv("PREVIEW_TEST", "ok")
+    preview = live.Preview(start=time.time())
+    try:
+        for i in range(8):
+            preview.feed(SPEECH)
+            assert wait_for(lambda: len(preview.previous.split()) == i + 1)
+            time.sleep(0.1)
+    finally:
+        preview.close()
+    assert wait_for(lambda: not preview.started)
+    assert not any(e["event"] == "PREVIEW.TIMEOUT" for e in read_events(capfd))
+
+
+def test_hung_write_and_stop(tiny, monkeypatch, capfd):
+    monkeypatch.setattr(live, "PREVIEW_TIMEOUT", 0.5)
+    monkeypatch.setenv("PREVIEW_TEST", "slow")
+    preview = live.Preview(start=time.time())
+    preview.feed(SPEECH * 2000)
+    assert wait_for(lambda: preview.restarted)
+    preview.close()
+    assert wait_for(lambda: not preview.started)
+    events = read_events(capfd)
+    assert sum(e["event"] == "PREVIEW.TIMEOUT" for e in events) == 1
+    assert not any(e["event"] == "PREVIEW.ERROR" for e in events)

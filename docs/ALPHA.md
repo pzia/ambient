@@ -77,7 +77,7 @@ depuis l'UI.
 
 | Composant | Origine et verrou |
 |---|---|
-| TinyASR FR-DE INT4 | [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Apache-2.0, API Rust/C 10, VAD Silero MIT. Script tiny.sh, empreintes décompressées dans jobs.py. |
+| TinyASR FR-DE INT4 | [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/82df8aaa266baacd80f54f80459028dd24e55b31), Apache-2.0, API Rust/C 10, VAD Silero MIT. Script tiny.sh, empreintes décompressées dans jobs.py. |
 | Nano et 2B | GGUF Q4_K de [cstr](https://huggingface.co/cstr), modèles Cohere Transcribe 2 sous Apache-2.0 selon les fiches. Révisions et SHA-256 dans cohere.sh. |
 | Exécution | [CrispASR v0.8.61](https://github.com/CrispStrobe/CrispASR/releases/tag/v0.8.61), binaire Linux x86_64 CPU, MIT et notices tierces de l’archive. |
 | Référence | Whisper Large-v3-Turbo Q5_0, MIT, [conversion whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp), verrou dans turbo.sh. |
