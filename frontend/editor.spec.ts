@@ -439,9 +439,8 @@ with db(True) as d:
   expect((await get(liveId)).body.match(/GAP2/g)).toHaveLength(1);
   await page.unroute(eventsPattern);
   expect(await activeId()).toBe(liveId);
-  // #115 : renommage manuel du titre au clavier (Entrée valide, Échap annule).
+  // #115/#197 : renommage direct du titre dans la barre (Entrée valide, Échap annule).
   const currentId = await activeId();
-  await page.getByRole("button", { name: "Renommer la session" }).click();
   const titleInput = page.getByRole("textbox", { name: "Titre de la session" });
   await expect(titleInput).toBeVisible();
   await titleInput.fill("Réunion weekly");
@@ -450,10 +449,9 @@ with db(True) as d:
   await expect
     .poll(async () => (await get(currentId)).title)
     .toBe("Réunion weekly");
-  await page.getByRole("button", { name: "Renommer la session" }).click();
   await titleInput.fill("Brouillon annulé");
   await page.keyboard.press("Escape");
-  await expect(titleInput).toBeHidden();
+  await expect(titleInput).toHaveValue("Réunion weekly");
   expect((await get(currentId)).title).toBe("Réunion weekly");
   // #85 : le clic sur un indicateur ouvre le diagnostic détaillé.
   await page.getByRole("button", { name: /Stockage accessible/ }).click();
@@ -1017,17 +1015,17 @@ test("état ouvert/fermé de la cible d'acquisition (#115 phase 1b)", async () =
   // La barre de la conversation affiche l'état et permet de fermer
   await item.click();
   const toggle = page.getByRole("button", { name: /cible acquisition/ });
-  await expect(toggle).toHaveText("● Ouverte");
+  await expect(toggle).toHaveText("●");
   await toggle.click();
   await expect(
     page.getByText("Conversation fermée", { exact: true }),
   ).toBeVisible();
-  await expect(toggle).toHaveText("○ Fermée");
+  await expect(toggle).toHaveText("○");
   // Le badge de la liste a disparu après fermeture
   await expect(item.locator(".target-badge")).toHaveCount(0);
   // Réouverture via le bouton
   await toggle.click();
-  await expect(toggle).toHaveText("● Ouverte");
+  await expect(toggle).toHaveText("●");
   await expect(item.locator(".target-badge")).toHaveText("ouverte");
   await browser.close();
 });
@@ -1315,5 +1313,67 @@ test("coloration syntaxique actualisée sans rechargement (#198)", async () => {
   });
   // La frappe n'est pas perturbée : le curseur reste dans l'éditeur
   await expect(editor).toBeFocused();
+  await browser.close();
+});
+
+test("barre de conversation : actions en icônes et titre direct (#197)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const created = await (
+    await page.request.post(url + "/api/v1/sessions", { headers: auth })
+  ).json();
+  const sid = created.valueOf();
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const item = page.locator("aside button", { hasText: `· ${sid}` });
+  await item.click();
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  // Les actions de la barre sont des icônes avec libellés accessibles
+  await expect(
+    page.getByRole("button", { name: "Épingler la conversation" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Afficher l’audio et les versions" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Écouter un extrait audio" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "États du pipeline de la session" }),
+  ).toBeVisible();
+  // Pas de profils locuteurs : l'icône est masquée
+  await expect(
+    page.getByRole("button", { name: "Afficher les locuteurs" }),
+  ).toHaveCount(0);
+  // Épingler via l'icône bascule le libellé accessible
+  await page.getByRole("button", { name: "Épingler la conversation" }).click();
+  await expect(
+    page.getByRole("button", { name: "Désépingler la conversation" }),
+  ).toBeVisible();
+  // Le titre est directement modifiable dans la barre
+  const titleInput = page.getByRole("textbox", { name: "Titre de la session" });
+  await expect(titleInput).toBeVisible();
+  await titleInput.fill("Titre icônes");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Titre renommé")).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await page.request.get(url + "/api/v1/sessions/" + sid, {
+              headers: auth,
+            })
+          ).json()
+        ).title,
+    )
+    .toBe("Titre icônes");
   await browser.close();
 });
