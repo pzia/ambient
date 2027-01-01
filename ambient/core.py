@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import re
 import time
 import uuid
@@ -88,6 +89,75 @@ def rename(d, sid, title: str) -> str:
         "SESSION.RENAMED", component="core", ids={"sid": sid}
     )
     return title
+
+
+# --- #115 phase 1 : état ouvert/fermé et unicité de la cible d'acquisition ---
+# L'état est stocké dans la table `runtime` existante (AUCUN changement de
+# schéma : user_version reste 1, from_source.py validate() passe). La clé
+# unique `open-target` garantit transactionnellement l'unicité : ouvrir une
+# autre conversation remplace atomiquement la cible précédente.
+OPEN_TARGET_KEY = "open-target"
+
+
+def open_target(d, sid: int) -> dict:
+    """#115 : ouvre ``sid`` comme UNIQUE cible d'acquisition.
+
+    La frontière audio est la révision courante de la session (référence #108) :
+    tout nouvel extrait sera rattaché à cette session tant qu'elle reste ouverte.
+    Ouvrir une autre conversation ferme implicitement la précédente.
+    """
+    s = session(d, sid)  # KeyError si la session n'existe pas
+    target = {"sid": sid, "rev": s["rev"], "since": time.time()}
+    d.execute(
+        "insert or replace into runtime values(?,?)",
+        (OPEN_TARGET_KEY, json.dumps(target)),
+    )
+    observability.log_event("SESSION.TARGET_OPENED", component="core", ids={"sid": sid})
+    return target
+
+
+def current_target(d) -> dict | None:
+    """#115 : la cible d'acquisition actuellement ouverte, ou None."""
+    row = d.execute(
+        "select value from runtime where key=?", (OPEN_TARGET_KEY,)
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def close_target(d, sid: int) -> bool:
+    """#115 : ferme la cible si c'est ``sid``. Retourne True si fermé."""
+    target = current_target(d)
+    if target and target["sid"] == sid:
+        d.execute("delete from runtime where key=?", (OPEN_TARGET_KEY,))
+        observability.log_event(
+            "SESSION.TARGET_CLOSED", component="core", ids={"sid": sid}
+        )
+        return True
+    return False
+
+
+def is_open(d, sid: int) -> bool:
+    """#115 : ``sid`` est-elle la conversation ouverte en acquisition ?"""
+    target = current_target(d)
+    return bool(target and target["sid"] == sid)
+
+
+def migrate_active_to_target(d) -> None:
+    """#115 : migration des valeurs ``active`` existantes (une seule fois).
+
+    Si aucune cible n'est matérialisée dans ``runtime`` mais qu'une session
+    porte un timestamp ``active`` récent (capture en cours avant la mise à
+    jour), elle devient la cible ouverte. Idempotent : ne fait rien si la
+    cible existe déjà ou si aucune session n'est active récemment.
+    """
+    if current_target(d) is not None:
+        return
+    row = d.execute(
+        "select id,rev,active from sessions where active is not null"
+        " order by active desc limit 1"
+    ).fetchone()
+    if row and time.time() - row["active"] <= 300:
+        open_target(d, row["id"])
 
 
 def rebase_position(pos: int, before: str, op: Edit) -> int:
@@ -648,6 +718,7 @@ def transcript(d, sid):
     return dict(
         **s,
         **meta,
+        is_open=is_open(d, sid),  # #115 phase 1 : état ouvert/fermé
         profiles={alias: profiles.get(alias) for _, _, alias in meta["speakers"]},
         passages=passages,
         decorations=decorations(d, sid),

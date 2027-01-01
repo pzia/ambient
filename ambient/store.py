@@ -65,6 +65,11 @@ def init():
             "insert or ignore into config values(1,?)", (Settings().model_dump_json(),)
         )
         migrate_legacy(d)
+        # #115 phase 1 : migre l'état ouvert/fermé depuis les valeurs `active`
+        # existantes (table runtime, aucun changement de schéma).
+        from . import core
+
+        core.migrate_active_to_target(d)
 
 
 def settings(d):

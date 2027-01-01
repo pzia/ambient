@@ -27,11 +27,21 @@ class SessionSummary(ResponseModel):
     pin: Literal[0, 1]
     active: float | None
     created: float
+    is_open: bool = False  # #115 phase 1 : cible d'acquisition ouverte
 
 
 class SessionTitleResponse(ResponseModel):
     id: int
     title: str
+
+
+class SessionTargetResponse(ResponseModel):
+    """#115 phase 1 : état de la cible d'acquisition d'une session."""
+
+    sid: int | None
+    is_open: bool
+    rev: int | None = None
+    since: float | None = None
 
 
 class SelectVersionResponse(ResponseModel):
@@ -71,6 +81,7 @@ class Transcript(ResponseModel):
     pin: Literal[0, 1]
     active: float | None
     created: float
+    is_open: bool = False  # #115 phase 1 : cible d'acquisition ouverte
     annotations: list[tuple[int, str]]
     tags: list[tuple[int, str]]
     speakers: list[tuple[int, str, str]]
