@@ -137,6 +137,59 @@ def main():
 
         print(json.dumps(doctor("--deep" in args), indent=2))
         return
+    if cmd == "models":
+        # #93 phase 3 : la CLI partage les MÊMES services métier que l'UI
+        # (ambient.model_catalog) — aucune duplication.
+        from . import model_catalog
+        from .store import db
+
+        sub = args[0] if args else "list"
+        if sub in ("list", ""):
+            with db() as d:
+                statuses = model_catalog.list_models(d)
+            if "--json" in args:
+                print(
+                    json.dumps(
+                        [s.model_dump(mode="json") for s in statuses],
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+            else:
+                for s in statuses:
+                    state = (
+                        "installé ✓"
+                        if s.installed and s.verified
+                        else ("non installé" if s.installable else "installation CLI")
+                    )
+                    active_label = " · actif" if s.active else ""
+                    print(f"{s.profile:9} {s.label} — {state}{active_label}")
+            return
+        if sub == "install":
+            if len(args) < 2:
+                sys.exit("Usage : ambient models install <profil>")
+            try:
+                result = model_catalog.install_model(args[1])
+            except model_catalog.ModelInstallError as exc:
+                sys.exit(str(exc))
+            except KeyError:
+                sys.exit(f"Profil inconnu : {args[1]}")
+            print(result.message)
+            return
+        if sub in ("activate", "deactivate"):
+            if len(args) < 2:
+                sys.exit(f"Usage : ambient models {sub} <profil>")
+            active = sub == "activate"
+            with db(True) as d:
+                try:
+                    status = model_catalog.set_profile_active(d, args[1], active)
+                except model_catalog.ModelInstallError as exc:
+                    sys.exit(str(exc))
+                except KeyError:
+                    sys.exit(f"Profil inconnu : {args[1]}")
+            print(f"{args[1]} : {'activé' if status.active else 'désactivé'}")
+            return
+        sys.exit(f"Sous-commande inconnue : {sub}")
     if cmd == "support-bundle":
         from .diagnostics import (
             DEFAULT_LOGS_WINDOW_MINUTES,

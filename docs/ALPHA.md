@@ -52,6 +52,29 @@ La CLI fournit au serveur MCP un jeton distinct dérivé du secret d’installat
 
 ## Provenance et essai CPU
 
+### Modèles : installation et activation (#93)
+
+L'installation et l'activation des modèles se font **sans CLI obligatoirement** :
+la page « Catalogue des modèles » des réglages (UI) et la CLI `ambient models`
+partagent les mêmes services métier (`ambient.model_catalog`).
+
+- `ambient models` / `ambient models list [--json]` : catalogue, licence,
+  source, état installé/vérifié, profil actif.
+- `ambient models install <profil>` : installation sur **action explicite**
+  uniquement, checksum SHA-256 vérifié, écriture atomique ; aucun
+  téléchargement implicite. Profils installables : `nano`, `2b`, `small`,
+  `turbo`.
+- `ambient models activate <profil>` / `deactivate` : activation dans les
+  profils de `Settings.profiles`, refusée si le profil installable n'est pas
+  installé et vérifié.
+
+**Exceptions CLI arbitrées (#93)** : `tiny` est construit depuis les sources
+(`deploy/tiny.sh`, toolchain Rust) et `parakeet` requiert `pip install
+sherpa-onnx` plus le modèle INT8 NVIDIA dans `models/parakeet/` ; ils ne sont
+pas installés par téléchargement depuis l'UI. Les opérations courantes
+(installation des poids téléchargeables, activation) sont toutes disponibles
+depuis l'UI.
+
 | Composant | Origine et verrou |
 |---|---|
 | TinyASR FR-DE INT4 | [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Apache-2.0, API Rust/C 10, VAD Silero MIT. Script tiny.sh, empreintes décompressées dans jobs.py. |
