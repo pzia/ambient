@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
+from . import analysis as analysis_mod
 from . import api_models, archive, audio, core, observability, providers
 from .access import authorize
 from .config import Settings, STTProfile
@@ -698,6 +699,97 @@ def external(sid: int, aid: str) -> bool:
             raise KeyError
         providers.enqueue(d, sid, aid)
     return True
+
+
+# --- #138 : socle d'analyse à la demande par LLM (patterns versionnés) ---
+
+
+@app.get(P + "/analysis/patterns", response_model=list[analysis_mod.AnalysisPattern])
+def list_analysis_patterns() -> list[analysis_mod.AnalysisPattern]:
+    with db() as d:
+        return analysis_mod.list_patterns(d)
+
+
+@app.post(
+    P + "/analysis/patterns",
+    response_model=analysis_mod.AnalysisPattern,
+)
+def create_analysis_pattern(pattern: analysis_mod.AnalysisPattern) -> analysis_mod.AnalysisPattern:
+    with db(True) as d:
+        return analysis_mod.create_pattern(d, pattern)
+
+
+@app.get(
+    P + "/analysis/patterns/{pattern_id}",
+    response_model=analysis_mod.AnalysisPattern,
+)
+def get_analysis_pattern(pattern_id: str) -> analysis_mod.AnalysisPattern:
+    with db() as d:
+        try:
+            return analysis_mod.get_pattern(d, pattern_id)
+        except KeyError:
+            raise HTTPException(404) from None
+
+
+class AnalysisActiveRequest(BaseModel):
+    active: StrictBool
+
+
+@app.put(
+    P + "/analysis/patterns/{pattern_id}/active",
+    response_model=analysis_mod.AnalysisPattern,
+)
+def set_analysis_pattern_active(
+    pattern_id: str, req: AnalysisActiveRequest
+) -> analysis_mod.AnalysisPattern:
+    with db(True) as d:
+        try:
+            return analysis_mod.set_pattern_active(d, pattern_id, req.active)
+        except KeyError:
+            raise HTTPException(404) from None
+
+
+class AnalysisPreviewRequest(BaseModel):
+    sid: int
+    selection: list[int] = []
+
+
+class AnalysisPreviewMessage(BaseModel):
+    role: str
+    content: str
+
+
+class AnalysisPreviewResponse(BaseModel):
+    pattern_id: str
+    pattern_version: int
+    sid: int
+    truncated: bool
+    source_chars: int
+    messages: list[AnalysisPreviewMessage]
+    temperature: float
+    max_tokens: int
+    output_structure: str
+
+
+@app.post(
+    P + "/analysis/patterns/{pattern_id}/preview",
+    response_model=AnalysisPreviewResponse,
+)
+def preview_analysis_pattern(
+    pattern_id: str, req: AnalysisPreviewRequest
+) -> AnalysisPreviewResponse:
+    """#138 : aperçu exact des données qui seront transmises, borné et
+    sans appel distant. Le consentement explicite précède tout appel."""
+    with db() as d:
+        try:
+            pattern = analysis_mod.get_pattern(d, pattern_id)
+        except KeyError:
+            raise HTTPException(404) from None
+        if not d.execute("select 1 from sessions where id=?", (req.sid,)).fetchone():
+            raise HTTPException(404)
+        return AnalysisPreviewResponse(
+            **analysis_mod.preview_payload(d, pattern, req.sid, req.selection or None)
+        )
 
 
 # #96 : documente les réponses d'erreur typées dans le contrat OpenAPI.
