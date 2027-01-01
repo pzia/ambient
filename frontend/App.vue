@@ -680,6 +680,39 @@ async function removeGlossaryEntry(id: number) {
     glossaryError.value = "Suppression refusée";
   }
 }
+// #94 phase 2 : suggestions issues des corrections humaines, soumises à
+// validation humaine explicite (accepter = ajout au glossaire, rejeter =
+// plus jamais proposé). Aucune modification du texte canonique.
+const glossarySuggestions = ref<any[]>([]);
+async function loadGlossarySuggestions() {
+  try {
+    const r: any = await request("/glossary/suggestions");
+    glossarySuggestions.value = r.suggestions ?? [];
+  } catch {
+    glossarySuggestions.value = [];
+  }
+}
+async function acceptSuggestion(seq: number) {
+  glossaryError.value = "";
+  try {
+    await request("/glossary/suggestions/" + seq + "/accept", "POST");
+    await loadGlossary();
+    await loadGlossarySuggestions();
+    message.value = "Suggestion acceptée : terme ajouté au glossaire";
+  } catch {
+    glossaryError.value = "Suggestion introuvable ou déjà traitée";
+  }
+}
+async function rejectSuggestion(seq: number) {
+  glossaryError.value = "";
+  try {
+    await request("/glossary/suggestions/" + seq + "/reject", "POST");
+    await loadGlossarySuggestions();
+    message.value = "Suggestion rejetée";
+  } catch {
+    glossaryError.value = "Suggestion introuvable ou déjà traitée";
+  }
+}
 async function toggleModelActive(profile: string, active: boolean) {
   modelsError.value = "";
   try {
@@ -1184,6 +1217,7 @@ onMounted(async () => {
     await check();
     await loadModels();
     await loadGlossary(); // #94 phase 1 : glossaire local
+    await loadGlossarySuggestions(); // #94 phase 2 : suggestions de corrections
     setInterval(() => {
       if (panel.value)
         request("/devices")
@@ -1995,6 +2029,27 @@ onUnmounted(() => {
           />
           <button type="submit">Ajouter</button>
         </form>
+        <p>
+          <b>Suggestions de corrections</b>
+        </p>
+        <p v-if="!glossarySuggestions.length">
+          <small>Aucune suggestion en attente.</small>
+        </p>
+        <div
+          v-for="s in glossarySuggestions"
+          :key="s.seq"
+          class="model-row glossary-suggestion"
+        >
+          <b>{{ s.term }}</b>
+          <small>→ {{ s.replacement }} · session {{ s.sid }}</small>
+          <button @click="acceptSuggestion(s.seq)">Accepter</button>
+          <button
+            :aria-label="`Rejeter la suggestion ${s.term}`"
+            @click="rejectSuggestion(s.seq)"
+          >
+            Rejeter
+          </button>
+        </div>
       </div>
       <div id="advanced-options" class="options" v-show="advanced">
         <h3>Diagnostic</h3>

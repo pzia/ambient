@@ -1528,3 +1528,66 @@ test("glossaire local : ajout, modification, suppression (#94)", async () => {
   ).toHaveCount(0);
   await browser.close();
 });
+
+test("glossaire : suggestions de corrections avec validation humaine (#94 phase 2)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  // Deux sessions avec des corrections humaines (via le code métier)
+  execFileSync(
+    ".venv/bin/python",
+    [
+      "-c",
+      "from ambient import store, core\n" +
+        "with store.db(True) as d:\n" +
+        "    sid = core.create(d)\n" +
+        "    core.change(d, sid, core.Edit(oid='gloss94a1', base=0, pos=0, before='', insert='Ott reunion'))\n" +
+        "    core.change(d, sid, core.Edit(oid='gloss94a2', base=1, pos=0, before='Ott', insert='Over-the-top'))\n" +
+        "    sid2 = core.create(d)\n" +
+        "    core.change(d, sid2, core.Edit(oid='gloss94b1', base=0, pos=0, before='', insert='Nano point'))\n" +
+        "    core.change(d, sid2, core.Edit(oid='gloss94b2', base=1, pos=0, before='Nano', insert='Cohere Nano'))\n",
+    ],
+    { cwd: ".." },
+  );
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await expect(page.getByRole("heading", { name: "Glossaire" })).toBeVisible();
+  // Deux suggestions issues des corrections humaines
+  const sugOtt = page
+    .locator(".glossary-suggestion")
+    .filter({ hasText: "Ott" });
+  const sugNano = page
+    .locator(".glossary-suggestion")
+    .filter({ hasText: "Nano" });
+  await expect(sugOtt).toBeVisible();
+  await expect(sugNano).toBeVisible();
+  // Accepter la suggestion Ott → ajoutée au glossaire, plus proposée
+  await sugOtt.getByRole("button", { name: "Accepter" }).click();
+  await expect(
+    page.getByText("Suggestion acceptée : terme ajouté au glossaire"),
+  ).toBeVisible();
+  await expect(
+    page.locator(".glossary-row").filter({ hasText: "Ott" }),
+  ).toBeVisible();
+  await expect(sugOtt).toHaveCount(0);
+  // Rejeter la suggestion Nano → glossaire inchangé, plus proposée
+  await sugNano.getByRole("button", { name: /Rejeter/ }).click();
+  await expect(page.getByText("Suggestion rejetée")).toBeVisible();
+  await expect(sugNano).toHaveCount(0);
+  await expect(
+    page.locator(".glossary-row").filter({ hasText: "Cohere Nano" }),
+  ).toHaveCount(0);
+  // Vérification API : seul Ott est au glossaire
+  const listed = await (
+    await page.request.get(url + "/api/v1/glossary", { headers: auth })
+  ).json();
+  expect(listed.entries.map((e: any) => e.term)).toEqual(["Ott"]);
+  await browser.close();
+});
