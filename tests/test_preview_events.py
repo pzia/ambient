@@ -170,7 +170,7 @@ def test_deadline_is_per_exchange(tiny, monkeypatch, capfd):
     try:
         for i in range(8):
             preview.feed(SPEECH)
-            assert wait_for(lambda: len(preview.previous.split()) == i + 1)
+            assert wait_for(lambda i=i: len(preview.previous.split()) == i + 1)
             time.sleep(0.1)
     finally:
         preview.close()

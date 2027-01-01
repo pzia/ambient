@@ -14,7 +14,15 @@ from pathlib import Path
 
 import psutil
 
-from . import crisp_server, latency, nano_group, observability, parakeet, resources, tiny_quality
+from . import (
+    crisp_server,
+    latency,
+    nano_group,
+    observability,
+    parakeet,
+    resources,
+    tiny_quality,
+)
 from .config import PROFILES
 from .core import finish
 from .store import db, root, rows, settings

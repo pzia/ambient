@@ -47,3 +47,15 @@ jobs:
           bash deploy/tiny.sh
           cd "$XDG_DATA_HOME/ambient/models"
           sha256sum -c tiny.sha256
+  tiny-french:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends espeak-ng ffmpeg
+          uv sync --frozen --python 3.14
+          PATH="$PWD/.venv/bin:$PATH" bash deploy/bench_tiny.sh
