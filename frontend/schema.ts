@@ -1998,6 +1998,10 @@ export interface components {
         JobCount: {
             /** Backlog Seconds */
             backlog_seconds?: number | null;
+            /** By Origin */
+            by_origin?: {
+                [key: string]: number;
+            };
             /** Count */
             count: number;
             /** Oldest Age S */

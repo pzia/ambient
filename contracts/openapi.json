@@ -2061,6 +2061,13 @@
             ],
             "title": "Backlog Seconds"
           },
+          "by_origin": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Origin",
+            "type": "object"
+          },
           "count": {
             "title": "Count",
             "type": "integer"

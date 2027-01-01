@@ -6,7 +6,17 @@ import time
 import zipfile
 from datetime import UTC, datetime
 
-from . import archive, audio, jobs, latency, observability, resources, spool, workers
+from . import (
+    archive,
+    audio,
+    job_origin,
+    jobs,
+    latency,
+    observability,
+    resources,
+    spool,
+    workers,
+)
 from .config import PROFILES
 from .store import db, root, rows, settings
 from .version import VERSION, revision
@@ -30,6 +40,22 @@ def doctor(deep=False):
             " from jobs left join assets on assets.id=jobs.asset"
             " group by jobs.profile, jobs.state",
         )
+        # #206 phase 2 : ventilation par origine (live/retraitement) des jobs
+        # actifs, depuis les marqueurs runtime. Un job sans marqueur est
+        # « indeterminé » — la ventilation n'est jamais inventée.
+        origin_map = job_origin.origins_map(d)
+        active = rows(
+            d,
+            "select asset,profile,state from jobs"
+            " where state in ('pending','running','cancelling')",
+        )
+        by_segment: dict[tuple, dict] = {}
+        for j in active:
+            origin = origin_map.get(
+                f"{j['asset']}:{j['profile']}", job_origin.UNKNOWN
+            )
+            bucket = by_segment.setdefault((j["profile"], j["state"]), {})
+            bucket[origin] = bucket.get(origin, 0) + 1
         empty = d.execute(
             "select count(*) from jobs where profile='tiny' and state='completed' and trim(coalesce(result,''))=''"
         ).fetchone()[0]
@@ -77,6 +103,9 @@ def doctor(deep=False):
         rec["oldest_age_s"] = (
             max(0.0, now - created) if created is not None else None
         )
+        # #206 phase 2 : ventilation live/retraitement du segment (jobs
+        # actifs uniquement ; segments terminés : dict vide).
+        rec["by_origin"] = by_segment.get((rec["profile"], rec["state"]), {})
     try:
         last_error = json.loads(last_error_row[0]) if last_error_row else None
     except ValueError:
