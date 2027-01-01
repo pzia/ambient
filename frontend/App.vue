@@ -870,6 +870,21 @@ async function closeDiagnostic() {
   await nextTick();
   diagnosticTrigger?.focus();
 }
+// #203 : copie le diagnostic de la section courante en texte brut dans le
+// presse-papiers, sans HTML ni autres sections. Succès/échec annoncés via
+// la zone de statut accessible, sans simuler une copie en cas d'échec.
+async function copyDiagnostic() {
+  const target = document.getElementById(
+    `diagnostic-${diagnosticSection.value}`,
+  );
+  if (!target) return;
+  try {
+    await navigator.clipboard.writeText(target.innerText);
+    message.value = "Diagnostic copié";
+  } catch {
+    message.value = "Copie impossible : presse-papiers indisponible";
+  }
+}
 // #115 phase 3 : légende en panneau superposé. Les kinds affichés sont ceux
 // réellement présents dans les décorations du document courant ; le référentiel
 // (label + classe CSS) est partagé avec decorations.ts. La session est
@@ -1196,6 +1211,13 @@ onUnmounted(() => {
   >
     <div class="diagnostics-header">
       <b>{{ diagnosticTitle }}</b>
+      <button
+        type="button"
+        aria-label="Copier le diagnostic dans le presse-papiers"
+        @click="copyDiagnostic"
+      >
+        Copier
+      </button>
       <button
         type="button"
         aria-label="Fermer les diagnostics"
