@@ -19,7 +19,7 @@ class Plan:
 
 
 # Every pass covers the complete WAV. Only the final retry can reset at pauses.
-PLANS = (Plan(4, True), Plan(1, False), Plan(4, False, 8 * FRAME))
+PLANS = (Plan(4, False), Plan(1, True), Plan(4, False, 8 * FRAME))
 
 
 def sections(pcm: bytes, lead: int) -> list[tuple[int, int]]:
@@ -32,7 +32,7 @@ def sections(pcm: bytes, lead: int) -> list[tuple[int, int]]:
             continue
         if last is not None and pos - last >= 8 * FRAME:
             middle = (last + pos) // 2
-            if middle - max(cuts[-1], lead) >= 4 * SAMPLE_RATE:
+            if middle - max(cuts[-1], lead) >= 2 * SAMPLE_RATE:
                 cuts.append(middle)
         last = pos + FRAME
     return list(zip(cuts, [*cuts[1:], end], strict=True))

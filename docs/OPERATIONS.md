@@ -396,10 +396,12 @@ Dans `job_errors` et les journaux, distinguer les codes suivants.
 - `TINY.STATIONARY_SIGNAL` signale un niveau presque constant sur une plage
   sans mots. Le contenu vocal reste incertain.
 
-Le premier essai utilise la largeur 4 et le bruit historique RMS 12. Les
-reprises acoustiques utilisent le PCM propre en largeur 1, puis le PCM
-propre en largeur 4. Ce dernier essai ouvre une nouvelle session au milieu
-des pauses d’au moins 320 ms, après au moins quatre secondes par portion.
+Le premier essai utilise la largeur 4 et le PCM propre. Sur les essais
+synthétiques français de #227, ajouter le bruit dès le début augmente les
+suppressions sur le cas long et le WER sur le cas avec pause. Le deuxième
+essai conserve le bruit historique RMS 12 de #48 avec la largeur 1.
+Le troisième essai reprend le PCM propre en largeur 4. Ce dernier essai ouvre une nouvelle session au milieu
+des pauses d’au moins 320 ms, après au moins deux secondes par portion.
 Il traite chaque échantillon une fois, sans recouvrement, en ajoutant 320 ms
 de silence avant chaque portion. Les mots sont recalés sur le WAV et les
 portions partagent le même délai de 180 s. Sans pause, il rejoue le WAV

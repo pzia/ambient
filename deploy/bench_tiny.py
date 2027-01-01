@@ -39,7 +39,7 @@ def metrics(ref, text):
                 deletions=row[-1][1], insertions=row[-1][2], empty=bool(ref and not hyp))
 
 
-def measure(models, samples):
+def measure(models, samples, candidate):
     if not jobs.available("tiny", True):
         raise RuntimeError("invalid native installation")
     cmd = [models / "tiny", models / "fr-de.tzf", models / "silero_vad.onnx", "1"]
@@ -85,8 +85,6 @@ def measure(models, samples):
                 if job["state"] != "pending":
                     break
                 d.execute("update jobs set due=0 where id=?", (job["id"],))
-        if name == "short" and job["state"] != "completed":
-            raise RuntimeError("no final on short French control")
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         print("JOB", json.dumps(dict(case=name, state=job["state"], attempts=len(durations),
               cpu=round(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 3),
@@ -95,12 +93,18 @@ def measure(models, samples):
               **metrics(ref, job["result"] or ""))), flush=True)
         if not job["events"] or job["state"] not in ("failed", "completed"):
             raise RuntimeError("native inference failed")
+        if candidate and not ref and job["result"]:
+            raise RuntimeError("insertions on silence or stationary noise")
+        if candidate and ref and not job["result"]:
+            raise RuntimeError(f"no final on French control {name}")
 
     # Feed at capture speed, including a forced cut followed by another
     # segment, then a pause and a fresh utterance. No provisional text in logs.
     clips = {name: pcm for name, pcm, _ in samples}
     preview("short", clips["short"])
-    preview("long", clips["long"])
+    marks = preview("long", clips["long"])
+    if candidate and marks[30] <= marks[12]:
+        raise RuntimeError("long preview stopped progressing")
     preview("pause", clips["pause"])
     time.sleep(2.2)
     preview("resumed", clips["short"])
@@ -125,6 +129,7 @@ def preview(name, pcm):
         raise RuntimeError("preview still running")
     print("PREVIEW", name, "restart", p.restarted, "words", len(p.previous.split()),
           "marks", marks, flush=True)
+    return marks
 
 
 def main():
@@ -153,7 +158,7 @@ def main():
             store.root().mkdir()
             (store.root() / "models").symlink_to(models)
             store.init()
-            measure(models, cases)
+            measure(models, cases, candidate=directory == sys.argv[-1])
 
 
 if __name__ == "__main__":

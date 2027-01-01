@@ -226,7 +226,7 @@ DECODER_NOISE_RMS = 12.0  # très faible bruit de fond au signal du décodeur
 def add_decoder_noise(pcm: bytes, rms: float = DECODER_NOISE_RMS) -> bytes:
     """Ajoute un très faible bruit gaussien au PCM envoyé à TinyASR.
 
-    Variante historique (#48), réservée au premier essai. Son effet sur
+    Variante historique (#48), réservée au deuxième essai. Son effet sur
     Silero reste à mesurer. La graine fixe permet des comparaisons appariées.
     Les assets et le signal du contrôle de couverture restent intacts.
     """

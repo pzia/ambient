@@ -116,13 +116,13 @@ def test_has_speech_detects_voiced_frames():
     assert not jobs._has_speech(b"")
 
 
-def test_incomplete_retries_clean_greedy_and_keeps_provenance(tiny, monkeypatch):
+def test_incomplete_retries_noisy_greedy_and_keeps_provenance(tiny, monkeypatch):
     cli = tiny / "tiny"
     cli.write_text("""#!/usr/bin/env python3
 import json, os, sys
 pcm = sys.stdin.buffer.read()
 words = [{"text": "debut", "start": 0.0, "end": 0.5}]
-if os.environ["AMBIENT_TINY_BEAM"] == "1" and pcm[:1280] == b"\\xe8\\x03" * 640:
+if os.environ["AMBIENT_TINY_BEAM"] == "1" and pcm[:1280] != b"\\xe8\\x03" * 640:
     words.append({"text": "suite", "start": 0.5, "end": 4.0})
 print(json.dumps([{"type": "commit", "words": words}]))
 """)
@@ -141,6 +141,7 @@ print(json.dumps([{"type": "commit", "words": words}]))
         assert core.session(d, sid)["body"] == "debut suite"
         old = json.loads(job["events"])[-1]
         assert old["type"] == "tiny_attempt"
+        assert old["events"][-1]["noise"] is False
         assert old["events"][-1]["code"] == "TINY.INCOMPLETE_TRANSCRIPT"
 
 
