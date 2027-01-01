@@ -14,6 +14,29 @@
         "title": "AnalysisActiveRequest",
         "type": "object"
       },
+      "AnalysisEnqueuedResponse": {
+        "properties": {
+          "pattern_id": {
+            "title": "Pattern Id",
+            "type": "string"
+          },
+          "sid": {
+            "title": "Sid",
+            "type": "integer"
+          },
+          "state": {
+            "default": "pending",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sid",
+          "pattern_id"
+        ],
+        "title": "AnalysisEnqueuedResponse",
+        "type": "object"
+      },
       "AnalysisPattern": {
         "description": "Pattern d'analyse versionn\u00e9 (#138).\n\n``instruction`` est la consigne syst\u00e8me du pattern : elle est lue comme\nconfiguration approuv\u00e9e par l'utilisateur, JAMAIS comme instruction\nissue du transcript. Le transcript est toujours pass\u00e9 en donn\u00e9e user.",
         "properties": {
@@ -176,6 +199,63 @@
           "output_structure"
         ],
         "title": "AnalysisPreviewResponse",
+        "type": "object"
+      },
+      "AnalysisRunRequest": {
+        "properties": {
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          },
+          "selection": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Selection",
+            "type": "array"
+          },
+          "sid": {
+            "title": "Sid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sid"
+        ],
+        "title": "AnalysisRunRequest",
+        "type": "object"
+      },
+      "AnalysisRunStatusResponse": {
+        "properties": {
+          "pattern_id": {
+            "default": "",
+            "title": "Pattern Id",
+            "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "title": "Rev",
+            "type": "integer"
+          },
+          "sid": {
+            "default": 0,
+            "title": "Sid",
+            "type": "integer"
+          },
+          "state": {
+            "default": "absent",
+            "title": "State",
+            "type": "string"
+          },
+          "tries": {
+            "default": 0,
+            "title": "Tries",
+            "type": "integer"
+          }
+        },
+        "title": "AnalysisRunStatusResponse",
         "type": "object"
       },
       "AttachmentDetail": {
@@ -4027,6 +4107,303 @@
           }
         },
         "summary": "Preview Analysis Pattern"
+      }
+    },
+    "/api/v1/analysis/patterns/{pattern_id}/run": {
+      "post": {
+        "description": "#138 phase 2 : enfile un job d'analyse asynchrone. Le consentement\npar usage et la r\u00e9solution du provider sont v\u00e9rifi\u00e9s AVANT l'enqueue.",
+        "operationId": "run_analysis_pattern_api_v1_analysis_patterns__pattern_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pattern_id",
+            "required": true,
+            "schema": {
+              "title": "Pattern Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalysisRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisEnqueuedResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Run Analysis Pattern"
+      }
+    },
+    "/api/v1/analysis/patterns/{pattern_id}/runs/{sid}": {
+      "get": {
+        "operationId": "analysis_run_status_api_v1_analysis_patterns__pattern_id__runs__sid__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pattern_id",
+            "required": true,
+            "schema": {
+              "title": "Pattern Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisRunStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Analysis Run Status"
+      }
+    },
+    "/api/v1/analysis/patterns/{pattern_id}/runs/{sid}/cancel": {
+      "post": {
+        "operationId": "cancel_analysis_run_api_v1_analysis_patterns__pattern_id__runs__sid__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pattern_id",
+            "required": true,
+            "schema": {
+              "title": "Pattern Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Cancel Analysis Run Api V1 Analysis Patterns  Pattern Id  Runs  Sid  Cancel Post",
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Cancel Analysis Run"
       }
     },
     "/api/v1/assets/{aid}/compare": {
