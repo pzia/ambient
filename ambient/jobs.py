@@ -481,7 +481,7 @@ def _infer_tiny(j, audio, cmd, deadline):
     with db() as d:
         lead = get_reference(d, j["asset"]).lead_in_samples
     sections = tiny_quality.sections(pcm, lead) if plan.prefix else [(0, len(pcm) // 2)]
-    events = []
+    events: list[dict] = []
     for start, end in sections:
         with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as output:
             chunk = pcm[start * 2:end * 2]
