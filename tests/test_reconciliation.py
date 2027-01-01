@@ -145,7 +145,7 @@ def test_runtime_schema_preserves_sql_schema_and_survives_reinit():
         register_audio_reference(d, sid, "a" * 32, make_reference())
         after = [tuple(row) for row in d.execute("select type,name,sql from sqlite_master order by name")]
         assert before == after
-        assert d.execute("pragma user_version").fetchone()[0] == 1
+        assert d.execute("pragma user_version").fetchone()[0] == store.SCHEMA_VERSION
     store.init()
     with store.db() as d:
         state = get_state(d, sid)

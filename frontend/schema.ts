@@ -1392,6 +1392,8 @@ export interface components {
             models: components["schemas"]["ModelAvailability"];
             /** Mounted */
             mounted: boolean;
+            /** Oldest Job Age */
+            oldest_job_age?: number | null;
             /** Pending Clips */
             pending_clips: number;
             /** Pending Oldest Age S */

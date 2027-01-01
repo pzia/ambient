@@ -141,6 +141,20 @@ def backlog_seconds() -> float:
     return row[0] / 1000.0
 
 
+def oldest_job_age() -> float | None:
+    """#186 : âge (secondes) du plus ancien job non terminé, d'après
+    ``jobs.created``. None si la file est vide. Utilisé par l'admission et la
+    préemption (#92)."""
+    with db() as d:
+        row = d.execute(
+            "select min(created) from jobs where state in ('pending','running','cancelling')"
+        ).fetchone()
+    created = row[0]
+    if created is None:
+        return None
+    return max(0.0, time.time() - created)
+
+
 def suggest_profiles() -> list[str]:
     """#92 : profils bornés proposés d'après les capacités détectées.
 
@@ -789,7 +803,7 @@ def reprocess(asset: str, profile: str) -> int:
             return existing["id"]
         # Crée un nouveau job
         cur = d.execute(
-            "insert into jobs(asset,profile,state) values(?,?,?)",
+            "insert into jobs(asset,profile,state,created) values(?,?,?,unixepoch())",
             (asset, profile, "pending"),
         )
         return cur.lastrowid

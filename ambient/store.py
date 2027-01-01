@@ -11,6 +11,8 @@ WORKERS_DDL = """create table if not exists workers(
         retry_count integer default 0, next_retry_at real,
         last_error_code text, updated real)"""
 
+SCHEMA_VERSION = 2  # #186 : v2 ajoute jobs.created (horodatage de création)
+
 
 def root():
     return Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share")) / "ambient"
@@ -35,7 +37,7 @@ def init():
     with sqlite3.connect(root() / "hot/db") as d:
         d.row_factory = sqlite3.Row
         d.execute("pragma journal_mode=wal")
-        if d.execute("pragma user_version").fetchone()[0] > 1:
+        if d.execute("pragma user_version").fetchone()[0] > SCHEMA_VERSION:
             raise RuntimeError("Schéma incompatible")
         d.executescript("""
   begin immediate;
@@ -44,7 +46,7 @@ def init():
   create virtual table if not exists search using fts5(body);
   create table if not exists ops(seq integer primary key,sid integer references sessions,rev integer,origin text,payload text,oid text unique,unique(sid,rev));
   create table if not exists assets(id text primary key,sid integer references sessions,source text,start real,ms integer,sha text,volume text default '',done real);
-  create table if not exists jobs(id integer primary key,asset text references assets,profile text,state text default 'pending',tries integer default 0,due real default 0,result text,events text,unique(asset,profile));
+  create table if not exists jobs(id integer primary key,asset text references assets,profile text,state text default 'pending',tries integer default 0,due real default 0,result text,events text,created real,unique(asset,profile));
   create table if not exists job_versions(id integer primary key,job_id integer references jobs,asset text,profile text,result text,events text,created real);
   create table if not exists runtime(key text primary key,value text);
   create table if not exists documents(sid integer references sessions,rev integer,kind text,source text,value text,primary key(sid,rev,kind,source));
@@ -58,7 +60,6 @@ def init():
         last_error_code text, updated real);
   create index if not exists ready on jobs(profile,state,due);
   create index if not exists tracks on assets(sid,start);
-  pragma user_version=1;
   commit;
   """)
         d.execute(
@@ -70,6 +71,35 @@ def init():
         from . import core
 
         core.migrate_active_to_target(d)
+        # #186 : migre le schéma v1 → v2 (jobs.created), transactionnel et
+        # idempotent. Les bases neuves sont déjà en v2 après le script ci-dessus.
+        migrate_to_current(d)
+
+
+def migrate_to_current(d) -> None:
+    """#186 : migre la base au schéma courant, de façon transactionnelle et
+    idempotente. v1 → v2 : ajout de ``jobs.created`` (horodatage de création,
+    ``due`` approxime la date des jobs existants). Refuse les schémas plus
+    récents que ce binaire (refus des changements destructeurs).
+    """
+    version = d.execute("pragma user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"Schéma v{version} plus récent que ce binaire (v{SCHEMA_VERSION})"
+        )
+    if version == SCHEMA_VERSION:
+        return  # idempotent : déjà à jour
+    if version == 0:
+        # Base neuve : init() vient de créer les tables au schéma v2.
+        d.execute(f"pragma user_version={SCHEMA_VERSION}")
+        return
+    if version == 1:
+        with d:  # transaction : commit à la sortie, rollback en cas d'erreur
+            d.execute("alter table jobs add column created real")
+            d.execute("update jobs set created=due where created is null")
+            d.execute(f"pragma user_version={SCHEMA_VERSION}")
+        return
+    raise RuntimeError(f"Migration inconnue depuis le schéma v{version}")
 
 
 def settings(d):

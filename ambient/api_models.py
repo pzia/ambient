@@ -314,6 +314,7 @@ class DoctorResponse(ResponseModel):
     capture_sources: dict[str, CaptureSource] | None = None
     job_errors: JobErrors | None = None
     backlog_seconds: float
+    oldest_job_age: float | None = None  # #186 : âge du plus ancien job non terminé
     suggested_profiles: list[STTProfile]
     space: bool
     purge_blocked: int
