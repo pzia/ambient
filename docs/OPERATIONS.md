@@ -44,7 +44,7 @@ Checks : versions système Python/SQLite/FTS, PipeWire/WirePlumber et appareils,
 
 Évaluation de capture (#96/#153/#156/#175) : `capture_assessment` distingue arrêt volontaire (`capture_stopped`), démarrage (`capture_starting`, aucune trame lue ou bascule en cours), statistiques périmées (`capture_stale`, > 30 s sans publication — processus vraisemblablement arrêté), absence de source (`no_source`), disque plein (`capture_no_space`), énumération en échec (`capture_enum_error`), dégradé (`capture_degraded` : trames perdues, redémarrages, erreurs d'écriture), blocage total (`capture_blocked`, aucune trame dans la fenêtre de 4 s), **blocage partiel** (`capture_source_blocked`, #175 : une source muette au-delà de 4 s pendant que d'autres circulent), **perte d'une source** (`capture_source_lost`, #175 : une source configurée absente des sources voulues alors que d'autres capturent) et échec STT (`stt_failure`, capture saine mais jobs en échec). Seuils : fenêtre de fraîcheur par source `CAPTURE_FRAME_WINDOW_S = 4 s` (tick CLOCK_BOOTTIME de dernière trame publié par piste dans `capture.tracks.<nom>.last`), retrait d'une piste muette après 5 s par la boucle de capture (puis redémarrage compté dans `track_restarts`), péremption des statistiques `CAPTURE_STALE_S = 30 s`. Le détail par source est exposé dans `capture_sources` (statut `ok`/`starting`/`blocked`/`lost` + `silent_s`) ; une source fraîchement activée peut apparaître `lost` jusqu'à la publication suivante (~1 s), le statut se corrige seul. Scénario de validation terrain pour #89 : configurer deux entrées audio, vérifier `capture_ok` avec deux flux ; débrancher l'une des deux → `capture_source_lost` dans doctor, l'API, l'UI (alerte + libellé « source perdue ») et l'applet GNOME (icône d'avertissement, titre générique sans nom de source) ; rebrancher → retour à `capture_ok` ; couper le flux d'une source logique (source muette) → `capture_source_blocked` puis `capture_degraded` après retrait/redémarrage de la piste ; tout couper → `capture_blocked` ; désactiver Record → `capture_stopped`. Les causes #156 et les compteurs cumulés #155 sont conservés ; l'anonymisation #157 couvre les nouveaux porteurs de noms (`capture.wanted`, `capture_sources`).
 
-Erreurs de jobs (#137) : `job_errors` dans doctor/API expose `by_code` (compteurs cumulatifs d'événements d'erreur par code stable — `TINY.EMPTY_TRANSCRIPT`, `TINY.INCOMPLETE_TRANSCRIPT`, `TINY.STATIONARY_SIGNAL`, `TINY.TIMEOUT`, `TINY.NATIVE_EXIT`, `TINY.INVALID_JSON`, `TINY.SPAWN_ERROR`, `JOB.INFER_ERROR` — retries et échecs terminaux confondus, comme le journal), `last` (dernier événement : code, tentative, profil, job, horodatage, sans texte ni chemin) et `failed_tries` (distribution des `tries` des jobs `failed`). `jobs.tries` compte les tentatives d'inférence par job (échec terminal observé à `tries=3`) ; `workers.retry_count` (`workers.json`) compte les redémarrages de la boucle de supervision et ne prouve ni l'absence de crash du décodeur ni la santé de la preview. Expertise, faits mesurés et protocole de mesure restante (#89) dans [EXPERTISE-0137](docs/EXPERTISE-0137-tiny-failures.md).
+Erreurs de jobs (#137) : `job_errors` dans doctor/API expose `by_code` (compteurs cumulatifs d'événements d'erreur par code stable — `TINY.EMPTY_TRANSCRIPT`, `TINY.TIMEOUT`, `TINY.NATIVE_EXIT`, `TINY.INVALID_JSON`, `TINY.SPAWN_ERROR`, `JOB.INFER_ERROR` — retries et échecs terminaux confondus, comme le journal), `last` (dernier événement : code, tentative, profil, job, horodatage, sans texte ni chemin) et `failed_tries` (distribution des `tries` des jobs `failed`). `jobs.tries` compte les tentatives d'inférence par job (échec terminal observé à `tries=3`) ; `workers.retry_count` (`workers.json`) compte les redémarrages de la boucle de supervision et ne prouve ni l'absence de crash du décodeur ni la santé de la preview. Expertise, faits mesurés et protocole de mesure restante (#89) dans [EXPERTISE-0137](docs/EXPERTISE-0137-tiny-failures.md).
 
 Logs structurés JSONL/journald : event, level, timestamp, component, ids, duration, error_code, version, détails expurgés. Pas de texte audio/transcript, prompt, pièces jointes, chemins privés complets, clés/API headers ou URL contenant credentials. Test de redaction incluant erreurs provider qui répercutent un prompt/secret ; rapport LLM réduit par défaut, aucun envoi silencieux. Analyse LLM propose, n'exécute pas de réparations arbitraires. Rapport local disponible sans réseau.
 
@@ -329,6 +329,25 @@ ambient bench --corpus /chemin/du/corpus --output ./bench-results
   synthétique externe et les mesures multi-modèles réelles restent à exécuter
   sur le poste cible avec les modèles installés.
 
+### Corpus public de référence pour `--corpus-url` (#200 phase 2)
+
+Choix retenu : **Common Voice (Mozilla), sous-ensemble français — licence CC0**
+(domaine public), avec références texte transcrites permettant le calcul
+WER/CER. C'est la source publique la plus permissive et la mieux alignée avec
+les besoins francophone du benchmark d'intégration/robustesse.
+
+- Page des datasets versionnés : https://commonvoice.mozilla.org/fr/datasets
+- L'URL exacte du dump versionné à passer à `--corpus-url` est à renseigner au
+  moment de l'utilisation (le dump complet est volumineux : extraire un
+  sous-ensemble borné de segments avec leurs références).
+- Limites : il s'agit de parole **humaine** — ce corpus ne remplace pas le
+  corpus français autorisé indépendant de #90, et ne démontre pas à lui seul
+  la qualité sur parole humaine (#185 reste le ticket d'évaluation).
+- Le téléchargement n'a lieu qu'à l'invocation explicite de
+  `ambient bench --corpus-url URL` ; le manifeste et les SHA-256 des segments
+  sont vérifiés à la réception, avec erreurs actionnables (réseau, checksum,
+  archive invalide, espace disque).
+
 ## TinyASR et continuité de la transcription (#227)
 
 ### Installation et retour arrière
@@ -400,6 +419,9 @@ installations temporaires. Elle réutilise le calcul WER/CER de `ambient bench`
 et compare les mêmes signaux synthétiques, un thread pour le binaire direct,
 largeurs 1 et 4, RMS 0 et 12, puis le job durable et la preview en temps réel.
 La pause ajoutée dure 740 ms en plus du silence produit par le synthétiseur.
+Le bruit stationnaire est un signal aléatoire déterministe à ±600 sur 2 s.
+Un rejet pour signal stationnaire est attendu en l’absence de mots.
+Le RTF des jobs cumule les calculs des essais, hors délai entre les reprises.
 Les lignes DIRECT, ATTEMPT et JOB donnent les mesures par cas. La mémoire indiquée
 est le pic cumulé des processus enfants. Le p95 par job sur un à trois essais
 ne mesure pas l’endurance. Le champ `quality_code` de `ambient bench` en mode

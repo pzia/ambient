@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import random
 import resource
 import subprocess
 import sys
@@ -66,6 +67,7 @@ def measure(models, samples):
 
         audio.save(pcm, "synthetic", time.time())
         durations = []
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
         for _ in range(3):
             start = time.monotonic()
             if not jobs.step():
@@ -85,7 +87,10 @@ def measure(models, samples):
                 d.execute("update jobs set due=0 where id=?", (job["id"],))
         if name == "short" and job["state"] != "completed":
             raise RuntimeError("no final on short French control")
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
         print("JOB", json.dumps(dict(case=name, state=job["state"], attempts=len(durations),
+              cpu=round(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 3),
+              children_peak_kib=after.ru_maxrss, rtf=round(sum(durations) * 32 / len(pcm), 3),
               p95_ms=bench._latency_p95(durations), replay_s=(len(durations)-1)*len(pcm)/32000,
               **metrics(ref, job["result"] or ""))), flush=True)
         if not job["events"] or job["state"] not in ("failed", "completed"):
@@ -133,9 +138,13 @@ def main():
     count = (30 * 32000 - len(tail)) // len(unit)
     long_clip = (unit * count + tail).ljust(30 * 32000, b"\0")
     long_ref = (first + " " + last + " ") * count + last
+    rng = random.Random(227)
+    noise = b"".join(rng.choice((-600, 600)).to_bytes(2, "little", signed=True)
+                     for _ in range(32000))
     cases = [("short", short, first),
              ("pause", short + bytes(23680) + tail, first + " " + last),
              ("silence", bytes(32000), ""),
+             ("noise", noise, ""),
              ("long", long_clip, long_ref)]
     for directory in sys.argv[1:]:
         models = Path(directory).resolve(strict=True)
