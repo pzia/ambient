@@ -800,12 +800,22 @@ def reprocess(asset: str, profile: str) -> int:
                 "update jobs set state='pending',tries=0,due=0,result=null,events=null where id=?",
                 (existing["id"],),
             )
+            # #206 phase 2 : un job réinitialisé par reprocess est du
+            # retraitement ; l'action explicite redéfinit l'origine.
+            from . import job_origin
+
+            job_origin.mark_origin(
+                d, asset, profile, job_origin.REPROCESS, overwrite=True
+            )
             return existing["id"]
         # Crée un nouveau job
         cur = d.execute(
             "insert into jobs(asset,profile,state,created) values(?,?,?,unixepoch())",
             (asset, profile, "pending"),
         )
+        from . import job_origin
+
+        job_origin.mark_origin(d, asset, profile, job_origin.REPROCESS, overwrite=True)
         return cur.lastrowid
 
 

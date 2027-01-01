@@ -156,6 +156,12 @@ def register(clip: Clip):
                 "insert or ignore into jobs(asset,profile,created) values(?,?,unixepoch())",
                 [(clip.aid, p) for p in clip.profiles],
             )
+            # #206 phase 2 : les jobs créés par la capture sont du live
+            # (marquage non destructif par couple asset/profile).
+            from . import job_origin
+
+            for p in clip.profiles:
+                job_origin.mark_origin(d, clip.aid, p, job_origin.LIVE)
         return sid
 
 
