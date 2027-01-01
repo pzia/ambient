@@ -198,6 +198,7 @@ def main():
 
         profiles = None
         corpus = None
+        corpus_url = None
         output = None
         simulated = False
         i = 0
@@ -209,6 +210,9 @@ def main():
             elif arg == "--corpus" and i + 1 < len(args):
                 corpus = args[i + 1]
                 i += 2
+            elif arg == "--corpus-url" and i + 1 < len(args):
+                corpus_url = args[i + 1]
+                i += 2
             elif arg == "--output" and i + 1 < len(args):
                 output = args[i + 1]
                 i += 2
@@ -218,7 +222,13 @@ def main():
             else:
                 sys.exit(f"Argument inconnu pour bench : {arg}")
         try:
-            bench.main(profiles=profiles, corpus=corpus, output=output, simulated=simulated)
+            bench.main(
+                profiles=profiles,
+                corpus=corpus,
+                corpus_url=corpus_url,
+                output=output,
+                simulated=simulated,
+            )
         except bench.BenchError as exc:
             sys.exit(str(exc))
         return

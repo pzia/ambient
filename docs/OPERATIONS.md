@@ -328,3 +328,22 @@ ambient bench --corpus /chemin/du/corpus --output ./bench-results
   humaine ni la tenue en endurance (#89/#32). Le téléchargement d'un corpus
   synthétique externe et les mesures multi-modèles réelles restent à exécuter
   sur le poste cible avec les modèles installés.
+
+### Corpus public de référence pour `--corpus-url` (#200 phase 2)
+
+Choix retenu : **Common Voice (Mozilla), sous-ensemble français — licence CC0**
+(domaine public), avec références texte transcrites permettant le calcul
+WER/CER. C'est la source publique la plus permissive et la mieux alignée avec
+les besoins francophone du benchmark d'intégration/robustesse.
+
+- Page des datasets versionnés : https://commonvoice.mozilla.org/fr/datasets
+- L'URL exacte du dump versionné à passer à `--corpus-url` est à renseigner au
+  moment de l'utilisation (le dump complet est volumineux : extraire un
+  sous-ensemble borné de segments avec leurs références).
+- Limites : il s'agit de parole **humaine** — ce corpus ne remplace pas le
+  corpus français autorisé indépendant de #90, et ne démontre pas à lui seul
+  la qualité sur parole humaine (#185 reste le ticket d'évaluation).
+- Le téléchargement n'a lieu qu'à l'invocation explicite de
+  `ambient bench --corpus-url URL` ; le manifeste et les SHA-256 des segments
+  sont vérifiés à la réception, avec erreurs actionnables (réseau, checksum,
+  archive invalide, espace disque).
