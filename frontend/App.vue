@@ -50,7 +50,11 @@ const list = ref<any[]>([]),
   audio = ref(""),
   showDecorations = ref(true),
   speakerAssignments = ref<any[]>([]),
-  speakerConflicts = ref<any[]>([]);
+  speakerConflicts = ref<any[]>([]),
+  // #93 phase 2 : catalogue des modèles (installation explicite, activation).
+  modelsCatalog = ref<any[]>([]),
+  modelsError = ref(""),
+  installing = ref("");
 const apiConnected = ref(false),
   sseConnected = ref(false),
   diagnosticsOpen = ref(false),
@@ -566,6 +570,43 @@ async function check() {
     throw e;
   }
 }
+// #93 phase 2 : catalogue des modèles. Installation sur action explicite
+// (bouton « Installer »), activation dans les profils actifs. Les erreurs
+// sont actionnables et affichées dans la section.
+async function loadModels() {
+  try {
+    const { data, error } = await client.GET("/api/v1/models");
+    modelsCatalog.value = error ? [] : (data ?? []);
+  } catch {
+    modelsCatalog.value = [];
+  }
+}
+async function installModel(profile: string) {
+  installing.value = profile;
+  modelsError.value = "";
+  try {
+    const r = await request("/models/" + profile + "/install", "POST");
+    message.value = r.message;
+  } catch {
+    modelsError.value =
+      "Installation refusée — réessayez ou vérifiez la connexion";
+  } finally {
+    installing.value = "";
+    await loadModels();
+  }
+}
+async function toggleModelActive(profile: string, active: boolean) {
+  modelsError.value = "";
+  try {
+    await request("/models/" + profile + "/active", "PUT", { active });
+    await loadModels();
+    await check();
+    message.value = active ? "Profil activé" : "Profil désactivé";
+  } catch {
+    modelsError.value =
+      "Activation refusée — installez et vérifiez le modèle d'abord";
+  }
+}
 // #115 : renommage manuel du titre. Entrée valide, Échap annule, la perte de
 // focus valide (règle documentée). La session ciblée est figée au départ pour
 // ne jamais renommer la mauvaise session si l'utilisateur change de session.
@@ -925,6 +966,7 @@ onMounted(async () => {
     await refresh();
     if (list.value.length) await select(list.value[0].id);
     await check();
+    await loadModels();
     setInterval(() => {
       if (panel.value)
         request("/devices")
@@ -1505,6 +1547,35 @@ onUnmounted(() => {
             traite les extraits sur secteur.</small
           >
         </template>
+        <h3>Catalogue des modèles</h3>
+        <p v-if="modelsError" role="alert" class="badge alert">
+          {{ modelsError }}
+        </p>
+        <div v-for="m in modelsCatalog" :key="m.profile" class="model-row">
+          <b>{{ m.label }}</b>
+          <small>{{ m.licence }} · {{ m.role }}</small>
+          <small v-if="m.note">{{ m.note }}</small>
+          <span>{{
+            m.installed && m.verified
+              ? "installé · checksum vérifié"
+              : m.installable
+                ? "non installé"
+                : "installation CLI"
+          }}</span>
+          <button
+            v-if="m.installable && !m.installed"
+            :disabled="installing === m.profile"
+            @click="installModel(m.profile)"
+          >
+            {{ installing === m.profile ? "Installation…" : "Installer" }}
+          </button>
+          <button
+            v-if="m.installed && m.verified"
+            @click="toggleModelActive(m.profile, !m.active)"
+          >
+            {{ m.active ? "Désactiver" : "Activer" }}
+          </button>
+        </div>
       </div>
       <div id="advanced-options" class="options" v-show="advanced">
         <h3>Diagnostic</h3>
@@ -2007,6 +2078,17 @@ section {
 }
 .settings summary {
   cursor: pointer;
+}
+.model-row {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.model-row button {
+  justify-self: start;
 }
 .provider-entry {
   display: grid;

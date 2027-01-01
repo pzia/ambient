@@ -891,3 +891,102 @@ async function applyAndCheck(page: any) {
     page.getByText(/Paramètres (enregistrés|refusés)/),
   ).toBeVisible();
 }
+
+test("catalogue des modèles : installation explicite et activation (#93 phase 2)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  // État mutable du modèle nano, piloté par les routes mockées.
+  let nanoState: "absent" | "installe" | "actif" = "absent";
+  const nano = () => ({
+    profile: "nano",
+    label: "Cohere Transcribe 2 Nano Q4_K",
+    licence: "Apache-2.0",
+    source: "cstr",
+    role: "Reconnaissance locale rapide.",
+    note: "",
+    installable: true,
+    installed: nanoState !== "absent",
+    verified: nanoState === "actif" || nanoState === "installe",
+    active: nanoState === "actif",
+    files: [
+      {
+        name: "nano.gguf",
+        present: nanoState !== "absent",
+        sha256_ok: nanoState !== "absent",
+      },
+    ],
+  });
+  const other = (profile: string, installable: boolean) => ({
+    profile,
+    label: profile,
+    licence: "MIT",
+    source: "s",
+    role: "r",
+    note: installable ? "" : "exception CLI",
+    installable,
+    installed: false,
+    verified: false,
+    active: false,
+    files: [],
+  });
+  await page.route("**/api/v1/models", (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...other("tiny", false),
+          installed: true,
+          verified: true,
+          active: true,
+        },
+        nano(),
+        other("2b", true),
+        other("small", true),
+        other("turbo", true),
+        other("parakeet", false),
+      ],
+    }),
+  );
+  await page.route("**/api/v1/models/nano/install", (route) => {
+    nanoState = "installe";
+    return route.fulfill({
+      json: {
+        profile: "nano",
+        installed: true,
+        verified: true,
+        message: "Cohere Transcribe 2 Nano Q4_K installé et checksum vérifié.",
+      },
+    });
+  });
+  await page.route("**/api/v1/models/nano/active", (route) => {
+    nanoState = "actif";
+    return route.fulfill({ json: nano() });
+  });
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await expect(page.getByText("Catalogue des modèles")).toBeVisible();
+  const nanoRow = page.locator(".model-row", {
+    hasText: "Cohere Transcribe 2 Nano",
+  });
+  await expect(nanoRow.getByText("non installé")).toBeVisible();
+  // Installation sur action explicite
+  await nanoRow.getByRole("button", { name: "Installer" }).click();
+  await expect(
+    page.getByText(
+      "Cohere Transcribe 2 Nano Q4_K installé et checksum vérifié.",
+    ),
+  ).toBeVisible();
+  // Après installation : activation du profil
+  await nanoRow.getByRole("button", { name: "Activer" }).click();
+  await expect(page.getByText("Profil activé")).toBeVisible();
+  await expect(
+    nanoRow.getByRole("button", { name: "Désactiver" }),
+  ).toBeVisible();
+  await browser.close();
+});
