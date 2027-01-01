@@ -255,6 +255,11 @@ def step():
         # #138 phase 2 : aucune requête summary/stt en attente, on traite
         # une analyse en attente (ses propres transactions).
         step_analysis(now)
+        # #180 phase 1 : passe de la file orchestrée de pipeline (aussi
+        # ses propres transactions, handlers injectables).
+        from . import pipeline
+
+        pipeline.step(now)
         return
     try:
         with db(True) as d:
