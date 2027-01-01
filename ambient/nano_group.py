@@ -128,7 +128,8 @@ def build_group_asset(d, group: list) -> tuple[str, int]:
         legacy_reference(first["source"], first["start"], total_ms),
     )
     cur = d.execute(
-        "insert into jobs(asset,profile,state) values(?, 'nano', 'running')", (aid,)
+        "insert into jobs(asset,profile,state,created) values(?, 'nano', 'running', unixepoch())",
+        (aid,),
     )
     for row in group:
         d.execute("update jobs set state='running' where id=?", (row["job_id"],))

@@ -381,13 +381,19 @@ def test_run_schema_migrations_identical(tmp_path):
 
 
 def test_run_schema_migrations_incompatible_version(tmp_path):
-    """run_schema_migrations refuse user_version différent de 1."""
+    """run_schema_migrations refuse les versions incompatibles : live plus
+    récente que source, ou source au-delà du schéma connu du binaire."""
     live_db = root() / "hot/db"
-    make_sqlite_db(live_db, schema_version=1)
     source_db = tmp_path / "source.db"
-    make_sqlite_db(source_db, schema_version=2)
     snapshot = tmp_path / "snapshot.db"
-
+    # live plus récente que source → refus
+    make_sqlite_db(live_db, schema_version=2)
+    make_sqlite_db(source_db, schema_version=1)
+    with pytest.raises(RuntimeError, match="Migration non compatible"):
+        update.run_schema_migrations(live_db, source_db, snapshot)
+    # source au-delà du schéma connu → refus
+    make_sqlite_db(live_db, schema_version=1)
+    make_sqlite_db(source_db, schema_version=99)
     with pytest.raises(RuntimeError, match="Migration non compatible"):
         update.run_schema_migrations(live_db, source_db, snapshot)
 

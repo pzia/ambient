@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -62,6 +63,17 @@ def stage_sources(stage, old):
     )
 
 
+def _norm_schema(rows):
+    """Normalise le SQL stocké pour la comparaison de schémas (#186) :
+    ALTER TABLE ADD COLUMN réécrit le SQL avec un espace après la virgule
+    (``, created real``) là où un CREATE neuf n'en a pas. La comparaison
+    ignore les espaces autour des ponctuateurs, sans toucher aux littéraux.
+    """
+    return [
+        (name, re.sub(r"\s*([,()])\s*", r"\1", sql)) for name, sql in rows
+    ]
+
+
 def validate(stage, backup):
     # Restore a verified text-only backup into a disposable XDG home.
     with tempfile.TemporaryDirectory() as folder:
@@ -80,11 +92,30 @@ def validate(stage, backup):
                 (root() / "hot/db").as_uri() + "?mode=ro", uri=True
             ) as live,
         ):
-            for d in (candidate, live):
-                if d.execute("pragma user_version").fetchone()[0] != 1:
+            # #186 : la base live peut être en v1. On migre une COPIE de live
+            # au schéma courant (live reste intacte, ouverte en lecture seule)
+            # avant de comparer les schémas avec la candidate v2 : cela prouve
+            # que la migration v1 → v2 produit exactement le schéma attendu.
+            from ambient.store import migrate_to_current
+
+            migrated = sqlite3.connect(Path(folder) / "live-migrated.db")
+            try:
+                live.backup(migrated)
+                migrate_to_current(migrated)
+                candidate_version = candidate.execute(
+                    "pragma user_version"
+                ).fetchone()[0]
+                migrated_version = migrated.execute(
+                    "pragma user_version"
+                ).fetchone()[0]
+                if candidate_version != migrated_version:
                     raise RuntimeError("Migration non compatible")
-            if candidate.execute(schema).fetchall() != live.execute(schema).fetchall():
-                raise RuntimeError("Schéma différent")
+                if _norm_schema(candidate.execute(schema).fetchall()) != _norm_schema(
+                    migrated.execute(schema).fetchall()
+                ):
+                    raise RuntimeError("Schéma différent")
+            finally:
+                migrated.close()
         subprocess.run([root() / "current/launcher", "backup", backup], check=True)
         with backup.open("rb") as f:
             os.fsync(f.fileno())

@@ -37,7 +37,7 @@ from packaging.version import Version
 
 from deploy import gnome_extension
 
-from .store import db, root, settings
+from .store import SCHEMA_VERSION, db, migrate_to_current, root, settings
 
 REPO = "pzia/ambient"
 UNITS = ["ambient-api", "ambient-core"]
@@ -430,11 +430,18 @@ def snapshot_database(snapshot_path: Path, live_db: Path | None = None) -> None:
             live.backup(snap)
 
 
+def _norm_sql(sql: str) -> str:
+    """Normalise le SQL stocké (#186) : ALTER TABLE ADD COLUMN réécrit le SQL
+    avec un espace après la virgule là où un CREATE neuf n'en a pas. La
+    comparaison ignore les espaces autour des ponctuateurs."""
+    return re.sub(r"\s*([,()])\s*", r"\1", sql)
+
+
 def _schema_objects(d: sqlite3.Connection) -> dict[tuple[str, str], str]:
     rows = d.execute(
         "select type,name,sql from sqlite_master where sql is not null"
     ).fetchall()
-    return {(row[0], row[1]): row[2] for row in rows}
+    return {(row[0], row[1]): _norm_sql(row[2]) for row in rows}
 
 
 def schema_objects(db_path: Path) -> dict[tuple[str, str], str]:
@@ -484,20 +491,34 @@ def additive_schema_statements(live_db: Path, source_db: Path) -> list[str]:
 def run_schema_migrations(
     live_db: Path, source_db: Path, snapshot_path: Path
 ) -> bool:
-    """Applique transactionnellement les ajouts de tables et d'index.
+    """Applique transactionnellement les migrations de schéma.
 
-    Les objets existants doivent être strictement identiques. Les ajouts sont
-    rétrocompatibles : en cas de rollback du code, l'ancienne version ignore les
-    nouvelles tables et index vides. Retourne ``True`` si une migration a été
-    appliquée, ``False`` si les schémas étaient déjà identiques.
+    - Si ``live`` est d'une version antérieure à ``source`` (#186), la
+      migration de version est jouée via ``store.migrate_to_current``
+      (transactionnelle, idempotente).
+    - À version égale, seuls les ajouts de tables et d'index sont appliqués ;
+      les objets existants doivent être strictement identiques. Les ajouts
+      sont rétrocompatibles : en cas de rollback du code, l'ancienne version
+      ignore les nouvelles tables et index vides.
+    Retourne ``True`` si une migration a été appliquée, ``False`` si les
+    schémas étaient déjà identiques.
     """
     source_version = get_user_version(source_db)
     live_version = get_user_version(live_db)
-    if source_version != 1 or live_version != 1:
+    if source_version > SCHEMA_VERSION or live_version > source_version:
         raise RuntimeError(
             f"Migration non compatible : live={live_version}, source={source_version}"
         )
     snapshot_database(snapshot_path, live_db)
+    if live_version < source_version:
+        # #186 : migration de version (ex. v1 → v2) sur la base live.
+        with sqlite3.connect(live_db) as d:
+            migrate_to_current(d)
+        if get_user_version(live_db) != source_version or not compare_schemas(
+            live_db, source_db
+        ):
+            raise RuntimeError("Schéma différent après migration de version")
+        return True
     statements = additive_schema_statements(live_db, source_db)
     if not statements:
         if not compare_schemas(live_db, source_db):

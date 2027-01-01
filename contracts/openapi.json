@@ -1174,6 +1174,17 @@
             "title": "Mounted",
             "type": "boolean"
           },
+          "oldest_job_age": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Job Age"
+          },
           "pending_clips": {
             "title": "Pending Clips",
             "type": "integer"

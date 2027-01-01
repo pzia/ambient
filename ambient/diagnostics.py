@@ -156,6 +156,7 @@ def doctor(deep=False):
             "failed_tries": failed_tries,
         },
         backlog_seconds=jobs.backlog_seconds(),  # #92 : file d'attente STT
+        oldest_job_age=jobs.oldest_job_age(),  # #186 : âge du plus ancien job
         suggested_profiles=jobs.suggest_profiles(),  # #92 : profils bornés proposés
         space=audio.room(),
         purge_blocked=purge_blocked,  # #103 : purges bloquées (seul exemplaire)

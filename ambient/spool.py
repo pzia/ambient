@@ -153,7 +153,7 @@ def register(clip: Clip):
             d.execute("update assets set done=? where id=?", (time.time(), clip.aid))
         else:
             d.executemany(
-                "insert or ignore into jobs(asset,profile) values(?,?)",
+                "insert or ignore into jobs(asset,profile,created) values(?,?,unixepoch())",
                 [(clip.aid, p) for p in clip.profiles],
             )
         return sid

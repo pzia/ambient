@@ -222,7 +222,7 @@ def test_legacy_migration_preserves_schema_and_unknown_offsets():
         imported = get_reference(d, "a" * 32)
         unknown = get_reference(d, "c" * 32)
         assert [tuple(row) for row in d.execute("select type,name,sql from sqlite_master order by name")] == schema
-        assert d.execute("pragma user_version").fetchone()[0] == 1
+        assert d.execute("pragma user_version").fetchone()[0] == store.SCHEMA_VERSION
     assert imported.legacy is True
     assert imported.time_base == "source-relative"
     assert imported.start_sample is None
