@@ -8,6 +8,9 @@ restent intactes (environnement isolé et restauré).
 
 import json
 import os
+import shutil
+import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -122,6 +125,80 @@ def test_reports_written_without_private_paths(tmp_path):
     assert "synthétique ne démontre ni la qualité" in content  # limites documentées
     # Les textes de références ne sont pas exportés (contenus exclus)
     assert "deux tons synthétiques" not in content
+
+
+# --- #200 phase 2 : téléchargement explicite d'un corpus public ---
+
+
+def _make_corpus_zip(tmp_path: Path) -> Path:
+    """Archive ZIP de corpus valide pour les tests (aucun réseau en CI)."""
+
+    corpus = tmp_path / "corpus-src"
+    bench.materialize_corpus(corpus)
+    archive = tmp_path / "corpus.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for f in sorted(corpus.iterdir()):
+            zf.write(f, f.name)
+    return archive
+
+
+def test_download_and_extract_corpus(tmp_path, monkeypatch):
+
+    # Pas de réseau en CI : le téléchargement est simulé par une copie locale
+    archive = _make_corpus_zip(tmp_path)
+
+    def fake_download(url, dest):
+        assert url == "https://example.test/corpus.zip"
+        shutil.copy(archive, dest)
+
+    monkeypatch.setattr(bench, "_download_archive", fake_download)
+    result = bench.run_bench(
+        profiles=["tiny"],
+        corpus_url="https://example.test/corpus.zip",
+        simulated=True,
+    )
+    tiny = next(p for p in result["profiles"] if p["profile"] == "tiny")
+    assert tiny["status"] == "executed"
+    assert tiny["simulated"] is True
+    assert result["provenance"]["corpus_version"] == "synthetic-fixtures-2027-01"
+
+
+def test_corpus_url_rejects_non_http_scheme():
+    with pytest.raises(bench.BenchError, match="URL de corpus non supportée"):
+        bench.run_bench(
+            profiles=["tiny"], corpus_url="file:///etc/passwd", simulated=True
+        )
+
+
+def test_corpus_url_and_dir_mutually_exclusive(tmp_path):
+    with pytest.raises(bench.BenchError, match="pas les deux"):
+        bench.run_bench(
+            profiles=["tiny"],
+            corpus_dir=tmp_path,
+            corpus_url="https://example.test/c.zip",
+            simulated=True,
+        )
+
+
+def test_extract_rejects_path_traversal(tmp_path):
+
+    archive = tmp_path / "evil.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("../evil.txt", "pwn")
+    with pytest.raises(bench.BenchError, match="non autorisé"):
+        bench.extract_corpus_archive(archive, tmp_path / "out")
+
+
+def test_extract_rejects_invalid_zip(tmp_path):
+    archive = tmp_path / "notzip.zip"
+    archive.write_bytes(b"pas un zip")
+    with pytest.raises(bench.BenchError, match="ZIP"):
+        bench.extract_corpus_archive(archive, tmp_path / "out")
+
+
+def test_download_url_scheme_validation_direct(tmp_path):
+    with pytest.raises(bench.BenchError, match="URL de corpus non supportée"):
+        bench._download_archive("ftp://example.test/corpus.zip", tmp_path / "c.zip")
 
 
 def test_rejected_nonempty_is_scored_separately(monkeypatch):

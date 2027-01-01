@@ -26,10 +26,14 @@ import json
 import math
 import os
 import resource
+import shutil
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 import wave
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -76,7 +80,12 @@ CORPUS_SPEC: dict[str, Any] = {
 
 
 class BenchError(RuntimeError):
-    """Erreur actionnable de bench (manifeste, checksum, corpus)."""
+    """Erreur actionnable de bench (manifeste, checksum, corpus, réseau)."""
+
+
+MAX_ARCHIVE_BYTES = 200 * 1024 * 1024  # #200 phase 2 : bornes de téléchargement
+MAX_EXTRACT_FILES = 1000
+DOWNLOAD_TIMEOUT_S = 30
 
 
 def _sha256_file(path: Path) -> str:
@@ -160,6 +169,51 @@ def load_and_verify_manifest(directory: Path) -> dict:
         if _sha256_file(audio) != segment.get("sha256"):
             raise BenchError(f"Checksum incompatible : {segment.get('id')}")
     return manifest
+
+
+def _download_archive(url: str, dest: Path) -> None:
+    """Télécharge une archive ZIP de corpus depuis une source publique.
+
+    #200 phase 2 : téléchargement uniquement à l'invocation explicite de
+    ``ambient bench --corpus-url`` — jamais implicite. Borné en taille et en
+    temps ; erreurs actionnables sans exposer d'URL sensible dans les logs.
+    """
+    if not url.startswith(("https://", "http://")):
+        raise BenchError("URL de corpus non supportée (https:// ou http:// attendu)")
+    try:
+        with (
+            urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response,
+            dest.open("wb") as f,
+        ):
+            shutil.copyfileobj(response, f, length=1024 * 1024)
+    except (OSError, urllib.error.URLError) as e:
+        raise BenchError(
+            "Téléchargement du corpus impossible (réseau ou URL inaccessible)"
+        ) from e
+    if dest.stat().st_size > MAX_ARCHIVE_BYTES:
+        raise BenchError("Archive de corpus trop volumineuse (espace disque)")
+
+
+def extract_corpus_archive(archive: Path, directory: Path) -> None:
+    """Extrait une archive ZIP de corpus en validant les chemins (#200).
+
+    Refuse le path traversal et borne le nombre de fichiers. Le manifeste et
+    les checksums sont vérifiés ensuite par ``load_and_verify_manifest``.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    root = directory.resolve()
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            names = zf.namelist()
+            if len(names) > MAX_EXTRACT_FILES:
+                raise BenchError("Archive de corpus trop volumineuse (fichiers)")
+            for name in names:
+                target = (directory / name).resolve()
+                if not str(target).startswith(str(root) + os.sep):
+                    raise BenchError(f"Chemin non autorisé dans l'archive : {name}")
+            zf.extractall(directory)
+    except zipfile.BadZipFile as e:
+        raise BenchError("Archive de corpus invalide (ZIP illisible)") from e
 
 
 def _simulated_hypothesis(segment: dict) -> str:
@@ -328,6 +382,7 @@ def _run_profile_simulated(manifest: dict, profile: str) -> dict:
 def run_bench(
     profiles: list[str] | None = None,
     corpus_dir: Path | None = None,
+    corpus_url: str | None = None,
     simulated: bool = False,
     threads: int = 2,
 ) -> dict:
@@ -336,13 +391,23 @@ def run_bench(
     for p in selected:
         if p not in PROFILES:
             raise BenchError(f"Profil inconnu : {p}")
+    if corpus_dir is not None and corpus_url is not None:
+        raise BenchError("Utiliser --corpus ou --corpus-url, pas les deux")
     # Modèles réels résolus AVANT isolation, liés en lecture seule ensuite
     # (jamais copiés ni modifiés, jamais téléchargés implicitement).
     real_models = store.root() / "models"
     old_xdg = os.environ.get("XDG_DATA_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
-        if corpus_dir is None:
+        if corpus_url is not None:
+            # #200 phase 2 : corpus public téléchargé explicitement, extrait
+            # dans l'isolation puis vérifié (manifeste + SHA-256).
+            archive = tmp_path / "corpus.zip"
+            _download_archive(corpus_url, archive)
+            corpus_dir = tmp_path / "corpus"
+            extract_corpus_archive(archive, corpus_dir)
+            manifest = load_and_verify_manifest(corpus_dir)
+        elif corpus_dir is None:
             corpus_dir = tmp_path / "corpus"
             manifest = materialize_corpus(corpus_dir)
         else:
@@ -441,6 +506,7 @@ def write_reports(result: dict, output_dir: Path) -> None:
 def main(
     profiles: list[str] | None = None,
     corpus: str | None = None,
+    corpus_url: str | None = None,
     output: str | None = None,
     simulated: bool = False,
 ) -> None:
@@ -448,6 +514,7 @@ def main(
     result = run_bench(
         profiles=profiles,
         corpus_dir=Path(corpus) if corpus else None,
+        corpus_url=corpus_url,
         simulated=simulated,
     )
     output_dir = Path(output) if output else Path(tempfile.mkdtemp(prefix="ambient-bench-"))
