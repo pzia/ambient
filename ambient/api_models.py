@@ -59,6 +59,19 @@ class GlossaryListResponse(ResponseModel):
     entries: list[GlossaryEntryResponse]
 
 
+class GlossarySuggestionResponse(ResponseModel):
+    """#94 phase 2 : suggestion issue d'une observation de correction."""
+
+    seq: int
+    sid: int
+    term: str
+    replacement: str
+
+
+class GlossarySuggestionsResponse(ResponseModel):
+    suggestions: list[GlossarySuggestionResponse]
+
+
 class SessionTargetResponse(ResponseModel):
     """#115 phase 1 : état de la cible d'acquisition d'une session."""
 

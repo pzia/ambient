@@ -732,6 +732,41 @@ def glossary_delete(entry_id: int) -> bool:
         return True
 
 
+# --- #94 phase 2 : suggestions de corrections, validation humaine explicite ---
+@app.get(P + "/glossary/suggestions")
+def glossary_suggestions() -> api_models.GlossarySuggestionsResponse:
+    """#94 phase 2 : suggestions issues des corrections humaines."""
+    with db() as d:
+        return api_models.GlossarySuggestionsResponse(
+            suggestions=[
+                api_models.GlossarySuggestionResponse(**s)
+                for s in glossary.correction_suggestions(d)
+            ]
+        )
+
+
+@app.post(P + "/glossary/suggestions/{seq}/accept")
+def glossary_accept_suggestion(seq: int) -> api_models.GlossaryEntryResponse:
+    """#94 phase 2 : accepte une suggestion (ajout au glossaire)."""
+    with db(True) as d:
+        try:
+            entry = glossary.accept_suggestion(d, seq)
+        except KeyError:
+            raise HTTPException(404, "Suggestion introuvable ou traitée") from None
+        return api_models.GlossaryEntryResponse(**entry)
+
+
+@app.post(P + "/glossary/suggestions/{seq}/reject")
+def glossary_reject_suggestion(seq: int) -> bool:
+    """#94 phase 2 : rejette une suggestion (ne sera plus proposée)."""
+    with db(True) as d:
+        try:
+            glossary.reject_suggestion(d, seq)
+        except KeyError:
+            raise HTTPException(404, "Suggestion introuvable ou traitée") from None
+        return True
+
+
 # --- #115 phase 1 : état ouvert/fermé de la cible d'acquisition ---
 @app.post(P + "/sessions/{sid}/open", response_model=api_models.SessionTargetResponse)
 def open_session_target(sid: int) -> api_models.SessionTargetResponse:
