@@ -2,6 +2,7 @@
 activation de profil. Tests sans réseau (fetcher injecté)."""
 
 import hashlib
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -157,3 +158,64 @@ def test_last_active_profile_cannot_be_emptied(monkeypatch):
             d.execute("select value from config where id=1").fetchone()[0]
         )
         assert s.profiles == ["tiny"]
+
+
+# --- #93 phase 3 : la CLI partage les mêmes services métier ---
+
+
+def run_cli(monkeypatch, capsys, *args):
+    from ambient import __main__ as cli
+
+    monkeypatch.setattr("sys.argv", ["ambient", "models", *args])
+    cli.main()
+    captured = capsys.readouterr()
+    return captured.out, captured.err
+
+
+def test_cli_models_list(monkeypatch, capsys):
+    out, _ = run_cli(monkeypatch, capsys, "list")
+    for profile in ("tiny", "nano", "2b", "small", "turbo", "parakeet"):
+        assert profile in out
+    assert "installation CLI" in out  # tiny/parakeet exceptions
+    out, _ = run_cli(monkeypatch, capsys, "list", "--json")
+    data = json.loads(out)
+    assert {m["profile"] for m in data} == {
+        "tiny",
+        "nano",
+        "2b",
+        "small",
+        "turbo",
+        "parakeet",
+    }
+
+
+def test_cli_models_install_and_activate(monkeypatch, capsys):
+    content = b"fake cli nano weights"
+    fake_spec(monkeypatch, "nano", content)
+    out, _ = run_cli(monkeypatch, capsys, "install", "nano")
+    assert "installé et checksum vérifié" in out
+    out, _ = run_cli(monkeypatch, capsys, "activate", "nano")
+    assert "nano : activé" in out
+    with store.db() as d:
+        s = Settings.model_validate_json(
+            d.execute("select value from config where id=1").fetchone()[0]
+        )
+        assert "nano" in s.profiles
+    out, _ = run_cli(monkeypatch, capsys, "deactivate", "nano")
+    assert "nano : désactivé" in out
+
+
+def test_cli_models_install_rejections(monkeypatch, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        run_cli(monkeypatch, capsys, "install", "tiny")
+    assert "pas installable par téléchargement" in str(exc_info.value)
+    with pytest.raises(SystemExit) as exc_info:
+        run_cli(monkeypatch, capsys, "install", "inconnu")
+    assert "Profil inconnu" in str(exc_info.value)
+    with pytest.raises(SystemExit) as exc_info:
+        run_cli(monkeypatch, capsys, "activate", "inconnu")
+    assert "Profil inconnu" in str(exc_info.value)
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, capsys, "install")  # manque le profil
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, capsys, "unknown-sub")
