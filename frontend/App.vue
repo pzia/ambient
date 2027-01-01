@@ -640,6 +640,24 @@ async function saveTitle() {
     message.value = "Titre refusé (vide ou trop long)";
   }
 }
+// #115 phase 1b : bascule l'état ouvert/fermé de la cible d'acquisition.
+async function toggleTarget() {
+  if (!doc.value) return;
+  const opening = !doc.value.is_open;
+  try {
+    await request(
+      "/sessions/" + doc.value.id + (opening ? "/open" : "/close"),
+      "POST",
+    );
+    doc.value.is_open = opening;
+    await refresh();
+    message.value = opening
+      ? "Conversation ouverte (cible acquisition)"
+      : "Conversation fermée";
+  } catch {
+    message.value = "Action refusée";
+  }
+}
 function toggleDecorations() {
   if (view && doc.value?.decorations) {
     setDecorations(view, doc.value.decorations, showDecorations.value);
@@ -1290,7 +1308,8 @@ onUnmounted(() => {
         :class="{ active: s.id === doc?.id }"
       >
         {{ s.pin ? "★ " : "" }}{{ s.title }} · {{ s.id
-        }}<small>{{ new Date(s.created * 1000).toLocaleString("fr") }}</small>
+        }}<small v-if="s.is_open" class="target-badge">ouverte</small
+        ><small>{{ new Date(s.created * 1000).toLocaleString("fr") }}</small>
       </button>
     </aside>
     <section>
@@ -1324,6 +1343,22 @@ onUnmounted(() => {
           title="Renommer la session"
         >
           ✎
+        </button>
+        <button
+          class="target-toggle"
+          :aria-label="
+            doc.is_open
+              ? 'Fermer la conversation (cible acquisition)'
+              : 'Ouvrir la conversation comme cible acquisition'
+          "
+          :title="
+            doc.is_open
+              ? 'Conversation ouverte : elle reçoit les nouveaux extraits'
+              : 'Conversation fermée : consultable mais ne reçoit plus d’extraits'
+          "
+          @click="toggleTarget"
+        >
+          {{ doc.is_open ? "● Ouverte" : "○ Fermée" }}
         </button>
         <button
           class="legend-button"
@@ -2089,6 +2124,26 @@ section {
 }
 .model-row button {
   justify-self: start;
+}
+.badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.badge.alert {
+  border-color: var(--ink);
+}
+.target-badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11px;
+}
+.target-toggle {
+  font-variant-numeric: tabular-nums;
 }
 .provider-entry {
   display: grid;
