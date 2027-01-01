@@ -21,11 +21,13 @@ Tables principales :
 - `runtime` : état d'exécution (clé/valeur JSON) — utilisé pour clients MCP, attachments
 - `documents` : documents générés (sid, rev, kind, source, value)
 - `speakers` : profils locuteurs (alias, name)
+- `workers` : heartbeats et retries (#122), DDL centralisé dans `WORKERS_DDL`
 
 ## Contraintes critiques
 
 - **user_version doit rester à 1** : l'updater (`ambient/update.py`) refuse toute version différente
 - **Schéma identique après migration** : l'updater compare `sqlite_master` et n'automatise que les ajouts de tables et d'index
+- Réutiliser `WORKERS_DDL` pour `workers`, ne pas dupliquer son DDL dans un module métier
 - Toute modification, suppression, vue, trigger ou table virtuelle nouvelle reste refusée sans migration explicite
 - Pour ajouter des données sans changer le schéma : utiliser la table `runtime` en JSON
 - Migrations transactionnelles, rétrocompatibles, testées ; snapshot avant écriture

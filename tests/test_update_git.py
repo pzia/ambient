@@ -414,7 +414,7 @@ def test_run_schema_migrations_additive_table_preserves_data(tmp_path):
 
 
 def test_run_schema_migrations_current_store_additions(tmp_path):
-    """Le cas #142 migre les trois tables réelles et reste idempotent."""
+    """Le cas #142 avec workers déjà présent migre et reste idempotent."""
     additions = {"job_versions", "speaker_profiles", "speaker_assignments"}
     old_schema = "\n".join(
         line
@@ -426,6 +426,7 @@ def test_run_schema_migrations_current_store_additions(tmp_path):
     with sqlite3.connect(live_db) as d:
         d.executescript(old_schema)
         d.execute("insert into sessions(id,title) values(1,'Test')")
+        d.execute("insert into workers(worker,state) values('jobs','running')")
     with sqlite3.connect(source_db) as d:
         d.executescript(store_schema_sql())
 
@@ -437,6 +438,9 @@ def test_run_schema_migrations_current_store_additions(tmp_path):
     ) is False
     with sqlite3.connect(live_db) as d:
         assert d.execute("select title from sessions").fetchone()[0] == "Test"
+        assert d.execute(
+            "select state from workers where worker='jobs'"
+        ).fetchone()[0] == "running"
 
 
 def test_run_schema_migrations_additive_index(tmp_path):
