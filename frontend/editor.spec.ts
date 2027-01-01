@@ -990,3 +990,44 @@ test("catalogue des modèles : installation explicite et activation (#93 phase 2
   ).toBeVisible();
   await browser.close();
 });
+
+test("état ouvert/fermé de la cible d'acquisition (#115 phase 1b)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  // Crée deux sessions et ouvre la première comme cible d'acquisition
+  const a = (
+    await page.request.post(url + "/api/v1/sessions", { headers: auth })
+  ).json();
+  const sidA = (await a).valueOf();
+  await page.request.post(url + `/api/v1/sessions/${sidA}/open`, {
+    headers: auth,
+  });
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  // La liste affiche le badge « ouverte » sur la session cible
+  const item = page.locator("aside button", { hasText: `· ${sidA}` });
+  await expect(item.locator(".target-badge")).toHaveText("ouverte");
+  // La barre de la conversation affiche l'état et permet de fermer
+  await item.click();
+  const toggle = page.getByRole("button", { name: /cible acquisition/ });
+  await expect(toggle).toHaveText("● Ouverte");
+  await toggle.click();
+  await expect(
+    page.getByText("Conversation fermée", { exact: true }),
+  ).toBeVisible();
+  await expect(toggle).toHaveText("○ Fermée");
+  // Le badge de la liste a disparu après fermeture
+  await expect(item.locator(".target-badge")).toHaveCount(0);
+  // Réouverture via le bouton
+  await toggle.click();
+  await expect(toggle).toHaveText("● Ouverte");
+  await expect(item.locator(".target-badge")).toHaveText("ouverte");
+  await browser.close();
+});
