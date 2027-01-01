@@ -1286,3 +1286,34 @@ test("légende : les aperçus restituent les styles des décorations (#201)", as
   await expect(panel).toContainText("Tag (#projet)");
   await browser.close();
 });
+
+test("coloration syntaxique actualisée sans rechargement (#198)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: /Nouvelle session/ }).click();
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText("Texte simple");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  // Pas de decoration markdown au départ
+  await expect(page.locator(".ambient-md-bold")).toHaveCount(0);
+  // Ajoute du markdown gras : la coloration doit apparaître sans reload
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(" et **gras**");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  // Le polling recharge les decorations (délai borné ~4 s)
+  await expect(page.locator(".ambient-md-bold")).toHaveCount(1, {
+    timeout: 15000,
+  });
+  // La frappe n'est pas perturbée : le curseur reste dans l'éditeur
+  await expect(editor).toBeFocused();
+  await browser.close();
+});

@@ -354,6 +354,20 @@ def get(sid: int) -> api_models.Transcript:
         return core.transcript(d, sid)
 
 
+# #198 : decorations légères pour le rafraîchissement dynamique de la
+# coloration syntaxique sans recharger tout le transcript.
+@app.get(
+    P + "/sessions/{sid}/decorations",
+    response_model=list[api_models.Decoration],
+)
+def get_decorations(sid: int) -> list[api_models.Decoration]:
+    with db() as d:
+        core.session(d, sid)  # KeyError → 404 via handler
+        return [
+            api_models.Decoration(**dec) for dec in core.decorations(d, sid)
+        ]
+
+
 @app.get(P + "/sessions/{sid}/reconciliation", response_model=ReconciliationState)
 def reconciliation_state(sid: int) -> ReconciliationState:
     with db() as d:

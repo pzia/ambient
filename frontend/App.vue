@@ -66,6 +66,7 @@ const apiConnected = ref(false),
 let diagnosticTrigger: HTMLElement | undefined;
 let legendTrigger: HTMLElement | undefined;
 let recordLivePending = false; // #193 : action locale Record/Live en cours
+let lastDecorationsJson = ""; // #198 : decorations dernières appliquées
 const clips = computed<any[]>(() => doc.value?.passages ?? []);
 const clipIndex = computed(() =>
   Math.max(
@@ -490,6 +491,7 @@ async function select(id: number) {
   if (s.decorations && showDecorations.value) {
     setDecorations(view, s.decorations, true);
   }
+  lastDecorationsJson = JSON.stringify(s.decorations ?? []); // #198
   if (local && (local.text !== shadow || local.pending || local.flight)) {
     if (local.rev !== rev) conflict();
     else {
@@ -1085,6 +1087,24 @@ onMounted(async () => {
           .catch(() => {});
       }
       check().catch(() => {});
+      // #198 : rafraîchit la coloration syntaxique sans rechargement.
+      // Recharge les decorations légères de la session courante et les
+      // applique si elles ont changé ; ne perturbe ni frappe, curseur,
+      // sélection, scroll ni édition live (dispatch({}) ne touche au doc).
+      if (doc.value && view && showDecorations.value) {
+        const sid = doc.value.id;
+        request("/sessions/" + sid + "/decorations")
+          .then((decorations) => {
+            if (doc.value?.id !== sid) return;
+            const json = JSON.stringify(decorations);
+            if (json !== lastDecorationsJson) {
+              lastDecorationsJson = json;
+              if (doc.value) doc.value.decorations = decorations;
+              setDecorations(view, decorations, true);
+            }
+          })
+          .catch(() => {});
+      }
     }, 4000);
   } catch {
     message.value = "Connexion impossible · lancez ambient open";
