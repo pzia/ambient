@@ -35,7 +35,7 @@ def sections(pcm: bytes, lead: int) -> list[tuple[int, int]]:
             if middle - max(cuts[-1], lead) >= 4 * SAMPLE_RATE:
                 cuts.append(middle)
         last = pos + FRAME
-    return list(zip(cuts, [*cuts[1:], end]))
+    return list(zip(cuts, [*cuts[1:], end], strict=True))
 
 
 def adjust_times(events: list, prefix: int, samples: int, offset: int = 0) -> None:
