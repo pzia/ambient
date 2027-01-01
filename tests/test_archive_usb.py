@@ -294,3 +294,29 @@ def test_archive_visibility_absent_write_error_and_remount(tmp_path, monkeypatch
     assert st["pending_oldest_age_s"] is None
     assert st["last_success_at"] is not None
     assert not (store.root() / "hot" / ("f" * 32)).exists()
+
+
+@pytest.mark.parametrize("state", ["pending", "running", "failed"])
+def test_asset_with_unfinished_job_protected_from_purge(tmp_path, monkeypatch, state):
+    """#181 : un audio nécessaire à un job pending/running/failed (récupérable)
+    n'est jamais purgé silencieusement, même ancient et sans pin."""
+    audio.save(b"\x00\x01" * 16000, "mic", 1)
+    with store.db(True) as d:
+        # Asset très ancien, job non terminé : doit être protégé
+        d.execute("update assets set done=0")
+        d.execute("update jobs set state=?", (state,))
+        asset_id = d.execute("select id from assets limit 1").fetchone()[0]
+
+    archive.maintain()
+
+    with store.db() as d:
+        volume = d.execute(
+            "select volume from assets where id=?", (asset_id,)
+        ).fetchone()[0]
+        assert volume != "purged", f"asset purgé malgré job {state}"
+        # Le fichier WAV local est toujours présent
+        from ambient import archive as arch
+
+        row = d.execute("select * from assets where id=?", (asset_id,)).fetchone()
+        path = arch.location(row)
+        assert path.is_file()
