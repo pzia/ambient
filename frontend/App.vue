@@ -877,6 +877,20 @@ function formatMetric(value: any, suffix = "") {
 function formatSeconds(value: any) {
   return formatMetric(value, " s");
 }
+// #206 phase 2 : ventilation live/retraitement d'un segment de file, honnetement
+// « indéterminé » pour les jobs sans marqueur d'origine (jamais inventé).
+function originBreakdown(s: any): string {
+  const by = s.by_origin;
+  if (!by || typeof by !== "object") return "";
+  const parts: string[] = [];
+  const live = numberOrNull(by.live);
+  const reprocess = numberOrNull(by.reprocess);
+  const unknown = numberOrNull(by.unknown);
+  if (live) parts.push(`live ${live}`);
+  if (reprocess) parts.push(`retraitement ${reprocess}`);
+  if (unknown) parts.push(`indéterminé ${unknown}`);
+  return parts.length ? ` (${parts.join(" · ")})` : "";
+}
 function jobCount(states: string[]) {
   if (!Array.isArray(health.value?.jobs)) return null;
   let total = 0;
@@ -1467,8 +1481,9 @@ onUnmounted(() => {
       <template v-else-if="diagnosticSection === 'queue'">
         <template v-if="health">
           <p>
-            Live / Retraitement : indisponible — le backend n'expose pas
-            l'origine des jobs.
+            Live / Retraitement : ventilé par origine des jobs quand elle est
+            connue (capture = live, retraitement ciblé = retraitement) ; les
+            jobs antérieurs au marquage restent « indéterminé ».
           </p>
           <p>
             <small
@@ -1493,8 +1508,9 @@ onUnmounted(() => {
               <small>Aucun travail pour ce modèle.</small>
             </p>
             <p v-for="s in g.segments" :key="s.state">
-              {{ jobLabels[s.state] ?? s.state }} : {{ s.count }} · arriéré
-              audio {{ formatSeconds(s.backlog_seconds) }} · plus ancien
+              {{ jobLabels[s.state] ?? s.state }} : {{ s.count
+              }}{{ originBreakdown(s) }} · arriéré audio
+              {{ formatSeconds(s.backlog_seconds) }} · plus ancien
               {{ formatSeconds(s.oldest_age_s) }}
             </p>
           </div>

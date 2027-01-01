@@ -548,6 +548,7 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
             count: 2,
             backlog_seconds: 12.5,
             oldest_age_s: 30,
+            by_origin: { live: 1, reprocess: 1 },
           },
           {
             profile: "nano",
@@ -555,6 +556,7 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
             count: 1,
             backlog_seconds: 7,
             oldest_age_s: 45,
+            by_origin: { reprocess: 1 },
           },
           {
             profile: "2b",
@@ -562,6 +564,7 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
             count: 1,
             backlog_seconds: 3,
             oldest_age_s: 60,
+            by_origin: { unknown: 1 },
           },
         ],
         oldest_job_age: 60,
@@ -649,17 +652,17 @@ test("indicateurs de fonctionnement, diagnostics et accessibilité", async () =>
 
   await queue.click();
   const queuePanel = page.locator("#diagnostic-queue");
-  // #206 : la distinction Live/Retraitement reste honnêtement indisponible
-  await expect(queuePanel).toContainText("Live / Retraitement : indisponible");
-  // Ventilation par modèle : valeurs distinctes par segment, aucune addition
+  // #206 phase 2 : la ventilation live/retraitement est exposée par origine
+  await expect(queuePanel).toContainText("Live / Retraitement : ventilé");
+  // Ventilation par modèle : valeurs distinctes par segment, origine incluse
   await expect(queuePanel).toContainText(
-    "En attente : 2 · arriéré audio 12.5 s · plus ancien 30 s",
+    "En attente : 2 (live 1 · retraitement 1) · arriéré audio 12.5 s · plus ancien 30 s",
   );
   await expect(queuePanel).toContainText(
-    "En cours : 1 · arriéré audio 7 s · plus ancien 45 s",
+    "En cours : 1 (retraitement 1) · arriéré audio 7 s · plus ancien 45 s",
   );
   await expect(queuePanel).toContainText(
-    "Annulation en cours : 1 · arriéré audio 3 s · plus ancien 60 s",
+    "Annulation en cours : 1 (indéterminé 1) · arriéré audio 3 s · plus ancien 60 s",
   );
   // Le total global est identifié comme total et ne remplace pas la ventilation
   await expect(queuePanel).toContainText(

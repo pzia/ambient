@@ -273,6 +273,10 @@ class JobCount(ResponseModel):
     # None quand la donnée n'existe pas (jamais convertie en zéro).
     backlog_seconds: float | None = None
     oldest_age_s: float | None = None
+    # #206 phase 2 : ventilation par origine des jobs actifs du segment
+    # (clés « live », « reprocess », « unknown »). Dict vide pour les
+    # segments terminés.
+    by_origin: dict[str, int] = Field(default_factory=dict)
 
 
 class DoctorWorker(ResponseModel):
