@@ -65,6 +65,7 @@ const apiConnected = ref(false),
   legendOpen = ref(false);
 let diagnosticTrigger: HTMLElement | undefined;
 let legendTrigger: HTMLElement | undefined;
+let recordLivePending = false; // #193 : action locale Record/Live en cours
 const clips = computed<any[]>(() => doc.value?.passages ?? []);
 const clipIndex = computed(() =>
   Math.max(
@@ -522,16 +523,23 @@ async function forkDraft() {
   await refresh();
 }
 async function toggle() {
-  const current = await request("/settings");
-  if (cfg.value.record) {
-    releaseAudio();
+  // #193 : marque une action locale Record/Live en cours pour que le
+  // polling ne l'écrase pas avec une réponse plus ancienne.
+  recordLivePending = true;
+  try {
+    const current = await request("/settings");
+    if (cfg.value.record) {
+      releaseAudio();
+    }
+    await request("/settings", "PUT", {
+      ...current,
+      record: cfg.value.record,
+      live: cfg.value.live,
+    });
+    await check();
+  } finally {
+    recordLivePending = false;
   }
-  await request("/settings", "PUT", {
-    ...current,
-    record: cfg.value.record,
-    live: cfg.value.live,
-  });
-  await check();
 }
 async function add() {
   await select(await request("/sessions", "POST"));
@@ -568,6 +576,14 @@ async function check() {
   try {
     health.value = await request("/status");
     apiConnected.value = true;
+    // #193 : synchronise les contrôles Record/Live avec l'état confirmé par
+    // le backend (actions GNOME, CLI ou autre UI), sans écraser une action
+    // locale en cours. Délai de convergence borné par le polling (4 s).
+    if (cfg.value && !recordLivePending) {
+      const current = await request("/settings");
+      cfg.value.record = current.record;
+      cfg.value.live = current.live;
+    }
   } catch (e) {
     health.value = null;
     apiConnected.value = false;
