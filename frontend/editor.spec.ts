@@ -1167,3 +1167,42 @@ test("diagnostics : deuxième clic replie, autre section change (#194)", async (
   await expect(record).toBeFocused();
   await browser.close();
 });
+
+test("diagnostics : copier le diagnostic dans le presse-papiers (#203)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const connectivity = page.getByRole("button", { name: /API :/ });
+  await connectivity.click();
+  const panel = page.locator("#diagnostic-connectivity");
+  await expect(panel).toBeVisible();
+  const copy = page.getByRole("button", {
+    name: "Copier le diagnostic dans le presse-papiers",
+  });
+  await copy.click();
+  await expect(page.getByText("Diagnostic copié")).toBeVisible();
+  // Le contenu copié est le texte brut de la section affichée
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clipboard).toContain("API :");
+  expect(clipboard).not.toContain("<");
+  // Le focus reste sur le bouton
+  await expect(copy).toBeFocused();
+  // Échec simulé : presse-papiers refusé → message explicite, pas de faux succès
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+  });
+  await copy.click();
+  await expect(
+    page.getByText("Copie impossible : presse-papiers indisponible"),
+  ).toBeVisible();
+  await browser.close();
+});
