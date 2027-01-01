@@ -2056,6 +2056,49 @@
         "title": "Passage",
         "type": "object"
       },
+      "ProviderEntry": {
+        "additionalProperties": false,
+        "description": "#20 : entr\u00e9e du registre de providers nomm\u00e9s.\n\nL'URL suit la m\u00eame validation que l'ancien provider unique : HTTPS ou\nloopback, sans identifiants ni query/fragment dans l'URL.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "quota_per_day": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Quota Per Day",
+            "type": "integer"
+          },
+          "stt_model": {
+            "default": "",
+            "title": "Stt Model",
+            "type": "string"
+          },
+          "summary_model": {
+            "default": "",
+            "title": "Summary Model",
+            "type": "string"
+          },
+          "url": {
+            "default": "",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ProviderEntry",
+        "type": "object"
+      },
       "RawJob": {
         "additionalProperties": true,
         "properties": {
@@ -2679,6 +2722,16 @@
       "Settings": {
         "additionalProperties": false,
         "properties": {
+          "allow_diagnostic": {
+            "default": false,
+            "title": "Allow Diagnostic",
+            "type": "boolean"
+          },
+          "allow_documents": {
+            "default": false,
+            "title": "Allow Documents",
+            "type": "boolean"
+          },
           "allow_stt": {
             "default": false,
             "title": "Allow Stt",
@@ -2745,6 +2798,14 @@
             "title": "Provider",
             "type": "string"
           },
+          "providers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProviderEntry"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
           "record": {
             "default": false,
             "title": "Record",
@@ -2774,6 +2835,14 @@
             "minimum": 1.0,
             "title": "Threads",
             "type": "integer"
+          },
+          "usage_provider": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Usage Provider",
+            "type": "object"
           },
           "volume": {
             "default": "",
