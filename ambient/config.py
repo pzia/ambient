@@ -61,6 +61,10 @@ class ProviderEntry(BaseModel):
     enabled: bool = True
     # #20 phase 2 : quota journalier d'appels au provider (0 = illimité).
     quota_per_day: int = Field(default=0, ge=0)
+    # #138 : provider approuvé « de confiance » par l'utilisateur. CE statut
+    # NE VAUT NI consentement implicite au transfert, NI validation du
+    # résultat : le consentement par usage reste obligatoire (#138).
+    trusted: bool = False
 
     @model_validator(mode="after")
     def validate_url(self):
