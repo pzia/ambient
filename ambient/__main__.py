@@ -190,6 +190,38 @@ def main():
             print(f"{args[1]} : {'activé' if status.active else 'désactivé'}")
             return
         sys.exit(f"Sous-commande inconnue : {sub}")
+    if cmd == "bench":
+        # #200 : benchmark reproductible multi-profils sur corpus synthétique,
+        # dans un environnement temporaire isolé. --simulated étiquette les
+        # moteurs simulés pour la CI (aucun téléchargement de corpus/poids).
+        from . import bench
+
+        profiles = None
+        corpus = None
+        output = None
+        simulated = False
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--profiles" and i + 1 < len(args):
+                profiles = [p for p in args[i + 1].split(",") if p]
+                i += 2
+            elif arg == "--corpus" and i + 1 < len(args):
+                corpus = args[i + 1]
+                i += 2
+            elif arg == "--output" and i + 1 < len(args):
+                output = args[i + 1]
+                i += 2
+            elif arg == "--simulated":
+                simulated = True
+                i += 1
+            else:
+                sys.exit(f"Argument inconnu pour bench : {arg}")
+        try:
+            bench.main(profiles=profiles, corpus=corpus, output=output, simulated=simulated)
+        except bench.BenchError as exc:
+            sys.exit(str(exc))
+        return
     if cmd == "support-bundle":
         from .diagnostics import (
             DEFAULT_LOGS_WINDOW_MINUTES,
