@@ -15,9 +15,9 @@ import hashlib
 import json
 import time
 import uuid
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 PATTERN_PREFIX = "analysis-pattern:"
 
@@ -40,6 +40,20 @@ class AnalysisPattern(BaseModel):
     max_tokens: int = Field(default=1500, ge=1, le=4000)
     created_at: float = Field(default_factory=time.time)
     active: bool = True
+    # #31 : workflow de validation humaine des templates. Un template
+    # créé (ou une nouvelle version) est « proposed » et inactif ; seule
+    # une validation humaine explicite le passe « validated » et l'active.
+    status: Literal["proposed", "validated", "rejected"] = "proposed"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_status(cls, data: Any) -> Any:
+        """Migration lazy : les patterns stockés avant #31 n'ont pas de
+        ``status`` ; on déduit l'état de l'ancien champ ``active``."""
+        if isinstance(data, dict) and "status" not in data:
+            data = dict(data)
+            data["status"] = "validated" if data.get("active", False) else "proposed"
+        return data
 
 
 def _key(pattern_id: str, version: int) -> str:
@@ -80,7 +94,11 @@ def list_patterns(d) -> list[AnalysisPattern]:
 
 
 def create_pattern(d, pattern: AnalysisPattern) -> AnalysisPattern:
-    """Crée un pattern ; si l'id existe déjà, incrémente la version."""
+    """Crée un pattern ; si l'id existe déjà, incrémente la version.
+
+    #31 : toute création ou nouvelle version est « proposed » et inactive —
+    une validation humaine explicite est requise avant activation.
+    """
     existing = d.execute(
         "select value from runtime where key like ? order by key desc limit 1",
         (f"{PATTERN_PREFIX}{pattern.id}:v%",),
@@ -88,12 +106,37 @@ def create_pattern(d, pattern: AnalysisPattern) -> AnalysisPattern:
     if existing:
         previous = AnalysisPattern.model_validate_json(existing[0])
         pattern.version = previous.version + 1
+    pattern.status = "proposed"
+    pattern.active = False
+    save_pattern(d, pattern)
+    return pattern
+
+
+def validate_pattern(d, pattern_id: str) -> AnalysisPattern:
+    """#31 : validation humaine explicite d'un template (proposed →
+    validated, actif)."""
+    pattern = get_pattern(d, pattern_id)
+    pattern.status = "validated"
+    pattern.active = True
+    save_pattern(d, pattern)
+    return pattern
+
+
+def reject_pattern(d, pattern_id: str) -> AnalysisPattern:
+    """#31 : rejet d'un template (→ rejected, inactif)."""
+    pattern = get_pattern(d, pattern_id)
+    pattern.status = "rejected"
+    pattern.active = False
     save_pattern(d, pattern)
     return pattern
 
 
 def set_pattern_active(d, pattern_id: str, active: bool) -> AnalysisPattern:
     pattern = get_pattern(d, pattern_id)
+    if active and pattern.status != "validated":
+        raise ValueError(
+            "Template non validé : une validation humaine est requise (#31)"
+        )
     pattern.active = active
     save_pattern(d, pattern)
     return pattern
@@ -157,6 +200,32 @@ class AnalysisRunStatusResponse(BaseModel):
     pattern_id: str = ""
     rev: int = 0
     tries: int = 0
+
+
+# --- #31 : génération de documents personnalisés depuis un template validé ---
+
+
+class DocumentGenerateRequest(BaseModel):
+    pattern_id: str
+    provider: str = ""  # nom du provider du registre à utiliser
+    format: str = Field(default="txt", pattern="^(txt|md)$")
+
+
+class GeneratedDocument(BaseModel):
+    """Document généré traçable (#31) : template validé, provider consenti,
+    snapshot d'entrée borné. Le brut (transcript canonique) reste disponible
+    hors ligne, jamais modifié."""
+
+    sid: int
+    pattern_id: str
+    pattern_version: int
+    provider: str
+    model: str
+    format: str
+    text: str
+    input_sha256: str
+    status: str = "proposed"
+    created_at: float = Field(default_factory=time.time)
 
 
 def enqueue_analysis(
@@ -283,3 +352,72 @@ def commit_analysis(
         (sid, rev, ANALYSIS_KIND, pattern_id),
     )
     return "completed"
+
+
+def generate_document(
+    d, sid: int, req: DocumentGenerateRequest, completion: Any = None
+) -> GeneratedDocument:
+    """#31 : génère un document personnalisé depuis une session.
+
+    Exige un template **validé humainement** et un provider **consenti par
+    usage**. Le transcript canonique est passé en DONNÉE user (jamais en
+    instruction) et borné par ``max_source_chars``. Le document stocké est
+    traçable (pattern_version, provider, model, input_sha256) et exportable ;
+    le brut reste disponible hors ligne, jamais modifié. L'appel LLM est
+    injectable (``completion``) pour les tests sans réseau.
+    """
+    from . import core, providers
+
+    try:
+        pattern = get_pattern(d, req.pattern_id)
+    except KeyError:
+        raise KeyError(req.pattern_id) from None
+    if pattern.status != "validated" or not pattern.active:
+        raise ValueError("Template non validé : validation humaine requise (#31)")
+    from .store import settings
+
+    c = settings(d)
+    name = req.provider or c.usage_provider.get("summary", "")
+    entry = providers.registry(c).get(name)
+    if entry is None or not entry.enabled or not entry.summary_model:
+        raise ValueError("Provider indisponible pour la génération")
+    if not providers.allowed(c, "summary"):
+        raise ValueError("Consentement distant requis")
+    body = core.session(d, sid)["body"]  # KeyError si la session est absente
+    data = body[: pattern.max_source_chars]
+    messages = [
+        {"role": "system", "content": pattern.instruction},
+        {"role": "user", "content": data},
+    ]
+    if completion is None:
+        completion = providers._analysis_completion
+    value = completion(
+        {
+            "messages": messages,
+            "temperature": pattern.temperature,
+            "max_tokens": pattern.max_tokens,
+        },
+        entry.url,
+        entry.summary_model,
+    )
+    document = GeneratedDocument(
+        sid=sid,
+        pattern_id=pattern.id,
+        pattern_version=pattern.version,
+        provider=entry.url,
+        model=entry.summary_model,
+        format=req.format,
+        text=value,
+        input_sha256=hashlib.sha256(data.encode()).hexdigest(),
+    )
+    d.execute(
+        "insert or replace into documents(sid,rev,kind,source,value) values(?,?,?,?,?)",
+        (
+            sid,
+            core.session(d, sid)["rev"],
+            "document",
+            pattern.id,
+            document.model_dump_json(),
+        ),
+    )
+    return document

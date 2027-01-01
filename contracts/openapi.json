@@ -85,6 +85,16 @@
             "title": "Output Structure",
             "type": "string"
           },
+          "status": {
+            "default": "proposed",
+            "enum": [
+              "proposed",
+              "validated",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
           "temperature": {
             "default": 0.2,
             "maximum": 1.0,
@@ -1371,6 +1381,30 @@
         "title": "DoctorWorker",
         "type": "object"
       },
+      "DocumentGenerateRequest": {
+        "properties": {
+          "format": {
+            "default": "txt",
+            "pattern": "^(txt|md)$",
+            "title": "Format",
+            "type": "string"
+          },
+          "pattern_id": {
+            "title": "Pattern Id",
+            "type": "string"
+          },
+          "provider": {
+            "default": "",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern_id"
+        ],
+        "title": "DocumentGenerateRequest",
+        "type": "object"
+      },
       "DocumentVersion": {
         "additionalProperties": true,
         "properties": {
@@ -1772,6 +1806,64 @@
           "provenance"
         ],
         "title": "EscalationRequest",
+        "type": "object"
+      },
+      "GeneratedDocument": {
+        "description": "Document g\u00e9n\u00e9r\u00e9 tra\u00e7able (#31) : template valid\u00e9, provider consenti,\nsnapshot d'entr\u00e9e born\u00e9. Le brut (transcript canonique) reste disponible\nhors ligne, jamais modifi\u00e9.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "number"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "input_sha256": {
+            "title": "Input Sha256",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "pattern_id": {
+            "title": "Pattern Id",
+            "type": "string"
+          },
+          "pattern_version": {
+            "title": "Pattern Version",
+            "type": "integer"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "sid": {
+            "title": "Sid",
+            "type": "integer"
+          },
+          "status": {
+            "default": "proposed",
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sid",
+          "pattern_id",
+          "pattern_version",
+          "provider",
+          "model",
+          "format",
+          "text",
+          "input_sha256"
+        ],
+        "title": "GeneratedDocument",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -4432,6 +4524,96 @@
         "summary": "Preview Analysis Pattern"
       }
     },
+    "/api/v1/analysis/patterns/{pattern_id}/reject": {
+      "post": {
+        "description": "Rejet d'un template : \u2192 rejected (inactif).",
+        "operationId": "reject_analysis_pattern_api_v1_analysis_patterns__pattern_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pattern_id",
+            "required": true,
+            "schema": {
+              "title": "Pattern Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisPattern"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Reject Analysis Pattern"
+      }
+    },
     "/api/v1/analysis/patterns/{pattern_id}/run": {
       "post": {
         "description": "#138 phase 2 : enfile un job d'analyse asynchrone. Le consentement\npar usage et la r\u00e9solution du provider sont v\u00e9rifi\u00e9s AVANT l'enqueue.",
@@ -4727,6 +4909,96 @@
           }
         },
         "summary": "Cancel Analysis Run"
+      }
+    },
+    "/api/v1/analysis/patterns/{pattern_id}/validate": {
+      "post": {
+        "description": "Validation humaine explicite : proposed \u2192 validated (actif).",
+        "operationId": "validate_analysis_pattern_api_v1_analysis_patterns__pattern_id__validate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pattern_id",
+            "required": true,
+            "schema": {
+              "title": "Pattern Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisPattern"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Validate Analysis Pattern"
       }
     },
     "/api/v1/assets/{aid}/compare": {
@@ -7116,6 +7388,106 @@
           }
         },
         "summary": "Documents"
+      }
+    },
+    "/api/v1/sessions/{sid}/documents/generate": {
+      "post": {
+        "description": "G\u00e9n\u00e8re un document tra\u00e7able depuis un template valid\u00e9 et un provider\nconsenti. Le transcript canonique n'est jamais modifi\u00e9.",
+        "operationId": "generate_session_document_api_v1_sessions__sid__documents_generate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GeneratedDocument"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Generate Session Document"
       }
     },
     "/api/v1/sessions/{sid}/events": {
