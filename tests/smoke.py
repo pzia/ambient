@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import re
 import resource
 import subprocess
 import sys
@@ -12,20 +11,7 @@ import time
 from pathlib import Path
 
 from ambient import audio, jobs, store
-
-
-def errors(ref, hyp):
-    row = list(range(len(hyp) + 1))
-    for i, a in enumerate(ref, 1):
-        nextrow = [i]
-        for j, b in enumerate(hyp, 1):
-            nextrow.append(min(row[j] + 1, nextrow[-1] + 1, row[j - 1] + int(a != b)))
-        row = nextrow
-    return row[-1] / len(ref)
-
-
-def normalize(text):
-    return " ".join(re.findall(r"\w+", text.casefold()))
+from ambient.scoring import errors, normalize
 
 
 def main():

@@ -299,3 +299,32 @@ mountpoint -q "$disk" && find "$disk/Ambient-2" -maxdepth 1 -type f -name '*.wav
 ```
 
 Un grand nombre de segments de huit secondes indique des coupures à la durée limite. Pour distinguer un problème de capture d’une sortie vide ou d’un affichage tardif, comparer localement l’écoute, les compteurs et les repères. En cas de retour de test, communiquer uniquement des mesures agrégées et les symptômes. Garder privés les pistes, textes, journaux complets, URL d’ouverture et jetons.
+
+## Benchmark reproductible multi-profils (#200)
+
+```bash
+# fixtures synthétiques intégrées, moteurs simulés étiquetés (CI/tests)
+ambient bench --simulated --profiles tiny,nano --output ./bench-results
+
+# exécution réelle avec les modèles installés (isolation complète)
+ambient bench --profiles tiny,nano --output ./bench-results
+
+# corpus externe avec manifeste versionné (SHA-256 vérifiés)
+ambient bench --corpus /chemin/du/corpus --output ./bench-results
+```
+
+- L'exécution est isolée : base SQLite, configuration, capture, spool et jobs
+  réels ne sont ni modifiés ni mélangés au benchmark ; l'environnement du
+  processus est restauré à la sortie.
+- Aucun téléchargement implicite des modèles. Les profils absents, invalides
+  ou bloqués sont marqués `blocked`, distincts des échecs (`failed`) et des
+  profils non exécutés (`not_run`).
+- `--simulated` utilise des moteurs simulés **étiquetés** (`simulated: true`
+  dans les exports) pour la CI : aucune mesure réelle n'est prétendue.
+- Exports : `bench.json` (mesures brutes pour les analyses appariées de #185)
+  et `rapport.md` (WER/CER, RTF, latences p95, segments vides sur parole),
+  sans chemins absolus ni contenus audio/transcrits.
+- Limites : un corpus synthétique ne démontre ni la qualité sur parole
+  humaine ni la tenue en endurance (#89/#32). Le téléchargement d'un corpus
+  synthétique externe et les mesures multi-modèles réelles restent à exécuter
+  sur le poste cible avec les modèles installés.
