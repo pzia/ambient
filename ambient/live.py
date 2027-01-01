@@ -22,12 +22,24 @@ def conversation(d, start, reference=None):
 
         sid, handled = find_conversation(d, reference)
         if handled:
-            return sid or create(d, active=start)
+            if sid is None:
+                sid = create(d, active=start)
+            # #115 phase 1 : la conversation rattachée devient la cible ouverte
+            # (unicité transactionnelle dans la même transaction).
+            from .core import open_target
+
+            open_target(d, sid)
+            return sid
     r = d.execute(
         "select id from sessions where active>? and active<? order by active desc limit 1",
         (start - 300, start + 300),
     ).fetchone()
-    return r[0] if r else create(d, active=start)
+    sid = r[0] if r else create(d, active=start)
+    # #115 phase 1 : toute acquisition rattache à une cible ouverte unique.
+    from .core import open_target
+
+    open_target(d, sid)
+    return sid
 
 
 def update_words(committed, events):

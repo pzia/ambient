@@ -475,6 +475,16 @@ def capture():
                     "update sessions set active=null where active<=?",
                     (clock.timestamp(elapsed()) - 300,),
                 )
+                # #115 phase 1 : la fermeture après inactivité ferme aussi la
+                # cible d'acquisition si sa session vient d'être inactive.
+                from .core import close_target, current_target
+
+                target = current_target(d)
+                if target and not d.execute(
+                    "select 1 from sessions where id=? and active is not null",
+                    (target["sid"],),
+                ).fetchone():
+                    close_target(d, target["sid"])
             time.sleep(1)
     finally:
         for t in tracks.values():

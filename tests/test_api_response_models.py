@@ -79,6 +79,9 @@ def test_transcript_and_listing_preserve_core_shapes():
         expected_list = store.rows(
             d, "select id,title,rev,pin,active,created from sessions order by id desc"
         )
+        # #115 phase 1 : la liste expose aussi is_open (aucune cible ouverte ici)
+        for item in expected_list:
+            item["is_open"] = False
     c = client()
     actual = c.get(f"/api/v1/sessions/{sid}").json()
     assert actual == jsonable_encoder(expected)

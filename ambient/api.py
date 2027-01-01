@@ -275,9 +275,17 @@ def listing(q: str = "", offset: int = 0) -> list[api_models.SessionSummary]:
         sql += " where id in (select rowid from search where search match ?)"
         params.append('"' + q.replace('"', '""') + '"')
     with db() as d:
-        return rows(
+        items = rows(
             d, sql + " order by id desc limit 100 offset ?", *params, max(offset, 0)
         )
+        # #115 phase 1 : expose l'état ouvert/fermé de la cible d'acquisition.
+        from .core import current_target
+
+        target = current_target(d)
+        open_sid = target["sid"] if target else None
+        for item in items:
+            item["is_open"] = item["id"] == open_sid
+        return items
 
 
 @app.post(P + "/sessions")
@@ -632,6 +640,41 @@ def rename_session(sid: int, req: RenameRequest) -> api_models.SessionTitleRespo
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
         return api_models.SessionTitleResponse(id=sid, title=title)
+
+
+# --- #115 phase 1 : état ouvert/fermé de la cible d'acquisition ---
+@app.post(P + "/sessions/{sid}/open", response_model=api_models.SessionTargetResponse)
+def open_session_target(sid: int) -> api_models.SessionTargetResponse:
+    """Ouvre ``sid`` comme UNIQUE cible d'acquisition (ferme les autres)."""
+    with db(True) as d:
+        try:
+            target = core.open_target(d, sid)
+        except KeyError:
+            raise HTTPException(404) from None
+        return api_models.SessionTargetResponse(
+            sid=sid, is_open=True, rev=target["rev"], since=target["since"]
+        )
+
+
+@app.post(P + "/sessions/{sid}/close", response_model=api_models.SessionTargetResponse)
+def close_session_target(sid: int) -> api_models.SessionTargetResponse:
+    """Ferme ``sid`` si c'est la cible d'acquisition ouverte."""
+    with db(True) as d:
+        core.session(d, sid)  # KeyError → 404 via handler
+        core.close_target(d, sid)
+        return api_models.SessionTargetResponse(sid=sid, is_open=False)
+
+
+@app.get(P + "/target", response_model=api_models.SessionTargetResponse)
+def current_session_target() -> api_models.SessionTargetResponse:
+    """#115 : la cible d'acquisition actuellement ouverte (sid=null si aucune)."""
+    with db() as d:
+        target = core.current_target(d)
+        if target is None:
+            return api_models.SessionTargetResponse(sid=None, is_open=False)
+        return api_models.SessionTargetResponse(
+            sid=target["sid"], is_open=True, rev=target["rev"], since=target["since"]
+        )
 
 
 @app.put(P + "/sessions/{sid}/pin")
