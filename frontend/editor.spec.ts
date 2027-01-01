@@ -1031,3 +1031,91 @@ test("état ouvert/fermé de la cible d'acquisition (#115 phase 1b)", async () =
   await expect(item.locator(".target-badge")).toHaveText("ouverte");
   await browser.close();
 });
+
+test("pipeline : états des étapes visibles et actions (#180 phase 3)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const sid = await (
+    await page.request.post(url + "/api/v1/sessions", { headers: auth })
+  ).json();
+  // Mock de l'API pipeline avec un état mutable
+  let sttState = "pending";
+  const pipelineJson = () => [
+    {
+      key: "stt",
+      kind: "stt",
+      depends_on: [],
+      state: sttState,
+      tries: 0,
+      result: null,
+    },
+    {
+      key: "llm",
+      kind: "llm",
+      depends_on: ["stt"],
+      state: "waiting",
+      tries: 0,
+      result: null,
+    },
+    {
+      key: "old",
+      kind: "export",
+      depends_on: [],
+      state: "failed",
+      tries: 3,
+      result: null,
+    },
+  ];
+  await page.route(`**/api/v1/sessions/${sid}/pipeline`, (route) =>
+    route.fulfill({ json: pipelineJson() }),
+  );
+  await page.route(`**/api/v1/sessions/${sid}/pipeline/stt/cancel`, (route) => {
+    sttState = "cancelled";
+    return route.fulfill({ json: pipelineJson()[0] });
+  });
+  await page.route(`**/api/v1/sessions/${sid}/pipeline/old/retry`, (route) =>
+    route.fulfill({ json: pipelineJson()[2] }),
+  );
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  // Sélectionne la session et ouvre le panneau pipeline
+  await page.locator("aside button", { hasText: `· ${sid}` }).click();
+  await page.getByRole("button", { name: /pipeline/i }).click();
+  await expect(page.getByText("Aucun pipeline défini.")).toBeHidden();
+  const panel = page.locator("#pipeline-panel");
+  await expect(
+    panel.locator(".pipeline-row", { hasText: "stt" }),
+  ).toBeVisible();
+  await expect(
+    panel.locator(".pipeline-state", { hasText: "pending" }),
+  ).toBeVisible();
+  await expect(
+    panel.locator(".pipeline-state", { hasText: "waiting" }),
+  ).toBeVisible();
+  await expect(
+    panel.locator(".pipeline-state", { hasText: "failed" }),
+  ).toBeVisible();
+  // Annule l'étape stt en file
+  await panel
+    .locator(".pipeline-row", { hasText: "stt" })
+    .getByRole("button", { name: "Annuler" })
+    .click();
+  await expect(page.getByText("Étape annulée")).toBeVisible();
+  await expect(
+    panel.locator(".pipeline-state", { hasText: "cancelled" }),
+  ).toBeVisible();
+  // Relance l'étape échouée
+  await panel
+    .locator(".pipeline-row", { hasText: "old" })
+    .getByRole("button", { name: "Relancer" })
+    .click();
+  await expect(page.getByText("Étape relancée")).toBeVisible();
+  await browser.close();
+});
