@@ -56,3 +56,14 @@ def test_retry_times_are_wav_relative():
     adjust_times(events, 5120, 16000)
     assert events[0]["words"] == [word(0, 0.5)]
     assert events[1]["at"] == 1
+
+
+def test_silent_witness_and_partition():
+    from ambient.tiny_quality import sections
+
+    pcm = MODULATED * 3 + QUIET * 10 + MODULATED * 3
+    assert sections(pcm, 0) == [(0, 99200), (99200, 198400)]
+    assert sections(MODULATED * 5 + QUIET * 20, 0) == [(0, 172800)]
+    assert sections(QUIET * 10 + MODULATED * 2 + QUIET * 5 + MODULATED, 6400) == [(0, 105600)]
+    assert classify(TONE * 10 + QUIET * 90, 0, commits(word(0, 0.4)),
+                    [commits(word(1.5, 1.8))]) is None

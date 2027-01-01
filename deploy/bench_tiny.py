@@ -73,6 +73,13 @@ def measure(models, samples):
             durations.append((time.monotonic() - start) * 1000)
             with store.db(True) as d:
                 job = d.execute("select * from jobs order by id desc limit 1").fetchone()
+                events = json.loads(job["events"] or "[]")
+                raw = " ".join(w["text"] for e in events if e["type"] == "commit" for w in e["words"])
+                guard = next((e["code"] for e in events if e["type"] == "tiny_quality"), None)
+                print("ATTEMPT", json.dumps(dict(
+                    case=name, number=len(durations), guard=guard,
+                    sections=1 + sum(e["type"] == "tiny_section" for e in events),
+                    ms=round(durations[-1]), **metrics(ref, raw))), flush=True)
                 if job["state"] != "pending":
                     break
                 d.execute("update jobs set due=0 where id=?", (job["id"],))

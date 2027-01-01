@@ -18,30 +18,50 @@ class Plan:
     prefix: int = 0
 
 
-# Whole-clip retries keep a single timeline and avoid splicing or duplicating words.
+# Every pass covers the complete WAV. Only the final retry can reset at pauses.
 PLANS = (Plan(4, True), Plan(1, False), Plan(4, False, 8 * FRAME))
 
 
-def adjust_times(events: list, prefix: int, samples: int) -> None:
-    """Undo only retry padding. Stored events remain relative to the stored WAV."""
+def sections(pcm: bytes, lead: int) -> list[tuple[int, int]]:
+    """Partition the last pass at real pauses. No overlap, no discarded samples."""
+    end = len(pcm) // 2
+    cuts = [0]
+    last = None
+    for pos in range(lead, end, FRAME):
+        if frame_rms(pcm[2 * pos:2 * (pos + FRAME)]) < 180:
+            continue
+        if last is not None and pos - last >= 8 * FRAME:
+            middle = (last + pos) // 2
+            if middle - max(cuts[-1], lead) >= 4 * SAMPLE_RATE:
+                cuts.append(middle)
+        last = pos + FRAME
+    return list(zip(cuts, [*cuts[1:], end]))
+
+
+def adjust_times(events: list, prefix: int, samples: int, offset: int = 0) -> None:
+    """Map each independent decode back onto the stored WAV timeline."""
+    def corrected(value):
+        t = float(value)
+        if not math.isfinite(t):
+            raise ValueError
+        if not prefix and not offset:
+            return t
+        return (offset + max(0, min(samples, t * SAMPLE_RATE - prefix))) / SAMPLE_RATE
+
     for event in events:
         for field in ("words", "open", "tail"):
             for word in event.get(field, []):
                 for key in ("start", "end"):
-                    t = float(word[key])
-                    if not math.isfinite(t):
-                        raise ValueError
-                    if prefix:
-                        word[key] = max(0, min(samples, t * SAMPLE_RATE - prefix)) / SAMPLE_RATE
-        if prefix and "at" in event:
-            event["at"] = max(0, event["at"] - prefix / SAMPLE_RATE)
+                    word[key] = corrected(word[key])
+        if "at" in event:
+            event["at"] = corrected(event["at"])
 
 
 def anchors(events: list):
     """Time witnesses only. A partial must recur in consecutive snapshots."""
     last: dict[str, list[float]] = {}
     for e in events:
-        if e["type"] == "commit":
+        if e["type"] in ("commit", "tiny_section"):
             last.clear()
         if e["type"] != "partial":
             continue
@@ -81,9 +101,11 @@ def classify(pcm: bytes, lead: int, events: list, prior: list) -> str | None:
 
     # A shorter retry cannot silently lose a previously supported region.
     for t in witnesses:
-        if origin <= t <= len(pcm) / (2 * SAMPLE_RATE) and not any(
-            a - MARGIN <= t - origin <= b + MARGIN for a, b in spans
-        ):
+        local = t - origin
+        if local < 0 or any(a - 0.5 <= local <= b + 0.5 for a, b in spans):
+            continue
+        # A stale timestamp in silence is not evidence of missing speech.
+        if sum(abs(at - local) <= 0.24 for at, _ in active) >= 3:
             return "TINY.INCOMPLETE_TRANSCRIPT"
 
     # Count voiced frames per gap, not seconds of wall time (including pauses).

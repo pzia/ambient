@@ -160,3 +160,30 @@ def test_unresolved_truncation_remains_visible(tiny, monkeypatch):
         assert events[-1]["prefix_samples"] == 5120
         assert events[-1]["code"] == "TINY.INCOMPLETE_TRANSCRIPT"
         assert sum(e["type"] == "tiny_attempt" for e in events) == 2
+
+
+def test_last_retry_resets_on_pause_and_keeps_wav_times(tiny):
+    cli = tiny / "tiny"
+    cli.write_text("""#!/usr/bin/env python3
+import json, sys
+pcm = sys.stdin.buffer.read()
+words = []
+if len(pcm) == 208640:
+    words = [{"text": "a" if pcm[10240] else "b", "start": 0.32, "end": 6.52}]
+print(json.dumps([{"type": "commit", "words": words}]))
+""")
+    digest = hashlib.sha256(cli.read_bytes()).hexdigest()
+    (tiny / "tiny.sha256").write_text(f"{digest}  tiny\n")
+    phrase = (SPEECH + pcm_frame(500)) * 75
+    sid = audio.save(phrase + SILENCE * 10 + phrase, "mic", 1)
+    for _ in range(3):
+        assert jobs.step()
+        with store.db(True) as d:
+            d.execute("update jobs set due=0")
+    with store.db() as d:
+        job = d.execute("select * from jobs").fetchone()
+        assert job["state"] == "completed"
+        assert core.session(d, sid)["body"] == "a b"
+        events = json.loads(job["events"])
+        assert [e["words"][0]["start"] for e in events if e["type"] == "commit"] == [0, 6.2]
+        assert sum(e["type"] == "tiny_attempt" for e in events) == 2

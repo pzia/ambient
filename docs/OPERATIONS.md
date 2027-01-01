@@ -364,7 +364,8 @@ La finale examine le PCM avant ajout de bruit, sans le préfixe artificiel de
 la référence audio. Les horodatages conservés restent relatifs au WAV.
 Le contrôle rapproche les mots définitifs des partiels répétés sur deux
 instantanés consécutifs à 160 ms près et des mots observés lors des essais
-précédents. Une plage sans mot cumulant 1,2 s de trames actives (40 ms,
+précédents. Un témoin isolé à plus de 500 ms des mots conservés doit être
+corroboré par trois trames actives à ±240 ms. Une plage sans mot cumulant 1,2 s de trames actives (40 ms,
 RMS ≥ 180) hors marge de 300 ms peut également déclencher une reprise.
 Ces seuils sont provisoires. Une voix faible peut échapper au contrôle,
 du bruit variable peut le déclencher, et une substitution à temps égal peut passer.
@@ -378,8 +379,12 @@ Dans `job_errors` et les journaux, distinguer les codes suivants.
 
 Le premier essai utilise la largeur 4 et le bruit historique RMS 12. Les
 reprises acoustiques utilisent le PCM propre en largeur 1, puis le PCM
-propre en largeur 4 précédé de 320 ms supplémentaires. Chaque essai reprend
-tout l’extrait dans une session neuve, sans collage de texte. Les erreurs
+propre en largeur 4. Ce dernier essai ouvre une nouvelle session au milieu
+des pauses d’au moins 320 ms, après au moins quatre secondes par portion.
+Il traite chaque échantillon une fois, sans recouvrement, en ajoutant 320 ms
+de silence avant chaque portion. Les mots sont recalés sur le WAV et les
+portions partagent le même délai de 180 s. Sans pause, il rejoue le WAV
+entier. Aucun mélange des hypothèses des différents essais. Les erreurs
 techniques ne changent pas la stratégie acoustique. La limite globale reste
 trois essais. En cas de doute persistant, le job échoue sans publier les
 partiels. Les événements locaux `tiny_attempt` conservent les essais précédents.
@@ -395,7 +400,7 @@ installations temporaires. Elle réutilise le calcul WER/CER de `ambient bench`
 et compare les mêmes signaux synthétiques, un thread pour le binaire direct,
 largeurs 1 et 4, RMS 0 et 12, puis le job durable et la preview en temps réel.
 La pause ajoutée dure 740 ms en plus du silence produit par le synthétiseur.
-Les lignes DIRECT et JOB donnent les mesures par cas. La mémoire indiquée
+Les lignes DIRECT, ATTEMPT et JOB donnent les mesures par cas. La mémoire indiquée
 est le pic cumulé des processus enfants. Le p95 par job sur un à trois essais
 ne mesure pas l’endurance. Le champ `quality_code` de `ambient bench` en mode
 réel permet de distinguer les rejets de la première passe des erreurs techniques.
