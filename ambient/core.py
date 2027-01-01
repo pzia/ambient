@@ -69,6 +69,21 @@ def session(d, sid):
 MAX_TITLE_CHARS = 200  # #115 : longueur bornée du titre manuel
 
 
+def suggest_title(body: str) -> str | None:
+    """#187 : proposition de titre locale depuis le transcript (template).
+
+    Première ligne non vide, bornée à ``MAX_TITLE_CHARS``. Calcul pur :
+    aucune mutation, aucun appel distant. La proposition reste distincte du
+    titre confirmé et ne l'écrase jamais. ``None`` si le transcript est vide
+    (mode indisponible explicite).
+    """
+    for line in body.splitlines():
+        candidate = line.strip()
+        if candidate:
+            return candidate[:MAX_TITLE_CHARS]
+    return None
+
+
 def rename(d, sid, title: str) -> str:
     """#115 : renomme manuellement une session (titre seul).
 

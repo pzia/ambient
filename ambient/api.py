@@ -657,6 +657,20 @@ def rename_session(sid: int, req: RenameRequest) -> api_models.SessionTitleRespo
         return api_models.SessionTitleResponse(id=sid, title=title)
 
 
+@app.get(P + "/sessions/{sid}/title/suggest")
+def suggest_session_title(sid: int) -> api_models.SessionTitleSuggestResponse:
+    """#187 : proposition de titre locale (template), sans mutation ni appel
+    distant. Ne modifie jamais le titre confirmé."""
+    with db() as d:
+        try:
+            s = core.session(d, sid)
+        except KeyError:
+            raise HTTPException(404, "Session introuvable") from None
+        return api_models.SessionTitleSuggestResponse(
+            id=sid, title=core.suggest_title(s["body"] or "")
+        )
+
+
 # --- #115 phase 1 : état ouvert/fermé de la cible d'acquisition ---
 @app.post(P + "/sessions/{sid}/open", response_model=api_models.SessionTargetResponse)
 def open_session_target(sid: int) -> api_models.SessionTargetResponse:

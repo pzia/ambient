@@ -35,6 +35,16 @@ class SessionTitleResponse(ResponseModel):
     title: str
 
 
+class SessionTitleSuggestResponse(ResponseModel):
+    """#187 : proposition de titre locale (template), distincte du titre.
+
+    ``title`` est None quand le transcript est vide (indisponible).
+    """
+
+    id: int
+    title: str | None = None
+
+
 class SessionTargetResponse(ResponseModel):
     """#115 phase 1 : état de la cible d'acquisition d'une session."""
 

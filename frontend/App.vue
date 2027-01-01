@@ -434,6 +434,7 @@ async function select(id: number) {
     return;
   }
   const s = await request("/sessions/" + id);
+  titleSuggestion.value = null; // #187 : la proposition appartient à la session
   if (
     view &&
     (busy || pending || blocked || view.state.doc.toString() !== shadow)
@@ -638,6 +639,35 @@ async function toggleModelActive(profile: string, active: boolean) {
 const titleDraft = ref("");
 function cancelRename() {
   if (doc.value) titleDraft.value = doc.value.title || "";
+}
+// #187 : proposition de titre locale (template), distincte du titre confirmé.
+// Aucun appel distant : le template utilise le transcript de la session.
+// Appliquer ne remplit que le brouillon ; la validation reste manuelle
+// (Entrée/blur), donc réversible et jamais silencieuse.
+const titleSuggestion = ref<string | null>(null);
+async function suggestTitle() {
+  if (!doc.value) return;
+  const sid = doc.value.id;
+  try {
+    const r: any = await request("/sessions/" + sid + "/title/suggest");
+    if (doc.value.id !== sid) return;
+    if (!r.title) {
+      titleSuggestion.value = null;
+      message.value = "Titre indisponible : transcript vide";
+    } else if (r.title === (doc.value.title || "")) {
+      titleSuggestion.value = null;
+      message.value = "Titre déjà à jour";
+    } else {
+      titleSuggestion.value = r.title;
+    }
+  } catch {
+    titleSuggestion.value = null;
+    message.value = "Proposition de titre indisponible";
+  }
+}
+function applyTitleSuggestion() {
+  if (titleSuggestion.value) titleDraft.value = titleSuggestion.value;
+  titleSuggestion.value = null;
 }
 async function saveTitle() {
   if (!doc.value) return;
@@ -1507,11 +1537,27 @@ onUnmounted(() => {
           class="title-input title-direct"
           aria-label="Titre de la session"
           title="Titre de la conversation (Entrée valide, Échap annule)"
-          @focus="titleDraft = doc.title || ''"
           @keydown.enter="saveTitle"
           @keydown.esc="cancelRename"
           @blur="saveTitle"
         />
+        <button
+          aria-label="Proposer un titre automatiquement"
+          title="Proposition de titre locale depuis le transcript"
+          @click="suggestTitle"
+        >
+          ✨
+        </button>
+        <span v-if="titleSuggestion" class="title-suggest">
+          Proposition : {{ titleSuggestion }}
+          <button @click="applyTitleSuggestion">Utiliser</button>
+          <button
+            aria-label="Ignorer la proposition de titre"
+            @click="titleSuggestion = null"
+          >
+            Ignorer
+          </button>
+        </span>
         <button
           class="target-toggle"
           :aria-label="
@@ -2177,6 +2223,12 @@ select:focus-visible,
   min-width: 140px;
   max-width: 320px;
   font-weight: 600;
+}
+.title-suggest {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
 }
 .legend-panel {
   position: fixed;

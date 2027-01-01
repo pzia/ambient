@@ -1412,3 +1412,61 @@ test("barre de conversation : actions en icônes et titre direct (#197)", async 
     .toBe("Titre icônes");
   await browser.close();
 });
+
+test("proposition de titre locale depuis le transcript (#187)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const created = await (
+    await page.request.post(url + "/api/v1/sessions", { headers: auth })
+  ).json();
+  const sid = created.valueOf();
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const item = page.getByRole("button", { name: new RegExp(`· ${sid} `) });
+  await item.click();
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  const propose = page.getByRole("button", {
+    name: "Proposer un titre automatiquement",
+  });
+  // Transcript vide : mode indisponible explicite
+  await propose.click();
+  await expect(
+    page.getByText("Titre indisponible : transcript vide"),
+  ).toBeVisible();
+  // Avec du transcript : proposition distincte du titre confirmé
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText("Réunion produit\npoint suivant");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await propose.click();
+  const suggest = page.locator(".title-suggest");
+  await expect(suggest).toContainText("Proposition : Réunion produit");
+  const titleInput = page.getByRole("textbox", { name: "Titre de la session" });
+  await expect(titleInput).not.toHaveValue("Réunion produit");
+  // Application : remplit le brouillon, la validation reste manuelle
+  await suggest.getByRole("button", { name: "Utiliser" }).click();
+  await expect(titleInput).toHaveValue("Réunion produit");
+  await titleInput.click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Titre renommé")).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await page.request.get(url + "/api/v1/sessions/" + sid, {
+              headers: auth,
+            })
+          ).json()
+        ).title,
+    )
+    .toBe("Réunion produit");
+  await browser.close();
+});
