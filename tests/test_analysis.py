@@ -2,6 +2,8 @@
 confiance, aperçu borné des données transmises. Tests simulés sans réseau.
 """
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -146,3 +148,153 @@ def test_trusted_provider_does_not_imply_consent():
     )
     assert c.providers[0].trusted is True
     assert not providers.allowed(c, "summary")
+
+
+def test_analysis_run_enqueue_and_process(monkeypatch):
+    """#138 phase 2 : enqueue + traitement asynchrone avec résultat traçable."""
+    from ambient import providers
+
+    c = client()
+    # Configure un provider avec consentement
+    from ambient import api as api_mod
+    from ambient.config import Settings
+
+    api_mod.configure(
+        Settings(
+            allow_summary=True,
+            providers=[
+                {
+                    "name": "alpha",
+                    "url": "https://a.example.org/v1",
+                    "summary_model": "m1",
+                }
+            ],
+            usage_provider={"summary": "alpha"},
+        )
+    )
+    pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    with store.db(True) as d:
+        sid = core.create(d, "Session")
+        core.change(
+            d, sid, core.Edit(oid="init-1", base=0, pos=0, before="", insert="Bonjour le monde")
+        )
+    # Enqueue via l'API
+    response = c.post(
+        f"/api/v1/analysis/patterns/{pattern['id']}/run", json={"sid": sid}
+    )
+    assert response.status_code == 200
+    assert response.json()["state"] == "pending"
+    # Status avant traitement
+    status = c.get(f"/api/v1/analysis/patterns/{pattern['id']}/runs/{sid}").json()
+    assert status["state"] == "pending"
+    # Traite avec un provider mocké (aucun réseau)
+    monkeypatch.setattr(
+        providers, "_analysis_completion", lambda *a: '{"resume": "bonjour"}'
+    )
+    providers.step_analysis(__import__("time").time())
+    # Status après traitement
+    status = c.get(f"/api/v1/analysis/patterns/{pattern['id']}/runs/{sid}").json()
+    assert status["state"] == "completed"
+    # Le résultat est traçable (snapshot, pattern, provider, model)
+    with store.db() as d:
+        row = d.execute(
+            "select value from documents where sid=? and kind='analysis'", (sid,)
+        ).fetchone()
+        result = json.loads(row[0])
+        assert result["status"] == "proposed"
+        assert result["pattern_id"] == pattern["id"]
+        assert result["provider"].endswith("/v1")
+        assert result["model"] == "m1"
+        assert result["input_sha256"]
+        assert result["result"] == '{"resume": "bonjour"}'
+
+
+def test_analysis_run_requires_consent():
+    """#138 : sans consentement explicite, l'enqueue est refusé (403)."""
+    c = client()
+    pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    with store.db(True) as d:
+        sid = core.create(d, "Session")
+        core.change(
+            d, sid, core.Edit(oid="init-1", base=0, pos=0, before="", insert="texte")
+        )
+    # Aucun consentement configuré (défaut)
+    response = c.post(
+        f"/api/v1/analysis/patterns/{pattern['id']}/run", json={"sid": sid}
+    )
+    assert response.status_code in (403, 409)
+
+
+def test_analysis_cancel_pending(monkeypatch):
+    """#138 phase 2 : annulation d'un job en attente."""
+    from ambient import api as api_mod
+    from ambient.config import Settings
+
+    c = client()
+    api_mod.configure(
+        Settings(
+            allow_summary=True,
+            providers=[
+                {"name": "alpha", "url": "https://a.example.org/v1", "summary_model": "m1"}
+            ],
+            usage_provider={"summary": "alpha"},
+        )
+    )
+    pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    with store.db(True) as d:
+        sid = core.create(d, "Session")
+        core.change(
+            d, sid, core.Edit(oid="init-1", base=0, pos=0, before="", insert="texte")
+        )
+    c.post(f"/api/v1/analysis/patterns/{pattern['id']}/run", json={"sid": sid})
+    # Annule avant traitement
+    response = c.post(f"/api/v1/analysis/patterns/{pattern['id']}/runs/{sid}/cancel")
+    assert response.status_code == 200
+    assert response.json() is True
+    status = c.get(f"/api/v1/analysis/patterns/{pattern['id']}/runs/{sid}").json()
+    assert status["state"] == "absent"
+
+
+def test_analysis_stale_result_rejected(monkeypatch):
+    """#138 phase 2 : un résultat obsolète (session modifiée entre
+    l'enqueue et l'exécution) est rejeté sans être stocké."""
+    from ambient import api as api_mod
+    from ambient import providers
+    from ambient.config import Settings
+
+    c = client()
+    api_mod.configure(
+        Settings(
+            allow_summary=True,
+            providers=[
+                {"name": "alpha", "url": "https://a.example.org/v1", "summary_model": "m1"}
+            ],
+            usage_provider={"summary": "alpha"},
+        )
+    )
+    pattern = c.post("/api/v1/analysis/patterns", json=make_pattern()).json()
+    with store.db(True) as d:
+        sid = core.create(d, "Session")
+        core.change(
+            d, sid, core.Edit(oid="init-1", base=0, pos=0, before="", insert="texte initial")
+        )
+    c.post(f"/api/v1/analysis/patterns/{pattern['id']}/run", json={"sid": sid})
+    # Modifie la session AVANT le traitement → rev change → résultat obsolète
+    with store.db(True) as d:
+        core.change(
+            d,
+            sid,
+            core.Edit(oid="edit-2", base=1, pos=0, before="", insert="MODIFIÉ "),
+        )
+    monkeypatch.setattr(providers, "_analysis_completion", lambda *a: "résultat")
+    providers.step_analysis(__import__("time").time())
+    with store.db() as d:
+        # Aucun document d'analyse stocké
+        row = d.execute(
+            "select value from documents where sid=? and kind='analysis'", (sid,)
+        ).fetchone()
+        assert row is None
+        # La requête obsolète a été supprimée
+        assert not d.execute(
+            "select 1 from requests where sid=? and kind='analysis'", (sid,)
+        ).fetchone()

@@ -244,13 +244,18 @@ def step():
             if r:
                 quota = quota_limit
                 break
-        if not r:
-            return
-        key = tuple(r[k] for k in ("sid", "rev", "kind", "source"))
-        d.execute(
-            "update requests set tries=tries+1,due=? where sid=? and rev=? and kind=? and source=?",
-            (now + 60 * (r["tries"] + 1), *key),
-        )
+        key = None
+        if r:
+            key = tuple(r[k] for k in ("sid", "rev", "kind", "source"))
+            d.execute(
+                "update requests set tries=tries+1,due=? where sid=? and rev=? and kind=? and source=?",
+                (now + 60 * (r["tries"] + 1), *key),
+            )
+    if r is None or key is None:
+        # #138 phase 2 : aucune requête summary/stt en attente, on traite
+        # une analyse en attente (ses propres transactions).
+        step_analysis(now)
+        return
     try:
         with db(True) as d:
             if not quota_consume(d, r["provider"], r["kind"], quota, time.time()):
@@ -272,6 +277,64 @@ def step():
         return
     with db(True) as d:
         d.execute("insert or ignore into documents values(?,?,?,?,?)", (*key, value))
+
+
+def step_analysis(now: float) -> None:
+    """#138 phase 2 : traite une requête d'analyse en attente via le worker
+    providers. Ouvre SES PROPRES transactions : phase 1 (fraîcheur +
+    payload) dans une transaction, appel réseau HORS transaction, phase 3
+    (stockage du résultat) dans une nouvelle transaction. L'appel LLM est
+    injecté pour les tests (aucun réseau en CI)."""
+    from . import analysis as analysis_mod
+
+    with db(True) as d:
+        row = d.execute(
+            "select * from requests where kind='analysis' and tries<3 and due<=? limit 1",
+            (now,),
+        ).fetchone()
+        if not row:
+            return
+        # Backoff borné en cas d'erreur
+        d.execute(
+            "update requests set tries=tries+1,due=? where sid=? and rev=? and kind=? and source=?",
+            (now + 60 * (row["tries"] + 1), row["sid"], row["rev"], row["kind"], row["source"]),
+        )
+        # Phase 1 : dans la transaction
+        prepared = analysis_mod.prepare_analysis(d, row)
+    if prepared is None:
+        return
+    # Phase 2 : HORS transaction, appel réseau injectable
+    try:
+        value = _analysis_completion(prepared, row["provider"], row["model"])
+    except Exception:
+        value = None
+    # Phase 3 : nouvelle transaction pour stocker le résultat ou l'erreur
+    with db(True) as d2:
+        pattern = analysis_mod.get_pattern(d2, row["source"])
+        analysis_mod.commit_analysis(d2, row, pattern, prepared, value)
+
+
+def _analysis_completion(payload: dict, url: str, model: str) -> str:
+    """Appel LLM borné pour une analyse (#138). Les paramètres sont ceux du
+    pattern (temperature, max_tokens)."""
+    key = credentials(url)
+    headers = {"Authorization": "Bearer " + key.read_text()} if key.exists() else {}
+    body = {
+        "model": model,
+        "messages": payload["messages"],
+        "temperature": payload["temperature"],
+        "max_tokens": payload["max_tokens"],
+    }
+    with httpx.Client(timeout=60, trust_env=False, headers=headers) as client:
+        data = (
+            client.post(url + "/chat/completions", json=body)
+            .raise_for_status()
+            .json()
+        )
+        value = data["choices"][0]["message"]["content"]
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("réponse LLM vide")
+    return value
 
 
 def run():

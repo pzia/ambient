@@ -792,6 +792,59 @@ def preview_analysis_pattern(
         )
 
 
+@app.post(
+    P + "/analysis/patterns/{pattern_id}/run",
+    response_model=analysis_mod.AnalysisEnqueuedResponse,
+)
+def run_analysis_pattern(
+    pattern_id: str, req: analysis_mod.AnalysisRunRequest
+) -> analysis_mod.AnalysisEnqueuedResponse:
+    """#138 phase 2 : enfile un job d'analyse asynchrone. Le consentement
+    par usage et la résolution du provider sont vérifiés AVANT l'enqueue."""
+    with db(True) as d:
+        c = settings(d)
+        try:
+            pattern = analysis_mod.get_pattern(d, pattern_id)
+        except KeyError:
+            raise HTTPException(404) from None
+        if not pattern.active:
+            raise HTTPException(409, "Pattern inactif")
+        if not d.execute("select 1 from sessions where id=?", (req.sid,)).fetchone():
+            raise HTTPException(404)
+        # Résout le provider : celui demandé par nom dans le registre, ou
+        # l'affectation de l'usage summary par défaut.
+        name = req.provider or c.usage_provider.get("summary", "")
+        entry = providers.registry(c).get(name)
+        if entry is None or not entry.enabled or not entry.summary_model:
+            raise HTTPException(409, "Provider indisponible pour l'analyse")
+        # #138 : le consentement explicite par usage précède TOUT appel,
+        # même pour un provider marqué « de confiance ».
+        if not providers.allowed(c, "summary"):
+            raise HTTPException(403, "Consentement distant requis")
+        analysis_mod.enqueue_analysis(d, pattern, req, entry.url, entry.summary_model)
+        return analysis_mod.AnalysisEnqueuedResponse(sid=req.sid, pattern_id=pattern_id)
+
+
+@app.get(
+    P + "/analysis/patterns/{pattern_id}/runs/{sid}",
+    response_model=analysis_mod.AnalysisRunStatusResponse,
+)
+def analysis_run_status(
+    pattern_id: str, sid: int
+) -> analysis_mod.AnalysisRunStatusResponse:
+    with db() as d:
+        return analysis_mod.get_analysis_status(d, pattern_id, sid)
+
+
+@app.post(
+    P + "/analysis/patterns/{pattern_id}/runs/{sid}/cancel",
+    response_model=bool,
+)
+def cancel_analysis_run(pattern_id: str, sid: int) -> bool:
+    with db(True) as d:
+        return analysis_mod.cancel_analysis(d, pattern_id, sid)
+
+
 # #96 : documente les réponses d'erreur typées dans le contrat OpenAPI.
 # Aligne le contrat sur le runtime (handlers ci-dessus) ; les ajouts de codes
 # sont additifs et passent deploy/compare_contract.py.

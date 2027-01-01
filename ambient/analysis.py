@@ -11,6 +11,8 @@ continue implicite, aucun transfert sans consentement explicite par usage
 (même pour un provider « de confiance »).
 """
 
+import hashlib
+import json
 import time
 import uuid
 from typing import Any
@@ -128,3 +130,156 @@ def preview_payload(
         "max_tokens": pattern.max_tokens,
         "output_structure": pattern.output_structure,
     }
+
+
+# --- #138 phase 2 : job asynchrone d'analyse ---
+# Réutilise la table requests existante (kind='analysis', source=pattern_id)
+# et documents (kind='analysis') — aucun changement de schéma.
+
+ANALYSIS_KIND = "analysis"
+
+
+class AnalysisRunRequest(BaseModel):
+    sid: int
+    selection: list[int] = []
+    provider: str = ""  # nom du provider du registre à utiliser
+
+
+class AnalysisEnqueuedResponse(BaseModel):
+    state: str = "pending"
+    sid: int
+    pattern_id: str
+
+
+class AnalysisRunStatusResponse(BaseModel):
+    state: str = "absent"  # absent | pending | retry | completed
+    sid: int = 0
+    pattern_id: str = ""
+    rev: int = 0
+    tries: int = 0
+
+
+def enqueue_analysis(
+    d, pattern: AnalysisPattern, req: AnalysisRunRequest, provider_url: str, model: str
+) -> None:
+    """#138 : enfile un job d'analyse. Le consentement par usage et la
+    résolution du provider sont vérifiés par l'appelant (API). L'idempotence
+    est garantie par la clé primaire (sid, rev, kind, source)."""
+    session = d.execute("select rev from sessions where id=?", (req.sid,)).fetchone()
+    if not session:
+        raise KeyError(req.sid)
+    rev = session[0]
+    d.execute(
+        "insert or ignore into requests(sid,rev,kind,source,provider,model) values(?,?,?,?,?,?)",
+        (req.sid, rev, ANALYSIS_KIND, pattern.id, provider_url, model),
+    )
+
+
+def get_analysis_status(d, pattern_id: str, sid: int) -> AnalysisRunStatusResponse:
+    """#138 : état du job d'analyse le plus récent pour une session."""
+    row = d.execute(
+        "select rev,tries from requests where sid=? and kind=? and source=?"
+        " order by rev desc limit 1",
+        (sid, ANALYSIS_KIND, pattern_id),
+    ).fetchone()
+    doc = d.execute(
+        "select rev from documents where sid=? and kind=? and source=?"
+        " order by rev desc limit 1",
+        (sid, ANALYSIS_KIND, pattern_id),
+    ).fetchone()
+    if row is None and doc is None:
+        return AnalysisRunStatusResponse()
+    if row is None:
+        return AnalysisRunStatusResponse(
+            state="completed", sid=sid, pattern_id=pattern_id, rev=doc[0]
+        )
+    return AnalysisRunStatusResponse(
+        state="pending" if row[1] == 0 else "retry",
+        sid=sid,
+        pattern_id=pattern_id,
+        rev=row[0],
+        tries=row[1],
+    )
+
+
+def cancel_analysis(d, pattern_id: str, sid: int) -> bool:
+    """#138 : annule le job d'analyse en attente. Retourne False si absent."""
+    cur = d.execute(
+        "delete from requests where sid=? and kind=? and source=? and tries=0",
+        (sid, ANALYSIS_KIND, pattern_id),
+    )
+    return cur.rowcount > 0
+
+
+def prepare_analysis(d, request_row) -> dict | None:
+    """#138 phase 2 : phase 1 (dans la transaction) — vérifie la fraîcheur
+    de la session (rejet des résultats obsolètes) et construit le payload
+    borné. Retourne le payload, ou ``None`` si la session a été modifiée.
+    """
+    from . import observability
+
+    sid, rev, pattern_id = request_row["sid"], request_row["rev"], request_row["source"]
+    current = d.execute("select rev from sessions where id=?", (sid,)).fetchone()
+    if not current or current[0] != rev:
+        d.execute(
+            "delete from requests where sid=? and rev=? and kind=? and source=?",
+            (sid, rev, ANALYSIS_KIND, pattern_id),
+        )
+        observability.log_event(
+            "ANALYSIS.STALE_DISCARDED",
+            level="warning",
+            component="analysis",
+            ids={"sid": sid, "pattern": pattern_id},
+        )
+        return None
+    pattern = get_pattern(d, pattern_id)
+    return preview_payload(d, pattern, sid)
+
+
+def commit_analysis(
+    d, request_row, pattern: AnalysisPattern, payload: dict, value: str | None
+) -> str:
+    """#138 phase 2 : phase 3 (nouvelle transaction) — stocke le résultat
+    versionné et traçable, ou journalise l'erreur expurgée pour retry.
+    ``value=None`` signifie erreur : la requête reste en file avec son
+    backoff (tries incrémenté par le worker).
+    """
+    from . import observability
+
+    sid, rev, pattern_id = request_row["sid"], request_row["rev"], request_row["source"]
+    if value is None or not value.strip():
+        observability.log_event(
+            "ANALYSIS.ERROR",
+            level="warning",
+            component="analysis",
+            error_code="PROVIDER.ERROR",
+            ids={"sid": sid, "pattern": pattern_id},
+        )
+        return "error"
+    result = {
+        "pattern_id": pattern.id,
+        "pattern_version": pattern.version,
+        "sid": sid,
+        "input_rev": rev,
+        "input_sha256": hashlib.sha256(payload["messages"][1]["content"].encode()).hexdigest(),
+        "provider": request_row["provider"],
+        "model": request_row["model"],
+        "result": value,
+        "status": "proposed",  # validation humaine requise avant export (#138)
+        "created_at": time.time(),
+    }
+    d.execute(
+        "insert or replace into documents(sid,rev,kind,source,value) values(?,?,?,?,?)",
+        (
+            sid,
+            rev,
+            ANALYSIS_KIND,
+            pattern_id,
+            json.dumps(result, ensure_ascii=False),
+        ),
+    )
+    d.execute(
+        "delete from requests where sid=? and rev=? and kind=? and source=?",
+        (sid, rev, ANALYSIS_KIND, pattern_id),
+    )
+    return "completed"
