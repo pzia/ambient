@@ -426,7 +426,6 @@ async function refresh() {
   list.value = await request("/sessions?q=" + encodeURIComponent(query.value));
 }
 async function select(id: number) {
-  renaming.value = false; // #115 : annule un renommage en cours au changement
   if (
     view &&
     (busy || pending || blocked || view.state.doc.toString() !== shadow)
@@ -445,6 +444,7 @@ async function select(id: number) {
   view?.destroy();
   controller = new AbortController();
   doc.value = s;
+  titleDraft.value = s.title || ""; // #197 : brouillon du titre synchronisé
   await loadPipeline(); // #180 phase 3 : états du pipeline de la session
   rev = s.rev;
   shadow = s.body;
@@ -631,35 +631,34 @@ async function toggleModelActive(profile: string, active: boolean) {
 }
 // #115 : renommage manuel du titre. Entrée valide, Échap annule, la perte de
 // focus valide (règle documentée). La session ciblée est figée au départ pour
-// ne jamais renommer la mauvaise session si l'utilisateur change de session.
-const renaming = ref(false);
+// #197 : le titre est directement visible et modifiable dans la barre (plus
+// de bouton crayon). Entrée valide, Échap annule et restaure, la perte de
+// focus valide (règle documentée et testée). Une session changée recharge
+// le brouillon pour ne jamais renommer la mauvaise session.
 const titleDraft = ref("");
-let renamingSid = 0;
-function startRename() {
-  renamingSid = doc.value.id;
-  titleDraft.value = doc.value.title || "";
-  renaming.value = true;
-}
 function cancelRename() {
-  renaming.value = false;
+  if (doc.value) titleDraft.value = doc.value.title || "";
 }
 async function saveTitle() {
-  if (!renaming.value) return;
-  renaming.value = false;
+  if (!doc.value) return;
   const title = titleDraft.value.trim();
   if (!title) {
     message.value = "Titre refusé (vide)";
+    cancelRename();
     return;
   }
+  if (title === doc.value.title) return; // inchangé : aucune requête
   try {
-    const r = await request("/sessions/" + renamingSid + "/title", "PUT", {
+    const r = await request("/sessions/" + doc.value.id + "/title", "PUT", {
       title,
     });
-    if (doc.value.id === renamingSid) doc.value.title = r.title;
+    doc.value.title = r.title;
+    titleDraft.value = r.title;
     await refresh();
     message.value = "Titre renommé";
   } catch {
     message.value = "Titre refusé (vide ou trop long)";
+    cancelRename();
   }
 }
 // #115 phase 1b : bascule l'état ouvert/fermé de la cible d'acquisition.
@@ -996,6 +995,11 @@ function reassignFromEvent(asset: string, event: Event) {
   const input = event.target as HTMLInputElement;
   reassignAsset(asset, input.value);
   input.value = "";
+}
+const speakersEl = ref<HTMLDetailsElement | null>(null); // #197 : panneau locuteurs piloté depuis la barre
+function toggleSpeakers() {
+  const el = speakersEl.value;
+  if (el) el.open = !el.open;
 }
 const speakerStates = computed(() => {
   const profiles: Record<string, number | null> = doc.value?.profiles ?? {};
@@ -1422,7 +1426,10 @@ onUnmounted(() => {
       <div v-if="doc" class="bar">
         <button
           :aria-label="
-            doc.pin ? 'Désépingler la session' : 'Épingler la session'
+            doc.pin ? 'Désépingler la conversation' : 'Épingler la conversation'
+          "
+          :title="
+            doc.pin ? 'Désépingler la conversation' : 'Épingler la conversation'
           "
           @click="
             request(
@@ -1431,25 +1438,18 @@ onUnmounted(() => {
             ).then((v) => (doc.pin = v))
           "
         >
-          {{ doc.pin ? "★ Épinglée" : "☆ Épingler" }}
+          {{ doc.pin ? "★" : "☆" }}
         </button>
         <input
-          v-if="renaming"
           v-model="titleDraft"
-          class="title-input"
+          class="title-input title-direct"
           aria-label="Titre de la session"
+          title="Titre de la conversation (Entrée valide, Échap annule)"
+          @focus="titleDraft = doc.title || ''"
           @keydown.enter="saveTitle"
           @keydown.esc="cancelRename"
           @blur="saveTitle"
         />
-        <button
-          v-else
-          @click="startRename"
-          aria-label="Renommer la session"
-          title="Renommer la session"
-        >
-          ✎
-        </button>
         <button
           class="target-toggle"
           :aria-label="
@@ -1464,11 +1464,12 @@ onUnmounted(() => {
           "
           @click="toggleTarget"
         >
-          {{ doc.is_open ? "● Ouverte" : "○ Fermée" }}
+          {{ doc.is_open ? "●" : "○" }}
         </button>
         <button
           class="pipeline-toggle"
           aria-label="États du pipeline de la session"
+          title="Pipeline de la session"
           :aria-expanded="pipelineOpen"
           aria-controls="pipeline-panel"
           @click="
@@ -1476,7 +1477,7 @@ onUnmounted(() => {
             loadPipeline();
           "
         >
-          ⛓ Pipeline
+          ⛓
           <span v-if="pipelineSteps.length" class="target-badge">{{
             pipelineSteps.length
           }}</span>
@@ -1504,6 +1505,14 @@ onUnmounted(() => {
           </div>
         </div>
         <button
+          v-if="speakerStates.length"
+          aria-label="Afficher les locuteurs"
+          title="Locuteurs"
+          @click="toggleSpeakers"
+        >
+          👥
+        </button>
+        <button
           class="legend-button"
           aria-label="Afficher la légende"
           title="Légende"
@@ -1517,14 +1526,18 @@ onUnmounted(() => {
           ><button @click="resolveKeep">Garder ma correction</button
           ><button @click="resolveRemote">Utiliser le texte distant</button
           ><button @click="forkDraft">Sauver dans une copie</button></template
-        ><button @click="details" aria-label="Afficher l’audio et les versions">
-          Audio et versions</button
+        ><button
+          @click="details"
+          aria-label="Afficher l’audio et les versions"
+          title="Audio et versions"
+        >
+          🎧</button
         ><button
           title="Extrait approximatif · Ctrl+Espace"
           aria-label="Écouter un extrait audio"
           @click="preview"
         >
-          Écouter</button
+          ▶</button
         ><button
           @click="end"
           aria-label="Marquer la fin de la transcription en direct"
@@ -1545,7 +1558,11 @@ onUnmounted(() => {
           doc?.speakers.length
         "
       >
-        <details v-if="speakerStates.length" class="speakers-panel">
+        <details
+          v-if="speakerStates.length"
+          ref="speakersEl"
+          class="speakers-panel"
+        >
           <summary>
             Locuteurs ({{ speakerStates.length }})
             <span v-if="speakerConflicts.length" class="speakers-alert">
@@ -2092,6 +2109,12 @@ select:focus-visible,
 .title-input {
   max-width: 240px;
   padding: 4px 8px;
+}
+.title-direct {
+  flex: 1;
+  min-width: 140px;
+  max-width: 320px;
+  font-weight: 600;
 }
 .legend-panel {
   position: fixed;
