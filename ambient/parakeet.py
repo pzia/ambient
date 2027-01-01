@@ -146,7 +146,7 @@ def _ensure_running() -> sp.Popen:
             stdout=sp.PIPE,
             stderr=sp.DEVNULL,
             env=env,
-            bufsize=0,  # non bufferisé : select() fiable sur stdout
+            bufsize=0,  # non bufferisé : poll() fiable sur stdout
             start_new_session=True,  # groupe de processus dédié tuable
         )
     except Exception:
@@ -170,8 +170,11 @@ def _request(msg: dict) -> dict:
         try:
             proc.stdin.write(struct.pack(">I", len(payload)) + payload)
             proc.stdin.flush()
-            ready, _, _ = select.select([proc.stdout], [], [], REQUEST_TIMEOUT_S)
-            if not ready:
+            # poll() et non select() : select() échoue au-delà de 1024
+            # descripteurs (FD_SETSIZE), fréquent dans les runners CI.
+            poller = select.poll()
+            poller.register(proc.stdout.fileno(), select.POLLIN)
+            if not poller.poll(REQUEST_TIMEOUT_S * 1000):
                 raise TimeoutError("PARAKEET.RESPONSE_TIMEOUT")
             header = _read_exact(proc.stdout, 4)
             (length,) = struct.unpack(">I", header)
