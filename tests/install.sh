@@ -10,6 +10,19 @@ ambient backup "$HOME/manual.zip"
 XDG_DATA_HOME=$HOME/restored ambient restore "$HOME/manual.zip"
 XDG_DATA_HOME=$HOME/restored ambient doctor --deep
 
+# #107 : les unit files installés durcissent fichiers, réseau et noyau.
+for unit in ambient-api ambient-core; do
+  service="$XDG_CONFIG_HOME/systemd/user/$unit.service"
+  test -f "$service"
+  for directive in NoNewPrivileges PrivateTmp ProtectSystem=full \
+    ProtectKernelTunables ProtectKernelModules ProtectKernelLogs \
+    ProtectControlGroups RestrictSUIDSGID LockPersonality \
+    RestrictNamespaces RestrictAddressFamilies; do
+    grep -q "$directive" "$service"
+  done
+  grep -q "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6" "$service"
+done
+
 # Interrupt real installation at dependency setup, publication and activation.
 mkdir "$HOME/shims"
 export REAL_UV=$(command -v uv)

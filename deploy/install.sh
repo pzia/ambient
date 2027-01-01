@@ -64,6 +64,17 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 KillMode=mixed
 TimeoutStopSec=15
+# #107 : durcissement systemd fichiers / réseau / noyau (budget global #92,
+# essais natifs sur poste cible #89).
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 [Install]
 WantedBy=default.target
 UNIT
