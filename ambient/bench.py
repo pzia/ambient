@@ -218,10 +218,12 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
             ).fetchone()
         audio_seconds += duration_ms / 1000.0
         started = time.monotonic()
+        quality_code = None
         try:
             result = jobs.infer(j, threads)
-        except jobs.EmptyTranscript:
-            result = ("", [])
+        except jobs.EmptyTranscript as exc:
+            quality_code = exc.code
+            result = (exc.hypothesis, exc.events)
         except Exception as exc:  # échec d'inférence : code stable, sans message privé
             segments_result.append(
                 {
@@ -252,6 +254,7 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
                 "duration_ms": duration_ms,
                 "latency_ms": round(latency_ms, 1),
                 "empty_on_speech": not text.strip() and bool(segment["reference"]),
+                "quality_code": quality_code,
             }
         )
         hyp_words.append(scoring.normalize(text))

@@ -226,11 +226,9 @@ DECODER_NOISE_RMS = 12.0  # très faible bruit de fond au signal du décodeur
 def add_decoder_noise(pcm: bytes, rms: float = DECODER_NOISE_RMS) -> bytes:
     """Ajoute un très faible bruit gaussien au PCM envoyé à TinyASR.
 
-    Contournement tinyasr #107 (#48) : le VAD Silero a besoin d'un signal non
-    trivial pour initialiser son état. Le silence numérique pur (zéros) ne
-    lui donne rien à analyser et la transcription reste vide sur parole
-    continue. Le bruit est ajouté à la volée, les assets stockés restent
-    intacts. Seed fixe pour un comportement déterministe.
+    Variante historique (#48), réservée au premier essai. Son effet sur
+    Silero reste à mesurer. La graine fixe permet des comparaisons appariées.
+    Les assets et le signal du contrôle de couverture restent intacts.
     """
     if rms <= 0:
         return pcm
@@ -244,10 +242,17 @@ def add_decoder_noise(pcm: bytes, rms: float = DECODER_NOISE_RMS) -> bytes:
 
 
 class EmptyTranscript(ValueError):
-    """Finale Tiny vide sur un extrait qui contient de la parole (#76).
+    """Finale Tiny vide ou suspecte, non publiable (#76, #227).
 
     Porte les événements partiels pour que l'appelant les préserve.
     """
+
+    @property
+    def hypothesis(self) -> str:
+        """Raw committed words for scoring only, never promote a partial."""
+        return " ".join(
+            w["text"] for e in self.events if e.get("type") == "commit" for w in e["words"]
+        )
 
     code = "TINY.EMPTY_TRANSCRIPT"
 
@@ -458,7 +463,7 @@ def infer(j, threads):
             prior = [e["events"] for e in history if e.get("type") == "tiny_attempt"]
             if history:
                 prior.append([e for e in history if e.get("type") != "tiny_attempt"])
-            plan = tiny_quality.PLANS[min(len(prior), 2)]
+            plan = tiny_quality.PLANS[min(len(prior), len(tiny_quality.PLANS) - 1)]
             env = dict(os.environ, AMBIENT_TINY_BEAM=str(plan.beam))
             with db() as d:
                 lead = get_reference(d, j["asset"]).lead_in_samples
@@ -711,8 +716,9 @@ def step():
                 attempt = row["tries"]
                 failed = row["state"] == "failed"
                 _record_error(d, err.code, attempt, j["profile"], j["id"])
+            retry_event = "JOB.EMPTY_TRANSCRIPT" if err.code == EmptyTranscript.code else "JOB.INCOMPLETE"
             observability.log_event(
-                "JOB.FAILED" if failed else ("JOB.EMPTY_TRANSCRIPT" if err.code == EmptyTranscript.code else "JOB.INCOMPLETE"),
+                "JOB.FAILED" if failed else retry_event,
                 level="warning",
                 component="jobs",
                 error_code=err.code,

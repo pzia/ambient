@@ -61,7 +61,7 @@ def classify(pcm: bytes, lead: int, events: list, prior: list) -> str | None:
     size = FRAME * 2
     raw = pcm[lead * 2:]
     rms = [frame_rms(raw[i:i + size]) for i in range(0, len(raw), size)]
-    active = [(i + 0.5) / 25 for i, level in enumerate(rms) if level >= 180]
+    active = [((i + 0.5) / 25, level) for i, level in enumerate(rms) if level >= 180]
     spans = sorted(
         (w["start"] - origin, w["end"] - origin)
         for e in events if e["type"] == "commit"
@@ -90,7 +90,7 @@ def classify(pcm: bytes, lead: int, events: list, prior: list) -> str | None:
     left = 0.0
     for start, end in [*spans, (math.inf, math.inf)]:
         if start - MARGIN > left:
-            levels = [rms[int(t * 25)] for t in active if left <= t < start - MARGIN]
+            levels = [level for t, level in active if left <= t < start - MARGIN]
             if len(levels) >= MIN_GAP_FRAMES:
                 if min(levels) >= 0.9 * max(levels):
                     return "TINY.STATIONARY_SIGNAL"

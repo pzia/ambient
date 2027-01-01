@@ -111,7 +111,7 @@ class Preview:
         self._lock = threading.Lock()
         self.history: list[bytes] = []
         self.restarted = False
-        self.sid = None
+        self.sid: int | None = None
         self.previous = ""
         self.try_start()
 
@@ -169,6 +169,7 @@ class Preview:
             )
             return
         except json.JSONDecodeError:
+            self.closed.set()
             observability.log_event(
                 "PREVIEW.ERROR",
                 level="warning",
@@ -178,6 +179,7 @@ class Preview:
             )
             return
         except OSError:
+            self.closed.set()
             # Ne jamais journaliser str(exc) : chemin privé possible (#137).
             observability.log_event(
                 "PREVIEW.ERROR",
@@ -188,6 +190,7 @@ class Preview:
             )
             return
         except (ValueError, KeyError, TypeError):
+            self.closed.set()
             observability.log_event(
                 "PREVIEW.ERROR",
                 level="warning",

@@ -122,3 +122,17 @@ def test_reports_written_without_private_paths(tmp_path):
     assert "synthétique ne démontre ni la qualité" in content  # limites documentées
     # Les textes de références ne sont pas exportés (contenus exclus)
     assert "deux tons synthétiques" not in content
+
+
+def test_rejected_nonempty_is_scored_separately(monkeypatch):
+    def truncated(job, threads):
+        raise bench.jobs.EmptyTranscript(
+            [{"type": "commit", "words": [{"text": "test"}]}],
+            "TINY.INCOMPLETE_TRANSCRIPT",
+        )
+
+    monkeypatch.setattr(bench.jobs, "available", lambda *a: True)
+    monkeypatch.setattr(bench.jobs, "infer", truncated)
+    segments = bench.run_bench(["tiny"])["profiles"][0]["segments"]
+    assert all(s["quality_code"] == "TINY.INCOMPLETE_TRANSCRIPT" for s in segments)
+    assert not any(s["empty_on_speech"] for s in segments)

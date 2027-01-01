@@ -189,3 +189,36 @@ def test_hung_write_and_stop(tiny, monkeypatch, capfd):
     events = read_events(capfd)
     assert sum(e["event"] == "PREVIEW.TIMEOUT" for e in events) == 1
     assert not any(e["event"] == "PREVIEW.ERROR" for e in events)
+
+
+def test_replay_does_not_duplicate_prefix(tiny, monkeypatch, capfd):
+    cli = tiny / "tiny"
+    cli.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys, time
+marker = Path(__file__).with_suffix('.marker')
+for index in range(2):
+    sys.stdin.buffer.read(1280)
+    if index == 1 and not marker.exists():
+        marker.touch()
+        time.sleep(20)
+    print('[{"type":"commit","words":[{"text":"mot"}]}]', flush=True)
+""")
+    digest = hashlib.sha256(cli.read_bytes()).hexdigest()
+    (tiny / "tiny.sha256").write_text(f"{digest}  tiny\n")
+    monkeypatch.setattr(live, "PREVIEW_TIMEOUT", 0.75)
+    preview = live.Preview(start=time.time())
+    try:
+        preview.feed(SPEECH)
+        preview.feed(SPEECH)
+        assert wait_for(lambda: preview.previous == "mot mot")
+        assert preview.restarted
+        with store.db() as d:
+            row = d.execute("select body,rev from sessions").fetchone()
+            assert tuple(row) == ("mot mot", 2)
+    finally:
+        preview.close()
+    assert wait_for(lambda: not preview.started)
+    events = read_events(capfd)
+    assert sum(e["event"] == "PREVIEW.TIMEOUT" for e in events) == 1
+    assert not any(e["event"] == "PREVIEW.ERROR" for e in events)

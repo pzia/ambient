@@ -44,7 +44,7 @@ Checks : versions système Python/SQLite/FTS, PipeWire/WirePlumber et appareils,
 
 Évaluation de capture (#96/#153/#156/#175) : `capture_assessment` distingue arrêt volontaire (`capture_stopped`), démarrage (`capture_starting`, aucune trame lue ou bascule en cours), statistiques périmées (`capture_stale`, > 30 s sans publication — processus vraisemblablement arrêté), absence de source (`no_source`), disque plein (`capture_no_space`), énumération en échec (`capture_enum_error`), dégradé (`capture_degraded` : trames perdues, redémarrages, erreurs d'écriture), blocage total (`capture_blocked`, aucune trame dans la fenêtre de 4 s), **blocage partiel** (`capture_source_blocked`, #175 : une source muette au-delà de 4 s pendant que d'autres circulent), **perte d'une source** (`capture_source_lost`, #175 : une source configurée absente des sources voulues alors que d'autres capturent) et échec STT (`stt_failure`, capture saine mais jobs en échec). Seuils : fenêtre de fraîcheur par source `CAPTURE_FRAME_WINDOW_S = 4 s` (tick CLOCK_BOOTTIME de dernière trame publié par piste dans `capture.tracks.<nom>.last`), retrait d'une piste muette après 5 s par la boucle de capture (puis redémarrage compté dans `track_restarts`), péremption des statistiques `CAPTURE_STALE_S = 30 s`. Le détail par source est exposé dans `capture_sources` (statut `ok`/`starting`/`blocked`/`lost` + `silent_s`) ; une source fraîchement activée peut apparaître `lost` jusqu'à la publication suivante (~1 s), le statut se corrige seul. Scénario de validation terrain pour #89 : configurer deux entrées audio, vérifier `capture_ok` avec deux flux ; débrancher l'une des deux → `capture_source_lost` dans doctor, l'API, l'UI (alerte + libellé « source perdue ») et l'applet GNOME (icône d'avertissement, titre générique sans nom de source) ; rebrancher → retour à `capture_ok` ; couper le flux d'une source logique (source muette) → `capture_source_blocked` puis `capture_degraded` après retrait/redémarrage de la piste ; tout couper → `capture_blocked` ; désactiver Record → `capture_stopped`. Les causes #156 et les compteurs cumulés #155 sont conservés ; l'anonymisation #157 couvre les nouveaux porteurs de noms (`capture.wanted`, `capture_sources`).
 
-Erreurs de jobs (#137) : `job_errors` dans doctor/API expose `by_code` (compteurs cumulatifs d'événements d'erreur par code stable — `TINY.EMPTY_TRANSCRIPT`, `TINY.TIMEOUT`, `TINY.NATIVE_EXIT`, `TINY.INVALID_JSON`, `TINY.SPAWN_ERROR`, `JOB.INFER_ERROR` — retries et échecs terminaux confondus, comme le journal), `last` (dernier événement : code, tentative, profil, job, horodatage, sans texte ni chemin) et `failed_tries` (distribution des `tries` des jobs `failed`). `jobs.tries` compte les tentatives d'inférence par job (échec terminal observé à `tries=3`) ; `workers.retry_count` (`workers.json`) compte les redémarrages de la boucle de supervision et ne prouve ni l'absence de crash du décodeur ni la santé de la preview. Expertise, faits mesurés et protocole de mesure restante (#89) dans [EXPERTISE-0137](docs/EXPERTISE-0137-tiny-failures.md).
+Erreurs de jobs (#137) : `job_errors` dans doctor/API expose `by_code` (compteurs cumulatifs d'événements d'erreur par code stable — `TINY.EMPTY_TRANSCRIPT`, `TINY.INCOMPLETE_TRANSCRIPT`, `TINY.STATIONARY_SIGNAL`, `TINY.TIMEOUT`, `TINY.NATIVE_EXIT`, `TINY.INVALID_JSON`, `TINY.SPAWN_ERROR`, `JOB.INFER_ERROR` — retries et échecs terminaux confondus, comme le journal), `last` (dernier événement : code, tentative, profil, job, horodatage, sans texte ni chemin) et `failed_tries` (distribution des `tries` des jobs `failed`). `jobs.tries` compte les tentatives d'inférence par job (échec terminal observé à `tries=3`) ; `workers.retry_count` (`workers.json`) compte les redémarrages de la boucle de supervision et ne prouve ni l'absence de crash du décodeur ni la santé de la preview. Expertise, faits mesurés et protocole de mesure restante (#89) dans [EXPERTISE-0137](docs/EXPERTISE-0137-tiny-failures.md).
 
 Logs structurés JSONL/journald : event, level, timestamp, component, ids, duration, error_code, version, détails expurgés. Pas de texte audio/transcript, prompt, pièces jointes, chemins privés complets, clés/API headers ou URL contenant credentials. Test de redaction incluant erreurs provider qui répercutent un prompt/secret ; rapport LLM réduit par défaut, aucun envoi silencieux. Analyse LLM propose, n'exécute pas de réparations arbitraires. Rapport local disponible sans réseau.
 
@@ -328,3 +328,81 @@ ambient bench --corpus /chemin/du/corpus --output ./bench-results
   humaine ni la tenue en endurance (#89/#32). Le téléchargement d'un corpus
   synthétique externe et les mesures multi-modèles réelles restent à exécuter
   sur le poste cible avec les modèles installés.
+
+## TinyASR et continuité de la transcription (#227)
+
+### Installation et retour arrière
+
+La révision candidate est [82df8aa](https://github.com/dkaraush/tinyasr/commit/82df8aaa266baacd80f54f80459028dd24e55b31).
+Elle garde l’API C 10 et les poids FR-DE et Silero de la référence
+[c2e03f2](https://github.com/dkaraush/tinyasr/commit/c2e03f26442ab2e4b9e14c3919a85eede2f86d84).
+Elle complète le silence initial de la seconde passe et compare le décodage
+à plusieurs hypothèses au décodage glouton sur les chemins RNN-T et TDT.
+La source indiquée par le catalogue décrit la construction proposée. La mise
+à jour d’Ambient seule ne remplace pas un exécutable existant.
+
+Après sauvegarde, capture suspendue et services arrêtés, conserver une copie
+privée des fichiers `tiny`, `tiny.sha256`, `fr-de.tzf`, `silero_vad.onnx` et
+`LICENSE.tiny` du répertoire `${XDG_DATA_HOME:-$HOME/.local/share}/ambient/models`.
+Depuis les sources validées, exécuter `bash deploy/tiny.sh`. Le script vérifie
+les poids décompressés avant remplacement. Contrôler `sha256sum -c tiny.sha256`
+dans le répertoire des modèles, relancer les services et vérifier
+`ambient doctor --deep --json`. Pour revenir en arrière, arrêter les services,
+restaurer ensemble ces cinq fichiers et la version précédente d’Ambient,
+puis refaire les contrôles. Conserver la base, les corrections et les enregistrements.
+L'ancien exécutable ignore le réglage de largeur de recherche.
+
+### Lecture des diagnostics
+
+Le délai de 12 secondes s’applique à chaque envoi et réception de la preview.
+Une réponse JSON vide atteste que Tiny répond. Elle ne signifie pas que le
+texte progresse. Après expiration, la preview rejoue au plus une fois le début
+de l’extrait dans une nouvelle session. Un second blocage arrête cet aperçu.
+La capture et la finale durable restent indépendantes.
+
+La finale examine le PCM avant ajout de bruit, sans le préfixe artificiel de
+la référence audio. Les horodatages conservés restent relatifs au WAV.
+Le contrôle rapproche les mots définitifs des partiels répétés sur deux
+instantanés consécutifs à 160 ms près et des mots observés lors des essais
+précédents. Une plage sans mot cumulant 1,2 s de trames actives (40 ms,
+RMS ≥ 180) hors marge de 300 ms peut également déclencher une reprise.
+Ces seuils sont provisoires. Une voix faible peut échapper au contrôle,
+du bruit variable peut le déclencher, et une substitution à temps égal peut passer.
+
+Dans `job_errors` et les journaux, distinguer les codes suivants.
+
+- `TINY.EMPTY_TRANSCRIPT` indique une finale vide avec indices vocaux.
+- `TINY.INCOMPLETE_TRANSCRIPT` signale une perte de couverture probable.
+- `TINY.STATIONARY_SIGNAL` signale un niveau presque constant sur une plage
+  sans mots. Le contenu vocal reste incertain.
+
+Le premier essai utilise la largeur 4 et le bruit historique RMS 12. Les
+reprises acoustiques utilisent le PCM propre en largeur 1, puis le PCM
+propre en largeur 4 précédé de 320 ms supplémentaires. Chaque essai reprend
+tout l’extrait dans une session neuve, sans collage de texte. Les erreurs
+techniques ne changent pas la stratégie acoustique. La limite globale reste
+trois essais. En cas de doute persistant, le job échoue sans publier les
+partiels. Les événements locaux `tiny_attempt` conservent les essais précédents.
+Les nouvelles tentatives ne modifient pas les fichiers audio.
+
+### Comparaison reproductible
+
+Dans un environnement de test Ubuntu avec Rust, un compilateur C, Python,
+les dépendances du projet, eSpeak NG et FFmpeg, lancer depuis la racine
+`PATH="$PWD/.venv/bin:$PATH" bash deploy/bench_tiny.sh`. Cette commande
+télécharge explicitement les deux révisions et leurs poids dans des
+installations temporaires. Elle réutilise le calcul WER/CER de `ambient bench`
+et compare les mêmes signaux synthétiques, un thread pour le binaire direct,
+largeurs 1 et 4, RMS 0 et 12, puis le job durable et la preview en temps réel.
+La pause ajoutée dure 740 ms en plus du silence produit par le synthétiseur.
+Les lignes DIRECT et JOB donnent les mesures par cas. La mémoire indiquée
+est le pic cumulé des processus enfants. Le p95 par job sur un à trois essais
+ne mesure pas l’endurance. Le champ `quality_code` de `ambient bench` en mode
+réel permet de distinguer les rejets de la première passe des erreurs techniques.
+
+Pour #137 et #89, reproduire sur le poste cible avec le corpus autorisé
+#90, notamment parole continue au-delà de 30 s, pauses, bruit et reprises.
+Rapporter les omissions et fausses alertes par extrait, les expirations,
+les doublons, les coûts CPU/RSS et les latences p95 par session. Ne diffuser
+que des mesures agrégées. Le contrôle synthétique ne valide pas la qualité
+sur voix naturelle. Les options de #228 restent conditionnelles.

@@ -76,27 +76,43 @@ def measure(models, samples):
                 if job["state"] != "pending":
                     break
                 d.execute("update jobs set due=0 where id=?", (job["id"],))
+        if name == "short" and job["state"] != "completed":
+            raise RuntimeError("no final on short French control")
         print("JOB", json.dumps(dict(case=name, state=job["state"], attempts=len(durations),
               p95_ms=bench._latency_p95(durations), replay_s=(len(durations)-1)*len(pcm)/32000,
               **metrics(ref, job["result"] or ""))), flush=True)
         if not job["events"] or job["state"] not in ("failed", "completed"):
             raise RuntimeError("native inference failed")
 
-        if ref:
-            p = live.Preview(time.time())
-            start = time.monotonic()
-            try:
-                for i in range(0, len(pcm), 6400):
-                    p.feed(pcm[i:i+6400].ljust(6400, b"\0"))
-                    time.sleep(max(0, start + (i + 6400)/32000 - time.monotonic()))
-            finally:
-                p.close()
-            deadline = time.monotonic() + 5
-            while p.started and time.monotonic() < deadline:
-                time.sleep(0.02)
-            if p.started:
-                raise RuntimeError("preview still running")
-            print("PREVIEW", name, "restart", p.restarted, "words", len(p.previous.split()), flush=True)
+    # Feed at capture speed, including a forced cut followed by another
+    # segment, then a pause and a fresh utterance. No provisional text in logs.
+    clips = {name: pcm for name, pcm, _ in samples}
+    preview("short", clips["short"])
+    preview("long", clips["long"])
+    preview("pause", clips["pause"])
+    time.sleep(2.2)
+    preview("resumed", clips["short"])
+
+
+def preview(name, pcm):
+    p = live.Preview(time.time())
+    start = time.monotonic()
+    marks = {}
+    try:
+        for i in range(0, len(pcm), 6400):
+            p.feed(pcm[i:i+6400].ljust(6400, b"\0"))
+            time.sleep(max(0, start + (i + 6400)/32000 - time.monotonic()))
+            if i + 6400 in (8*32000, 12*32000, 20*32000, 30*32000):
+                marks[(i+6400)//32000] = len(p.previous.split())
+    finally:
+        p.close()
+    deadline = time.monotonic() + 5
+    while p.started and time.monotonic() < deadline:
+        time.sleep(0.02)
+    if p.started:
+        raise RuntimeError("preview still running")
+    print("PREVIEW", name, "restart", p.restarted, "words", len(p.previous.split()),
+          "marks", marks, flush=True)
 
 
 def main():
@@ -104,9 +120,16 @@ def main():
     last = "La réunion reprend cet après-midi."
     short = synth(first)
     tail = synth(last)
+    # Fit whole utterances in the 30 s capture window. Leave room for
+    # the final marker, keeping all reference words even across eSpeak versions.
+    unit = short + tail
+    count = (30 * 32000 - len(tail)) // len(unit)
+    long_clip = (unit * count + tail).ljust(30 * 32000, b"\0")
+    long_ref = (first + " " + last + " ") * count + last
     cases = [("short", short, first),
              ("pause", short + bytes(23680) + tail, first + " " + last),
-             ("silence", bytes(32000), "")]
+             ("silence", bytes(32000), ""),
+             ("long", long_clip, long_ref)]
     for directory in sys.argv[1:]:
         models = Path(directory).resolve(strict=True)
         with tempfile.TemporaryDirectory() as tmp:

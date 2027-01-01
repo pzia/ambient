@@ -142,3 +142,21 @@ print(json.dumps([{"type": "commit", "words": words}]))
         old = json.loads(job["events"])[-1]
         assert old["type"] == "tiny_attempt"
         assert old["events"][-1]["code"] == "TINY.INCOMPLETE_TRANSCRIPT"
+
+
+def test_unresolved_truncation_remains_visible(tiny, monkeypatch):
+    monkeypatch.setenv("TINY_TEST", "ok")
+    sid = audio.save((SPEECH + pcm_frame(500)) * 50, "mic", 1)
+    for _ in range(3):
+        assert jobs.step()
+        with store.db(True) as d:
+            d.execute("update jobs set due=0")
+    with store.db() as d:
+        job = d.execute("select * from jobs").fetchone()
+        assert job["state"] == "failed"
+        assert job["result"] is None
+        assert core.session(d, sid)["body"] == ""
+        events = json.loads(job["events"])
+        assert events[-1]["prefix_samples"] == 5120
+        assert events[-1]["code"] == "TINY.INCOMPLETE_TRANSCRIPT"
+        assert sum(e["type"] == "tiny_attempt" for e in events) == 2
