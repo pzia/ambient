@@ -17,6 +17,7 @@
   "scripts": {
     "build": "vue-tsc --noEmit && vite build",
     "lint": "prettier --check App.vue main.ts editor.spec.ts",
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:unit": "node --test sync/*.test.ts"
   }
 }
