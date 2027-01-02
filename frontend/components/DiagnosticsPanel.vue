@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import WorkerDiagnostics from "./WorkerDiagnostics.vue";
+import { admissionLabel, archiveWarning, dateLabel } from "../health";
+import type { components } from "../schema";
 defineProps<{
+  loadWorkers: () => Promise<components["schemas"]["WorkerListResponse"]>;
   open: boolean;
   section: string;
   title: string;
@@ -97,7 +101,14 @@ const emit = defineEmits<{
       <template v-else-if="section === 'streams'">
         <p>{{ streamsLabel }}</p>
       </template>
+      <WorkerDiagnostics
+        v-else-if="section === 'workers'"
+        :load="loadWorkers"
+      />
       <template v-else-if="section === 'queue'">
+        <p>
+          Traitements lourds : {{ admissionLabel(health?.heavy_admission) }}
+        </p>
         <template v-if="health">
           <p>
             Live / Retraitement : ventilé par origine des jobs quand elle est
@@ -183,6 +194,29 @@ const emit = defineEmits<{
             présents.
           </p>
           <p>{{ storageLabel }}</p>
+          <b>Archivage</b>
+          <template v-if="health.archive">
+            <p
+              v-if="archiveWarning(health.archive, health.mounted)"
+              role="alert"
+            >
+              {{ archiveWarning(health.archive, health.mounted) }}
+            </p>
+            <p>
+              Transferts en attente :
+              {{ formatMetric(health.archive.pending_transfers) }} · Plus ancien
+              : {{ formatSeconds(health.archive.pending_oldest_age_s) }}
+            </p>
+            <p>
+              Dernier succès : {{ dateLabel(health.archive.last_success_at) }}
+            </p>
+            <p>
+              Dernière erreur :
+              {{ health.archive.last_error_code ?? "aucune" }} · Reprises :
+              {{ formatMetric(health.archive.retries) }}
+            </p>
+          </template>
+          <p v-else>Statistiques indisponibles</p>
           <p>Purge bloquée : {{ formatMetric(health.purge_blocked) }}</p>
         </template>
         <p v-else>Extraits et stockage : indisponibles</p>

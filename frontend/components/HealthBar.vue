@@ -3,6 +3,7 @@ defineProps<{
   apiConnected: boolean;
   captureAlert: boolean;
   samplesAlert: boolean;
+  workerAlert: boolean;
   storageAlert: boolean;
   diagnosticsOpen: boolean;
   diagnosticSection: string;
@@ -95,6 +96,15 @@ const emit = defineEmits<{
       @click="emit('openDiagnostic', 'samples', $event)"
     >
       {{ storageLabel }}
+    </button>
+    <button
+      type="button"
+      :class="{ warning: workerAlert }"
+      :aria-expanded="diagnosticsOpen && diagnosticSection === 'workers'"
+      aria-controls="diagnostic-workers"
+      @click="emit('openDiagnostic', 'workers', $event)"
+    >
+      Workers{{ workerAlert ? " · attention" : "" }}
     </button>
   </nav>
 </template>

@@ -10,11 +10,14 @@ import {
   setDecorations,
   legendEntries,
 } from "./decorations";
+import { safeArchive, safeWorkers, archiveWarning } from "./health";
 import HealthBar from "./components/HealthBar.vue";
 import LegendPanel from "./components/LegendPanel.vue";
 import SpeakersPanel from "./components/SpeakersPanel.vue";
 import DiagnosticsPanel from "./components/DiagnosticsPanel.vue";
+import SessionActions from "./components/SessionActions.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
+import SttVersions from "./components/SttVersions.vue";
 import ClipVersionsPanel from "./components/ClipVersionsPanel.vue";
 import SettingsDrawer from "./components/SettingsDrawer.vue";
 const secret = ref(""),
@@ -177,7 +180,17 @@ function rebasePosition(pos: number, before: string, op: Edit) {
 function key() {
   return "draft-" + doc.value.id;
 }
+function canApplyVersion() {
+  return (
+    !!view &&
+    !pending &&
+    !inFlight &&
+    !blocked &&
+    view.state.doc.toString() === shadow
+  );
+}
 function saved() {
+  scheduleDecorations();
   if (inFlight) {
     draft(true);
     return;
@@ -239,6 +252,7 @@ function receive(op: any, signal: AbortSignal) {
     state.value = "Synchronisation…";
     throw Error("gap");
   }
+  scheduleDecorations();
   const flight = inFlight?.request.oid === e.oid ? inFlight : undefined,
     own = flight || pending?.oid === e.oid,
     nextShadow = applyText(shadow, e),
@@ -429,6 +443,143 @@ async function resolveRemote() {
   saved();
   reconnect();
 }
+const targetSid = ref<number | null>();
+const actionBusy = ref(false);
+const reconciliation = ref("");
+let statusRequest = 0,
+  actionsOpen = false;
+function toggleActions(open: boolean) {
+  actionsOpen = open;
+  if (open) void sessionStatus();
+}
+async function sessionStatus() {
+  const sequence = ++statusRequest;
+  const current = doc.value;
+  if (!current) return;
+  const path = "/sessions/" + current.id;
+  const [target, status] = await Promise.all([
+    request("/target").catch(() => null),
+    actionsOpen ? request(path + "/reconciliation").catch(() => null) : null,
+  ]);
+  if (doc.value !== current || sequence !== statusRequest) return;
+  targetSid.value = target?.sid;
+  if (target) current.is_open = target.sid === current.id;
+  reconciliation.value = status
+    ? "Réconciliation · " +
+      status.hypotheses.length +
+      " hypothèses · " +
+      status.proposals.length +
+      " propositions"
+    : "Réconciliation indisponible";
+}
+async function runSession(
+  action: "continue" | "merge" | "split",
+  source?: number,
+) {
+  const id = doc.value.id;
+  if (actionBusy.value) return;
+  if (
+    busy ||
+    blocked ||
+    pending ||
+    inFlight ||
+    view.state.doc.toString() !== shadow
+  ) {
+    message.value =
+      "Attendez l’enregistrement des modifications avant de poursuivre.";
+    return;
+  }
+  const pos = Array.from(
+    shadow.slice(0, view.state.selection.main.head),
+  ).length;
+  if (action === "split" && (!pos || pos === Array.from(shadow).length)) {
+    message.value = "Placez le curseur entre deux passages à séparer.";
+    return;
+  }
+  const prompt =
+    action === "split"
+      ? "Découper la session " +
+        id +
+        " au curseur et déplacer la suite dans une nouvelle session ?"
+      : action === "merge"
+        ? "Ajouter la session " +
+          source +
+          " à la fin de la session " +
+          id +
+          " ? La source sera marquée comme fusionnée."
+        : "Continuer la session " + id + " sans changer la cible de capture ?";
+  if (!window.confirm(prompt)) return;
+  actionBusy.value = true;
+  try {
+    const response = await fetch(baseUrl + "/sessions/" + id + "/" + action, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(
+        action === "split"
+          ? { pos }
+          : action === "merge"
+            ? { source_sid: source }
+            : undefined,
+      ),
+    });
+    if (!response.ok) {
+      const detail = (await response.json().catch(() => null))?.error?.message;
+      if (doc.value.id === id)
+        message.value =
+          typeof detail === "string"
+            ? detail
+            : response.status === 404
+              ? "Session introuvable."
+              : "Action refusée. Vérifiez la session et la position du curseur.";
+      return;
+    }
+    const result = await response.json();
+    if (doc.value.id !== id) return;
+    await refresh();
+    if (doc.value.id === id && action !== "continue")
+      await select(action === "split" ? result : id);
+    message.value =
+      action === "split"
+        ? "Suite créée · " + result
+        : action === "merge"
+          ? "Sessions fusionnées"
+          : "Session reprise";
+  } catch {
+    message.value =
+      "Impossible de confirmer le résultat. Vérifiez les sessions avant de réessayer.";
+  } finally {
+    actionBusy.value = false;
+  }
+}
+let decorationTimer: number;
+function scheduleDecorations() {
+  clearTimeout(decorationTimer);
+  decorationTimer = window.setTimeout(updateDecorations, 250);
+}
+async function updateDecorations() {
+  const current = doc.value,
+    version = rev;
+  if (!current || !view || view.state.doc.toString() !== shadow) return;
+  try {
+    const decorations = await request(
+      "/sessions/" + current.id + "/decorations",
+    );
+    if (
+      doc.value !== current ||
+      rev !== version ||
+      shadow !== view.state.doc.toString()
+    )
+      return;
+    legendKinds.value = legendEntries(decorations.map((d: any) => d.kind));
+    const json = JSON.stringify(decorations);
+    if (json !== lastDecorationsJson) {
+      current.decorations = decorations;
+      lastDecorationsJson = json;
+      setDecorations(view, decorations, showDecorations.value);
+    }
+  } catch {}
+}
+
 async function refresh() {
   list.value = await request("/sessions?q=" + encodeURIComponent(query.value));
 }
@@ -451,7 +602,10 @@ async function select(id: number) {
   sseConnected.value = false;
   view?.destroy();
   controller = new AbortController();
+  if (doc.value?.id !== s.id) actionsOpen = false;
   doc.value = s;
+  reconciliation.value = "";
+  void sessionStatus();
   titleDraft.value = s.title || ""; // #197 : brouillon du titre synchronisé
   await loadPipeline(); // #180 phase 3 : états du pipeline de la session
   rev = s.rev;
@@ -595,9 +749,19 @@ function onConfigure(immediate: boolean) {
   }
   configureTimer = window.setTimeout(() => void configure(), 400);
 }
+async function loadWorkers(): Promise<
+  components["schemas"]["WorkerListResponse"]
+> {
+  return request("/workers");
+}
 async function check() {
   try {
-    health.value = await request("/status");
+    const status = await request("/status");
+    health.value = {
+      ...status,
+      workers: safeWorkers(status.workers),
+      archive: safeArchive(status.archive),
+    };
     apiConnected.value = true;
     // #193 : synchronise les contrôles Record/Live avec l'état confirmé par
     // le backend (actions GNOME, CLI ou autre UI), sans écraser une action
@@ -814,7 +978,16 @@ async function suggestTitle() {
   }
 }
 function applyTitleSuggestion() {
-  if (titleSuggestion.value) titleDraft.value = titleSuggestion.value;
+  if (titleSuggestion.value) {
+    if (
+      titleDraft.value !== doc.value.title &&
+      !window.confirm(
+        "Remplacer le titre en cours de saisie par la proposition ?",
+      )
+    )
+      return;
+    titleDraft.value = titleSuggestion.value;
+  }
   titleSuggestion.value = null;
 }
 async function saveTitle() {
@@ -848,7 +1021,7 @@ async function toggleTarget() {
       "/sessions/" + doc.value.id + (opening ? "/open" : "/close"),
       "POST",
     );
-    doc.value.is_open = opening;
+    void sessionStatus();
     await refresh();
     message.value = opening
       ? "Conversation ouverte (cible acquisition)"
@@ -998,10 +1171,18 @@ const samplesAlert = computed(
     (numberOrNull(health.value?.pending_clips) ?? 0) > 0 ||
     (numberOrNull(health.value?.tiny_empty) ?? 0) > 0,
 );
+const workerAlert = computed(
+  () =>
+    health.value?.workers?.some((w: { state: string }) =>
+      ["dead", "retrying"].includes(w.state),
+    ) ?? false,
+);
 const storageAlert = computed(
   () =>
     !!health.value &&
-    (health.value.mounted === false || health.value.space === false),
+    (health.value.mounted === false ||
+      health.value.space === false ||
+      !!archiveWarning(health.value.archive, health.value.mounted)),
 );
 const connectivityLabel = computed(() => {
   const sse = !doc.value
@@ -1075,6 +1256,7 @@ const diagnosticTitles: Record<string, string> = {
   record: "Record et Live",
   capture: "Capture",
   streams: "Flux actifs",
+  workers: "Workers",
   queue: "File STT",
   latency: "Latence moteur hors affichage",
   samples: "Extraits et stockage",
@@ -1117,23 +1299,14 @@ async function copyDiagnostic() {
 }
 // #115 phase 3 : légende en panneau superposé. Les kinds affichés sont ceux
 // réellement présents dans les décorations du document courant ; le référentiel
-// (label + classe CSS) est partagé avec decorations.ts. La session est
-// rechargée à l'ouverture car doc.decorations est figé depuis le select.
+// (label + classe CSS) est partagé avec decorations.ts.
 const legendKinds = ref<ReturnType<typeof legendEntries>>([]);
 async function openLegend(event: MouseEvent) {
   legendTrigger = event.currentTarget as HTMLElement;
-  if (doc.value) {
-    try {
-      const fresh = await request("/sessions/" + doc.value.id);
-      legendKinds.value = legendEntries(
-        (fresh.decorations ?? []).map((d: any) => d.kind),
-      );
-    } catch {
-      legendKinds.value = [];
-    }
-  } else {
-    legendKinds.value = [];
-  }
+  legendKinds.value = legendEntries(
+    (doc.value?.decorations ?? []).map((d: any) => d.kind),
+  );
+  await updateDecorations();
   legendOpen.value = true;
   await nextTick();
   document.getElementById("legend-panel")?.focus();
@@ -1365,24 +1538,8 @@ onMounted(async () => {
           .catch(() => {});
       }
       check().catch(() => {});
-      // #198 : rafraîchit la coloration syntaxique sans rechargement.
-      // Recharge les decorations légères de la session courante et les
-      // applique si elles ont changé ; ne perturbe ni frappe, curseur,
-      // sélection, scroll ni édition live (dispatch({}) ne touche au doc).
-      if (doc.value && view && showDecorations.value) {
-        const sid = doc.value.id;
-        request("/sessions/" + sid + "/decorations")
-          .then((decorations) => {
-            if (doc.value?.id !== sid) return;
-            const json = JSON.stringify(decorations);
-            if (json !== lastDecorationsJson) {
-              lastDecorationsJson = json;
-              if (doc.value) doc.value.decorations = decorations;
-              setDecorations(view, decorations, true);
-            }
-          })
-          .catch(() => {});
-      }
+      void updateDecorations();
+      void sessionStatus();
     }, 4000);
   } catch {
     message.value = "Connexion impossible · lancez ambient open";
@@ -1391,6 +1548,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  clearTimeout(decorationTimer);
   document.removeEventListener("click", onDocumentClick);
 });
 </script>
@@ -1445,6 +1603,7 @@ onUnmounted(() => {
       :api-connected="apiConnected"
       :capture-alert="captureAlert"
       :samples-alert="samplesAlert"
+      :worker-alert="workerAlert"
       :storage-alert="storageAlert"
       :diagnostics-open="diagnosticsOpen"
       :diagnostic-section="diagnosticSection"
@@ -1460,6 +1619,7 @@ onUnmounted(() => {
     />
   </div>
   <DiagnosticsPanel
+    :load-workers="loadWorkers"
     :open="diagnosticsOpen"
     :section="diagnosticSection"
     :title="diagnosticTitle"
@@ -1645,6 +1805,17 @@ onUnmounted(() => {
       <p v-else>
         Créez une session ou sélectionnez une source dans les réglages.
       </p>
+      <SessionActions
+        v-if="doc"
+        :key="doc.id"
+        :sid="doc.id"
+        :target="targetSid"
+        :sessions="list"
+        :status="reconciliation"
+        :busy="actionBusy"
+        @run="runSession"
+        @toggle="toggleActions"
+      />
       <div ref="host" class="editor"></div>
       <div
         class="versions"
@@ -1680,6 +1851,19 @@ onUnmounted(() => {
             (id) => request('/sessions/' + doc.id + '/stt/' + id, 'POST')
           "
           @control-job="controlJob"
+        />
+        <SttVersions
+          v-if="clip && cfg"
+          :key="doc.id + ':' + clip.id"
+          :client="client"
+          :sid="doc.id"
+          :aid="clip.id"
+          :jobs="versions"
+          :enabled="cfg.profiles"
+          :purged="!!clip.purged"
+          :labels="jobLabels"
+          :can-apply="canApplyVersion"
+          @changed="details"
         />
       </div>
     </section>
@@ -2176,7 +2360,7 @@ section {
 }
 .versions {
   overflow: auto;
-  max-height: 160px;
+  max-height: min(40vh, 360px);
   padding: 8px;
 }
 p,

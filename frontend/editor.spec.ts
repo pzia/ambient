@@ -1770,3 +1770,250 @@ test("empreintes vocales : consentement et effacement (#81)", async () => {
   await expect(page.getByText(/embedding\(s\) effacé/)).toBeVisible();
   await browser.close();
 });
+
+test("versions STT : comparer, choisir, restaurer et protéger la correction", async () => {
+  test.setTimeout(60000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  try {
+    const page = await browser.newPage();
+    const url = "http://127.0.0.1:8765";
+    const headers = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+    const sid = Number(
+      execFileSync(
+        ".venv/bin/python",
+        [
+          "-c",
+          `
+from ambient import store,core,audio
+with store.db(True) as d:
+ sid=core.create(d,"Comparaison STT")
+aid="d"*32
+audio.save(bytes(32000),"synthetic",0,sid=sid,aid=aid)
+with store.db(True) as d:
+ d.execute("delete from jobs where asset=?", (aid,))
+ for profile,text in [("tiny","Texte initial"),("nano","Texte alternatif")]:
+  d.execute("insert into jobs(asset,profile,state,result) values(?,?,'completed',?)",(aid,profile,text))
+ core.reconcile(d,sid,aid,"tiny","Texte initial")
+print(sid)
+`,
+        ],
+        { cwd: ".." },
+      )
+        .toString()
+        .trim(),
+    );
+    const settings = await (
+      await page.request.get(url + "/api/v1/settings", { headers })
+    ).json();
+    await page.request.put(url + "/api/v1/settings", {
+      headers,
+      data: { ...settings, profiles: ["tiny", "nano"] },
+    });
+    await page.goto(url + "/#" + process.env.TEST_TOKEN);
+    await page
+      .getByRole("button", { name: "Afficher l’audio et les versions" })
+      .click();
+    const click = async (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    await click("Comparer et retraiter");
+    const editor = page.locator(".cm-content");
+    await expect(
+      page.getByRole("article", { name: "Profil nano" }),
+    ).toContainText("Texte alternatif");
+    await click("Choisir nano");
+    await expect(editor).toHaveText("Texte alternatif");
+    await click("Choisir tiny");
+    await expect(editor).toHaveText("Texte initial");
+    await click("Retraiter nano");
+    await expect(
+      page.getByText("Retraitement demandé pour nano."),
+    ).toBeVisible();
+    await click("Historique nano");
+    await page.getByRole("button", { name: /Restaurer nano/ }).click();
+    await expect(editor).toHaveText("Texte alternatif");
+    const path = url + "/api/v1/sessions/" + sid;
+    const current = await (await page.request.get(path, { headers })).json();
+    const edited = await page.request.post(path + "/operations", {
+      headers,
+      data: {
+        oid: "human-239",
+        base: current.rev,
+        pos: 0,
+        before: "Texte alternatif",
+        insert: "Correction manuelle",
+      },
+    });
+    expect(edited.ok()).toBeTruthy();
+    await expect(editor).toHaveText("Correction manuelle");
+    await click("Choisir tiny");
+    await expect(page.getByText(/Correction humaine protégée/)).toBeVisible();
+    await expect(editor).toHaveText("Correction manuelle");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("workers, archivage et admission CPU (#240)", async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  try {
+    const page = await browser.newPage();
+    const privateValue = "/private/FAKE_TOKEN";
+    const workers = [
+      {
+        worker: "jobs",
+        state: "retrying",
+        heartbeat: Date.now() / 1000 - 20,
+        next_retry_at: Date.now() / 1000 + 60,
+        last_error_code: "WORKER.EXIT",
+      },
+      { worker: privateValue, state: "dead", last_error_code: privateValue },
+    ];
+    await page.route("**/api/v1/status", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          workers,
+          heavy_admission: "RESOURCE_BUDGET",
+          mounted: false,
+          archive: {
+            pending_volume: privateValue,
+            pending_transfers: 2,
+            pending_oldest_age_s: 90,
+            last_success_at: 1700000000,
+            last_error_code: "ARCHIVE.WRITE_FAILED",
+            retries: 4,
+          },
+        },
+      });
+    });
+    await page.route("**/api/v1/workers", (route) =>
+      route.fulfill({ json: { items: workers } }),
+    );
+    await page.goto("http://127.0.0.1:8765/#" + process.env.TEST_TOKEN);
+    await page.getByRole("button", { name: "Workers · attention" }).click();
+    const panel = page.locator("#diagnostic-workers");
+    await expect(panel).toBeFocused();
+    for (const label of [
+      "Reprise en attente",
+      "Arrêt en échec",
+      "Dernier signal : il y a",
+      "WORKER.EXIT",
+      "Prochaine reprise :",
+    ])
+      await expect(panel).toContainText(label);
+    await expect(page.locator(".diagnostics")).not.toContainText(privateValue);
+    await page.getByRole("button", { name: /^File STT/ }).click();
+    await expect(page.locator("#diagnostic-queue")).toContainText(
+      "budget de ressources atteint",
+    );
+    await page.getByRole("button", { name: /^Extraits/ }).click();
+    for (const label of [
+      "Archivage bloqué",
+      "Transferts en attente : 2",
+      "90 s",
+      "ARCHIVE.WRITE_FAILED",
+      "Reprises : 4",
+      "2023",
+    ])
+      await expect(page.locator("#diagnostic-samples")).toContainText(label);
+    await expect(page.locator(".diagnostics")).not.toContainText(privateValue);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Cycle de vie au clavier et cible indépendante (#241)", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const url = "http://127.0.0.1:8765";
+  const headers = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const create = async () =>
+    (await page.request.post(url + "/api/v1/sessions", { headers })).json();
+  const target = await create(),
+    sid = await create();
+  await page.request.post(url + "/api/v1/sessions/" + target + "/open", {
+    headers,
+  });
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const summary = page
+    .locator("summary")
+    .filter({ hasText: "Session sélectionnée" });
+  await expect(summary).toContainText("sélectionnée · " + sid);
+  await expect(summary).toContainText("capture · " + target);
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText("😀A#test");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await summary.press("Enter");
+  await expect(page.getByText(/Réconciliation ·/)).toBeVisible();
+  const split = page.getByRole("button", { name: "Découper au curseur" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await split.press("Enter");
+  await expect(editor).toHaveText("😀A#test");
+  page.on("dialog", (dialog) => dialog.accept());
+  await split.press("Enter");
+  await expect(editor).toHaveText("#test");
+  await summary.press("Enter");
+  await page
+    .getByLabel("Session à ajouter à la sélection")
+    .selectOption(String(sid));
+  await page
+    .getByRole("button", { name: "Fusionner", exact: true })
+    .press("Enter");
+  await expect(editor).toContainText("😀A");
+  await page
+    .getByRole("button", { name: "Continuer", exact: true })
+    .press("Enter");
+  await expect(
+    page.getByText("Session reprise", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Continuer", exact: true })
+    .press("Enter");
+  await expect(
+    page.getByText("Session déjà active", { exact: true }),
+  ).toBeVisible();
+  await expect(summary).toContainText("capture · " + target);
+  await page.request.post(url + "/api/v1/sessions/" + target + "/close", {
+    headers,
+  });
+});
+
+test("La légende ouverte suit une édition SSE (#241)", async ({ page }) => {
+  test.setTimeout(60000);
+  const url = "http://127.0.0.1:8765";
+  const headers = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const id = await (
+    await page.request.post(url + "/api/v1/sessions", { headers })
+  ).json();
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Afficher la légende" }).click();
+  const panel = page.getByRole("dialog", { name: "Légende des décorations" });
+  await expect(panel).toBeVisible();
+  const response = await page.request.post(
+    url + "/api/v1/sessions/" + id + "/operations",
+    {
+      headers,
+      data: {
+        oid: "sse-241-" + id,
+        base: 0,
+        pos: 0,
+        before: "",
+        insert: "#projet",
+      },
+    },
+  );
+  expect(response.ok()).toBeTruthy();
+  await expect(panel).toContainText("Tag (#projet)");
+  await expect(page.locator(".cm-content .ambient-tag")).toHaveText("#projet");
+});
