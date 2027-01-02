@@ -496,9 +496,12 @@ def run_schema_migrations(
     - Si ``live`` est d'une version antérieure à ``source`` (#186), la
       migration de version est jouée via ``store.migrate_to_current``
       (transactionnelle, idempotente).
-    - À version égale, seuls les ajouts de tables et d'index sont appliqués ;
-      les objets existants doivent être strictement identiques. Les ajouts
-      sont rétrocompatibles : en cas de rollback du code, l'ancienne version
+    - Les ajouts de tables et d'index restants sont appliqués dans tous les
+      cas (#142), y compris après une migration de version : une base
+      installée avant un ajout additif (ex. ``workers``) doit pouvoir
+      rejoindre une source plus récente. Les objets existants doivent être
+      strictement identiques (texte normalisé). Les ajouts sont
+      rétrocompatibles : en cas de rollback du code, l'ancienne version
       ignore les nouvelles tables et index vides.
     Retourne ``True`` si une migration a été appliquée, ``False`` si les
     schémas étaient déjà identiques.
@@ -510,20 +513,22 @@ def run_schema_migrations(
             f"Migration non compatible : live={live_version}, source={source_version}"
         )
     snapshot_database(snapshot_path, live_db)
+    migrated = False
     if live_version < source_version:
         # #186 : migration de version (ex. v1 → v2) sur la base live.
         with sqlite3.connect(live_db) as d:
             migrate_to_current(d)
-        if get_user_version(live_db) != source_version or not compare_schemas(
-            live_db, source_db
-        ):
-            raise RuntimeError("Schéma différent après migration de version")
-        return True
+        if get_user_version(live_db) != source_version:
+            raise RuntimeError("Version différente après migration de version")
+        migrated = True
+    # #142 : ajouts additifs restants, y compris après une migration de
+    # version — sans cela, une base antérieure à un ajout additif (ex.
+    # workers) ne peut plus être mise à jour vers une source plus récente.
     statements = additive_schema_statements(live_db, source_db)
     if not statements:
         if not compare_schemas(live_db, source_db):
             raise RuntimeError("Schéma différent non supporté")
-        return False
+        return migrated
 
     with sqlite3.connect(live_db) as d:
         try:

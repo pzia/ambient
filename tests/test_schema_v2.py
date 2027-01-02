@@ -178,3 +178,98 @@ def test_update_run_schema_migrations_v1_to_v2(tmp_path, monkeypatch):
         update.run_schema_migrations(live_db, source_db, tmp_path / "snap2.db")
         is False
     )
+
+
+def test_update_migration_applies_additive_tables_after_version_bump(
+    tmp_path, monkeypatch
+):
+    """#142 : une base live v1 antérieure à un ajout additif (ici la table
+    ``workers``, apparue sans bump de version) doit pouvoir rejoindre une
+    source v2 : la migration de version enchaîne sur les ajouts additifs.
+
+    Régression du déploiement réel : « Schéma différent après migration de
+    version » sur une base installée avant #184.
+    """
+    from ambient import update
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "live"))
+    store.init()
+    live_db = store.root() / "hot/db"
+    with store.db(True) as d:
+        core.create(d, "Test")
+        d.execute("alter table jobs drop column created")
+        d.execute("drop table workers")
+        d.execute("pragma user_version=1")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "source"))
+    store.init()
+    source_db = store.root() / "hot/db"
+    assert update.run_schema_migrations(live_db, source_db, tmp_path / "snap.db") is True
+    assert update.get_user_version(live_db) == store.SCHEMA_VERSION
+    assert update.compare_schemas(live_db, source_db)
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+        assert d.execute(
+            "select 1 from sqlite_master where name='workers'"
+        ).fetchone()
+        cols = [r[1] for r in d.execute("pragma table_info(jobs)")]
+        assert "created" in cols
+    # Idempotent : deuxième passage sans écriture
+    assert (
+        update.run_schema_migrations(live_db, source_db, tmp_path / "snap2.db")
+        is False
+    )
+
+
+OLD_DDL_PRE_WORKERS = """
+  create table if not exists config(id integer primary key,value text);
+  create table if not exists sessions(id integer primary key,title text,body text default '',rev integer default 0,pin integer default 0,active real,created real);
+  create virtual table if not exists search using fts5(body);
+  create table if not exists ops(seq integer primary key,sid integer references sessions,rev integer,origin text,payload text,oid text unique,unique(sid,rev));
+  create table if not exists assets(id text primary key,sid integer references sessions,source text,start real,ms integer,sha text,volume text default '',done real);
+  create table if not exists jobs(id integer primary key,asset text references assets,profile text,state text default 'pending',tries integer default 0,due real default 0,result text,events text,unique(asset,profile));
+  create table if not exists job_versions(id integer primary key,job_id integer references jobs,asset text,profile text,result text,events text,created real);
+  create table if not exists runtime(key text primary key,value text);
+  create table if not exists documents(sid integer references sessions,rev integer,kind text,source text,value text,primary key(sid,rev,kind,source));
+  create table if not exists requests(sid integer references sessions,rev integer,kind text,source text,provider text,model text,tries integer default 0,due real default 0,primary key(sid,rev,kind,source));
+  create table if not exists speakers(id integer primary key,alias text unique,name text);
+  create table if not exists speaker_profiles(id integer primary key,alias text unique,name text,embedding blob,embedding_model text,created real,updated real);
+  create table if not exists speaker_assignments(id integer primary key,sid integer references sessions,asset text references assets,alias text,profile_id integer references speaker_profiles,origin text,provenance text,created real);
+  create index if not exists ready on jobs(profile,state,due);
+  create index if not exists tracks on assets(sid,start);
+  pragma user_version=1;
+"""
+
+
+def test_update_migration_from_genuine_old_ddl(tmp_path, monkeypatch):
+    """#142 : base live construite avec le DDL d'origine d'une release
+    installée avant #184/#186 (pas un artefact drop-column) : ALTER TABLE
+    réécrit le texte du DDL, la comparaison normalisée doit l'accepter et
+    les ajouts additifs (workers) ainsi que la migration v1 → v2 doivent
+    s'appliquer. C'est le scénario du déploiement réel bloqué."""
+    from ambient import update
+
+    live_db = tmp_path / "live.db"
+    with sqlite3.connect(live_db) as d:
+        d.executescript(OLD_DDL_PRE_WORKERS)
+        d.execute(
+            "insert into sessions(id,title,body,rev,created) values(1,'Test','corps',0,0)"
+        )
+        d.execute(
+            "insert into jobs(id,asset,profile,state,tries,due,result) "
+            "values(1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','tiny','completed',0,0,'texte')"
+        )
+        d.commit()
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "source"))
+    store.init()
+    source_db = store.root() / "hot/db"
+    assert update.run_schema_migrations(live_db, source_db, tmp_path / "snap.db") is True
+    assert update.get_user_version(live_db) == store.SCHEMA_VERSION
+    assert update.compare_schemas(live_db, source_db)
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+        assert d.execute("select result from jobs").fetchone()[0] == "texte"
+        assert d.execute(
+            "select 1 from sqlite_master where name='workers'"
+        ).fetchone()
+        cols = [r[1] for r in d.execute("pragma table_info(jobs)")]
+        assert "created" in cols
