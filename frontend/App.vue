@@ -37,7 +37,16 @@ async function request(path: string, method = "GET", body?: any) {
     },
     body: body instanceof FormData ? body : JSON.stringify(body),
   });
-  if (!r.ok) throw Error(String(r.status));
+  if (!r.ok) {
+    // #241 : remonte le détail du serveur (ex. motif d'un 409) pour des
+    // erreurs claires ; le préfixe statut reste compatible avec les
+    // appels existants qui testent includes("409").
+    let detail = "";
+    try {
+      detail = ((await r.json()) as any)?.detail ?? "";
+    } catch {}
+    throw Error(detail ? `${r.status} · ${detail}` : String(r.status));
+  }
   return r.json();
 }
 const list = ref<any[]>([]),
@@ -74,6 +83,34 @@ let diagnosticTrigger: HTMLElement | undefined;
 let legendTrigger: HTMLElement | undefined;
 let recordLivePending = false; // #193 : action locale Record/Live en cours
 let lastDecorationsJson = ""; // #198 : decorations dernières appliquées
+
+// #198 : rafraîchit la coloration syntaxique sans rechargement.
+// Recharge les decorations légères de la session courante et les
+// applique si elles ont changé ; ne perturbe ni frappe, curseur,
+// sélection, scroll ni édition live (dispatch({}) ne touche au doc).
+function refreshDecorations() {
+  if (doc.value && view && showDecorations.value) {
+    const sid = doc.value.id;
+    request("/sessions/" + sid + "/decorations")
+      .then((decorations) => {
+        if (doc.value?.id !== sid) return;
+        const json = JSON.stringify(decorations);
+        if (json !== lastDecorationsJson) {
+          lastDecorationsJson = json;
+          if (doc.value) doc.value.decorations = decorations;
+          setDecorations(view, decorations, true);
+        }
+      })
+      .catch(() => {});
+  }
+}
+// #241 : refresh débouncé après les événements SSE / éditions, en plus du
+// polling périodique de check().
+let decorationsTimer: number | undefined;
+function scheduleDecorationsRefresh() {
+  window.clearTimeout(decorationsTimer);
+  decorationsTimer = window.setTimeout(refreshDecorations, 600);
+}
 const clips = computed<any[]>(() => doc.value?.passages ?? []);
 const clipIndex = computed(() =>
   Math.max(
@@ -376,7 +413,12 @@ async function listen(id: number, signal: AbortSignal) {
             .find((l) => l.startsWith("data: "));
           buf = buf.slice(end + 2);
           if (!data) continue;
-          receive(JSON.parse(data.slice(6)), signal);
+          try {
+            receive(JSON.parse(data.slice(6)), signal);
+          } finally {
+            // #241 : décorations rafraîchies (débouncé) après événement SSE.
+            scheduleDecorationsRefresh();
+          }
           if (blocked || signal.aborted) {
             if (blocked && !signal.aborted) sseConnected.value = false;
             return;
@@ -822,6 +864,97 @@ async function toggleTarget() {
       : "Conversation fermée";
   } catch {
     message.value = "Action refusée";
+  }
+}
+
+// #241 : actions de cycle de vie de la session courante, confirmées et avec
+// erreurs claires (le détail du 409 est remonté par request()).
+const mergeSource = ref<number | null>(null);
+const mergeCandidates = computed(() =>
+  list.value.filter((s: any) => s.id !== doc.value?.id),
+);
+const recoSummary = ref("");
+
+async function continueSession() {
+  if (!doc.value) return;
+  const sid = doc.value.id;
+  if (!window.confirm(`Continuer la session #${sid} ?`)) return;
+  try {
+    await request("/sessions/" + sid + "/continue", "POST");
+    message.value = `Session #${sid} : continuation activée`;
+    await refresh();
+  } catch (e: any) {
+    message.value = "Continuer impossible : " + e.message;
+  }
+}
+
+async function splitSession() {
+  if (!doc.value || !view) return;
+  const sid = doc.value.id;
+  const pos = view.state.selection.main.head;
+  const body = view.state.doc.toString();
+  if (pos <= 0 || pos >= body.length) {
+    message.value = "Placez le curseur dans le texte pour définir la coupure";
+    return;
+  }
+  if (
+    !window.confirm(
+      `Découper la session #${sid} à la position ${pos} (curseur) ?`,
+    )
+  ) {
+    return;
+  }
+  try {
+    const newSid = await request("/sessions/" + sid + "/split", "POST", {
+      pos,
+    });
+    message.value = `Session #${sid} découpée : nouvelle session #${newSid}`;
+    await refresh();
+    await select(sid);
+  } catch (e: any) {
+    message.value = "Découpage impossible : " + e.message;
+  }
+}
+
+async function mergeSession() {
+  if (!doc.value || !mergeSource.value) return;
+  const sid = doc.value.id;
+  const source = mergeSource.value;
+  const sourceTitle =
+    list.value.find((s: any) => s.id === source)?.title ?? `#${source}`;
+  if (
+    !window.confirm(
+      `Fusionner la session #${source} (« ${sourceTitle} ») dans la session #${sid} ? Son texte sera ajouté à la fin.`,
+    )
+  ) {
+    return;
+  }
+  try {
+    await request("/sessions/" + sid + "/merge", "POST", {
+      source_sid: source,
+    });
+    message.value = `Session #${source} fusionnée dans #${sid}`;
+    mergeSource.value = null;
+    await refresh();
+    await select(sid);
+  } catch (e: any) {
+    message.value = "Fusion impossible : " + e.message;
+  }
+}
+
+async function showReconciliation() {
+  if (!doc.value) return;
+  const sid = doc.value.id;
+  try {
+    const r = await request("/sessions/" + sid + "/reconciliation");
+    recoSummary.value =
+      `${Object.keys(r.assets ?? {}).length} assets · ` +
+      `${(r.hypotheses ?? []).length} hypothèses · ` +
+      `${(r.spans ?? []).length} spans · ` +
+      `${(r.proposals ?? []).length} propositions`;
+    message.value = `Réconciliation #${sid} : ${recoSummary.value}`;
+  } catch (e: any) {
+    message.value = "Réconciliation indisponible : " + e.message;
   }
 }
 // #180 phase 3 : états du pipeline de la session courante.
@@ -1331,24 +1464,7 @@ onMounted(async () => {
           .catch(() => {});
       }
       check().catch(() => {});
-      // #198 : rafraîchit la coloration syntaxique sans rechargement.
-      // Recharge les decorations légères de la session courante et les
-      // applique si elles ont changé ; ne perturbe ni frappe, curseur,
-      // sélection, scroll ni édition live (dispatch({}) ne touche au doc).
-      if (doc.value && view && showDecorations.value) {
-        const sid = doc.value.id;
-        request("/sessions/" + sid + "/decorations")
-          .then((decorations) => {
-            if (doc.value?.id !== sid) return;
-            const json = JSON.stringify(decorations);
-            if (json !== lastDecorationsJson) {
-              lastDecorationsJson = json;
-              if (doc.value) doc.value.decorations = decorations;
-              setDecorations(view, decorations, true);
-            }
-          })
-          .catch(() => {});
-      }
+      refreshDecorations();
     }, 4000);
   } catch {
     message.value = "Connexion impossible · lancez ambient open";
@@ -1521,6 +1637,48 @@ onUnmounted(() => {
         >
           {{ doc.is_open ? "●" : "○" }}
         </button>
+        <button
+          aria-label="Continuer la session"
+          title="Continuer la session (rouvre pour continuation)"
+          @click="continueSession"
+        >
+          ↻
+        </button>
+        <button
+          aria-label="Découper la session au curseur"
+          title="Découper la session à la position du curseur"
+          @click="splitSession"
+        >
+          ✂
+        </button>
+        <template v-if="mergeCandidates.length">
+          <select
+            v-model="mergeSource"
+            aria-label="Session source à fusionner"
+            title="Session source à fusionner dans la session courante"
+          >
+            <option :value="null" disabled>Source…</option>
+            <option v-for="s in mergeCandidates" :key="s.id" :value="s.id">
+              #{{ s.id }} {{ s.title }}
+            </option>
+          </select>
+          <button
+            aria-label="Fusionner la session source dans la session courante"
+            title="Fusionner la session source dans la session courante"
+            :disabled="!mergeSource"
+            @click="mergeSession"
+          >
+            ⇥
+          </button>
+        </template>
+        <button
+          aria-label="Statut de réconciliation de la session"
+          title="Statut de réconciliation de la session"
+          @click="showReconciliation"
+        >
+          ⚖
+        </button>
+        <span v-if="recoSummary" class="target-badge">{{ recoSummary }}</span>
         <button
           class="pipeline-toggle"
           aria-label="États du pipeline de la session"

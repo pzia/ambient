@@ -531,6 +531,89 @@ test("autosave des réglages rapides (#245)", async () => {
   await browser.close();
 });
 
+test("actions de cycle de vie des sessions (#241)", async () => {
+  test.setTimeout(90000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  page.on("dialog", (dialog) => dialog.accept());
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const jsonHeaders = { ...auth, "Content-Type": "application/json" };
+  const get = async (path: string) =>
+    await (
+      await page.request.get(url + "/api/v1" + path, { headers: auth })
+    ).json();
+  const body = async (sid: number) => (await get(`/sessions/${sid}`)).body;
+  const newSession = async (title: string, text: string) => {
+    const sid = await (
+      await page.request.post(url + "/api/v1/sessions", { headers: auth })
+    ).json();
+    await page.request.post(url + `/api/v1/sessions/${sid}/operations`, {
+      headers: jsonHeaders,
+      data: { oid: "spec" + sid, base: 0, pos: 0, before: "", insert: text },
+    });
+    await page.request.put(url + `/api/v1/sessions/${sid}/title`, {
+      headers: jsonHeaders,
+      data: { title },
+    });
+    return sid as number;
+  };
+  const status = page.locator('[role="status"]');
+
+  const sidA = await newSession("SpecA", "alpha beta");
+  const sidB = await newSession("SpecB", "gamma");
+
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: /SpecA/ }).click();
+  await expect(page.locator(".cm-content")).toContainText("alpha beta");
+
+  // Fusionner B dans A (confirmation native acceptée) : le texte de B est
+  // ajouté à la fin d'A, avec erreurs claires en cas de refus.
+  await page
+    .getByLabel("Session source à fusionner")
+    .selectOption(String(sidB));
+  await page
+    .getByRole("button", {
+      name: "Fusionner la session source dans la session courante",
+    })
+    .click();
+  await expect.poll(async () => await body(sidA)).toBe("alpha beta\ngamma");
+
+  // Découper A à la position du curseur (pos 5, après « alpha »).
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.press("Control+Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowRight");
+  await page
+    .getByRole("button", { name: "Découper la session au curseur" })
+    .click();
+  await expect(status).toContainText("nouvelle session #");
+  // Lit l'id tout de suite : select() réinitialise le message ensuite.
+  const newSid = Number(
+    (await status.textContent())?.match(/nouvelle session #(\d+)/)?.[1],
+  );
+  expect(newSid).toBeGreaterThan(0);
+  await expect.poll(async () => await body(sidA)).toBe("alpha");
+  await expect.poll(async () => await body(newSid)).toBe(" beta\ngamma");
+
+  // Continuer : message clair (succès ou 409 « déjà active »).
+  await page.getByRole("button", { name: "Continuer la session" }).click();
+  await expect(status).toContainText(/continuer|continuation/i);
+
+  // Statut de réconciliation affiché.
+  await page
+    .getByRole("button", { name: "Statut de réconciliation de la session" })
+    .click();
+  await expect(status).toContainText("Réconciliation");
+
+  await browser.close();
+});
+
 test("indicateurs de fonctionnement, diagnostics et accessibilité", async () => {
   test.setTimeout(120000);
   const browser = await chromium.launch({
