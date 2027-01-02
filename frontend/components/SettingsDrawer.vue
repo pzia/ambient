@@ -28,7 +28,7 @@ const emit = defineEmits<{
   "update:newGlossaryTerm": [value: string];
   "update:newGlossaryReplacement": [value: string];
   toggle: [];
-  configure: [];
+  configure: [immediate: boolean];
   installModel: [profile: string];
   toggleModelActive: [profile: string, active: boolean];
   addGlossaryEntry: [];
@@ -59,22 +59,28 @@ const emit = defineEmits<{
       >
       <h3>Sources</h3>
       <label v-for="s in devices.sources" :key="s"
-        ><input type="checkbox" v-model="cfg.sources" :value="s" />{{
-          s
-        }}</label
+        ><input
+          type="checkbox"
+          v-model="cfg.sources"
+          :value="s"
+          @change="emit('configure', false)"
+        />{{ s }}</label
       >
       <p v-if="!devices.sources.length">Aucune source PipeWire</p>
       <h3>Modèles CPU</h3>
       <label v-for="p in ['tiny', 'nano', '2b']" :key="p"
-        ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{
-          p === "nano" ? "Cohere Nano" : p
-        }}
+        ><input
+          type="checkbox"
+          v-model="cfg.profiles"
+          :value="p"
+          @change="emit('configure', false)"
+        />{{ p === "nano" ? "Cohere Nano" : p }}
         · {{ health?.models[p] ? "détecté" : "indisponible" }}</label
       >
       <template v-if="cfg.profiles.includes('nano')">
         <label
           >Transcription Nano
-          <select v-model="cfg.nano_mode">
+          <select v-model="cfg.nano_mode" @change="emit('configure', false)">
             <option value="verbatim">Mot à mot</option>
             <option value="clean">Nettoyée</option>
           </select>
@@ -121,7 +127,11 @@ const emit = defineEmits<{
         >
       </p>
       <label>
-        <input type="checkbox" v-model="cfg.tiny_glossary" />
+        <input
+          type="checkbox"
+          v-model="cfg.tiny_glossary"
+          @change="emit('configure', false)"
+        />
         Favoriser les termes validés dans TinyASR
       </label>
       <p>
@@ -433,6 +443,6 @@ const emit = defineEmits<{
         l’envoi de diagnostics distants</label
       >
     </div>
-    <button class="primary" @click="emit('configure')">Appliquer</button>
+    <button class="primary" @click="emit('configure', true)">Appliquer</button>
   </aside>
 </template>

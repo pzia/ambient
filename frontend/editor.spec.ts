@@ -459,6 +459,78 @@ with db(True) as d:
   await browser.close();
 });
 
+test("autosave des réglages rapides (#245)", async () => {
+  test.setTimeout(60000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const settings = async () =>
+    await (
+      await page.request.get(url + "/api/v1/settings", { headers: auth })
+    ).json();
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await expect(page.getByText("Modèles CPU")).toBeVisible();
+
+  // Les cases du mode rapide sauvegardent sans clic sur « Appliquer ».
+  const nano = page.getByRole("checkbox", { name: /Cohere Nano/ });
+  const initialProfiles = (await settings()).profiles;
+  if (initialProfiles.includes("nano")) {
+    await nano.uncheck();
+    await expect
+      .poll(async () => (await settings()).profiles)
+      .not.toContain("nano");
+  }
+  await nano.check();
+  await expect.poll(async () => (await settings()).profiles).toContain("nano");
+
+  // Le select du mode Nano suit aussi en autosave, dans les deux sens.
+  const mode = page.getByRole("combobox", { name: "Transcription Nano" });
+  const initialMode = (await settings()).nano_mode;
+  const other = initialMode === "clean" ? "verbatim" : "clean";
+  await mode.selectOption(other);
+  await expect.poll(async () => (await settings()).nano_mode).toBe(other);
+  await mode.selectOption(initialMode);
+  await expect.poll(async () => (await settings()).nano_mode).toBe(initialMode);
+
+  // La case glossaire Tiny aussi, avec restauration de l'état initial.
+  const bias = page.getByLabel("Favoriser les termes validés dans TinyASR");
+  const initialBias = (await settings()).tiny_glossary;
+  await bias.setChecked(!initialBias);
+  await expect
+    .poll(async () => (await settings()).tiny_glossary)
+    .toBe(!initialBias);
+  await bias.setChecked(initialBias);
+  await expect
+    .poll(async () => (await settings()).tiny_glossary)
+    .toBe(initialBias);
+
+  // Persistance après rechargement, sans avoir cliqué « Appliquer ».
+  await page.reload();
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await expect(nano).toBeChecked();
+  await expect(mode).toHaveValue(initialMode);
+
+  // Nettoie : restaure les profils initiaux.
+  await nano.uncheck();
+  await expect
+    .poll(async () => (await settings()).profiles)
+    .not.toContain("nano");
+  if (initialProfiles.includes("nano")) {
+    await nano.check();
+    await expect
+      .poll(async () => (await settings()).profiles)
+      .toContain("nano");
+  }
+  await browser.close();
+});
+
 test("indicateurs de fonctionnement, diagnostics et accessibilité", async () => {
   test.setTimeout(120000);
   const browser = await chromium.launch({
