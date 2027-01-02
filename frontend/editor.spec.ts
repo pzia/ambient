@@ -1927,3 +1927,93 @@ test("workers, archivage et admission CPU (#240)", async () => {
     await browser.close();
   }
 });
+
+test("Cycle de vie au clavier et cible indépendante (#241)", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const url = "http://127.0.0.1:8765";
+  const headers = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const create = async () =>
+    (await page.request.post(url + "/api/v1/sessions", { headers })).json();
+  const target = await create(),
+    sid = await create();
+  await page.request.post(url + "/api/v1/sessions/" + target + "/open", {
+    headers,
+  });
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  const summary = page
+    .locator("summary")
+    .filter({ hasText: "Session sélectionnée" });
+  await expect(summary).toContainText("sélectionnée · " + sid);
+  await expect(summary).toContainText("capture · " + target);
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText("😀A#test");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await summary.press("Enter");
+  await expect(page.getByText(/Réconciliation ·/)).toBeVisible();
+  const split = page.getByRole("button", { name: "Découper au curseur" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await split.press("Enter");
+  await expect(editor).toHaveText("😀A#test");
+  page.on("dialog", (dialog) => dialog.accept());
+  await split.press("Enter");
+  await expect(editor).toHaveText("#test");
+  await summary.press("Enter");
+  await page
+    .getByLabel("Session à ajouter à la sélection")
+    .selectOption(String(sid));
+  await page
+    .getByRole("button", { name: "Fusionner", exact: true })
+    .press("Enter");
+  await expect(editor).toContainText("😀A");
+  await page
+    .getByRole("button", { name: "Continuer", exact: true })
+    .press("Enter");
+  await expect(
+    page.getByText("Session reprise", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Continuer", exact: true })
+    .press("Enter");
+  await expect(
+    page.getByText("Session déjà active", { exact: true }),
+  ).toBeVisible();
+  await expect(summary).toContainText("capture · " + target);
+  await page.request.post(url + "/api/v1/sessions/" + target + "/close", {
+    headers,
+  });
+});
+
+test("La légende ouverte suit une édition SSE (#241)", async ({ page }) => {
+  test.setTimeout(60000);
+  const url = "http://127.0.0.1:8765";
+  const headers = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  const id = await (
+    await page.request.post(url + "/api/v1/sessions", { headers })
+  ).json();
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Afficher la légende" }).click();
+  const panel = page.getByRole("dialog", { name: "Légende des décorations" });
+  await expect(panel).toBeVisible();
+  const response = await page.request.post(
+    url + "/api/v1/sessions/" + id + "/operations",
+    {
+      headers,
+      data: {
+        oid: "sse-241-" + id,
+        base: 0,
+        pos: 0,
+        before: "",
+        insert: "#projet",
+      },
+    },
+  );
+  expect(response.ok()).toBeTruthy();
+  await expect(panel).toContainText("Tag (#projet)");
+  await expect(page.locator(".cm-content .ambient-tag")).toHaveText("#projet");
+});
