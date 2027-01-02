@@ -845,3 +845,17 @@ def test_activate_rollback_restores_initial_state(monkeypatch):
     assert ("system", "start", "ambient-api") in events
     # core initialement arrêté n'est pas redémarré pendant le rollback non plus
     assert events.count(("system", "start", "ambient-core")) == 0
+
+
+def test_migration_deleguee_au_stage_condition(tmp_path):
+    """#243 : la délégation au code du stage ne s'active que lorsque le code
+    installé est plus ancien que le schéma source (saut de version)."""
+    from ambient.store import SCHEMA_VERSION
+
+    source_db = tmp_path / "source.db"
+    make_sqlite_db(source_db, schema_version=SCHEMA_VERSION)
+    assert update.migration_deleguee_au_stage(source_db) is False
+    make_sqlite_db(source_db, schema_version=SCHEMA_VERSION - 1)
+    assert update.migration_deleguee_au_stage(source_db) is False
+    make_sqlite_db(source_db, schema_version=SCHEMA_VERSION + 1)
+    assert update.migration_deleguee_au_stage(source_db) is True

@@ -91,6 +91,33 @@ def main():
             else:
                 sys.exit(f"Argument inconnu pour update : {arg}")
         return update(ref=ref, channel=channel, prerelease=prerelease)
+    if cmd == "migrate":
+        # Usage interne à l'updater (#243) : quand le code installé est plus
+        # ancien que le schéma source, la migration est déléguée au code du
+        # stage, qui connaît le schéma déployé. Pas une commande utilisateur.
+        from pathlib import Path
+
+        from .update import run_schema_migrations
+
+        migrate_live = migrate_source = migrate_snapshot = None
+        i = 0
+        while i < len(args):
+            arg = args[i]
+            if arg == "--live" and i + 1 < len(args):
+                migrate_live = Path(args[i + 1])
+                i += 2
+            elif arg == "--source" and i + 1 < len(args):
+                migrate_source = Path(args[i + 1])
+                i += 2
+            elif arg == "--snapshot" and i + 1 < len(args):
+                migrate_snapshot = Path(args[i + 1])
+                i += 2
+            else:
+                sys.exit(f"Argument inconnu pour migrate : {arg}")
+        if migrate_live is None or migrate_source is None or migrate_snapshot is None:
+            sys.exit("migrate : --live, --source et --snapshot sont requis")
+        run_schema_migrations(migrate_live, migrate_source, migrate_snapshot)
+        return
     if cmd == "core":
         from . import archive, audio, jobs, providers, spool
 

@@ -273,3 +273,114 @@ def test_update_migration_from_genuine_old_ddl(tmp_path, monkeypatch):
         ).fetchone()
         cols = [r[1] for r in d.execute("pragma table_info(jobs)")]
         assert "created" in cols
+
+
+def test_migrate_command_line_deleguee_au_code_du_stage(tmp_path, monkeypatch):
+    """#243 : la commande CLI interne `migrate` exécute run_schema_migrations.
+    C'est elle que le stage exécute quand le code installé est plus ancien
+    que le schéma source. Testée en sous-processus réel (python -m ambient)."""
+    import os
+    import subprocess as sp
+    import sys
+    from pathlib import Path
+
+    from ambient import update
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "source"))
+    store.init()
+    source_db = store.root() / "hot/db"
+    live_db = tmp_path / "live.db"
+    with sqlite3.connect(live_db) as d:
+        d.executescript(OLD_DDL_PRE_WORKERS)
+        d.execute(
+            "insert into sessions(id,title,body,rev,created) values(1,'Test','corps',0,0)"
+        )
+        d.execute(
+            "insert into jobs(id,asset,profile,state,tries,due,result) "
+            "values(1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','tiny','completed',0,0,'texte')"
+        )
+        d.commit()
+
+    env = dict(
+        os.environ,
+        PYTHONPATH=str(Path(__file__).resolve().parent.parent),
+        XDG_DATA_HOME=str(tmp_path / "cli"),
+    )
+    cmd = [
+        sys.executable,
+        "-m",
+        "ambient",
+        "migrate",
+        "--live",
+        str(live_db),
+        "--source",
+        str(source_db),
+        "--snapshot",
+        str(tmp_path / "snap.db"),
+    ]
+    r = sp.run(cmd, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert update.get_user_version(live_db) == store.SCHEMA_VERSION
+    assert update.compare_schemas(live_db, source_db)
+    with sqlite3.connect(live_db) as d:
+        assert d.execute("select title from sessions").fetchone()[0] == "Test"
+        assert d.execute("select result from jobs").fetchone()[0] == "texte"
+        assert d.execute(
+            "select 1 from sqlite_master where name='workers'"
+        ).fetchone()
+    # Idempotente : second passage sans erreur
+    r = sp.run(cmd, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_migrate_command_line_propage_les_erreurs(tmp_path, monkeypatch):
+    """#243 : une migration impossible en délégation doit sortir en erreur
+    (code non nul) pour que l'updater applique son rollback existant."""
+    import os
+    import subprocess as sp
+    import sys
+    from pathlib import Path
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "source"))
+    store.init()
+    source_db = store.root() / "hot/db"
+    with sqlite3.connect(source_db) as d:
+        d.execute("pragma user_version=99")
+        d.commit()
+    live_db = tmp_path / "live.db"
+    with sqlite3.connect(live_db) as d:
+        d.executescript(OLD_DDL_PRE_WORKERS)
+        d.commit()
+
+    env = dict(
+        os.environ,
+        PYTHONPATH=str(Path(__file__).resolve().parent.parent),
+        XDG_DATA_HOME=str(tmp_path / "cli"),
+    )
+    r = sp.run(
+        [
+            sys.executable,
+            "-m",
+            "ambient",
+            "migrate",
+            "--live",
+            str(live_db),
+            "--source",
+            str(source_db),
+            "--snapshot",
+            str(tmp_path / "snap.db"),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode != 0
+    assert "Migration non compatible" in r.stderr
+    # Arguments manquants : refus explicite
+    r = sp.run(
+        [sys.executable, "-m", "ambient", "migrate", "--live", str(live_db)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode != 0

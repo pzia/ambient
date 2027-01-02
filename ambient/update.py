@@ -488,6 +488,17 @@ def additive_schema_statements(live_db: Path, source_db: Path) -> list[str]:
     return [sql for _, sql in missing]
 
 
+def migration_deleguee_au_stage(source_db: Path) -> bool:
+    """Vrai si le code installé est plus ancien que le schéma source (#243).
+
+    Dans ce cas la migration doit être exécutée par le code du stage, qui
+    connaît le schéma déployé : sinon l'updater installé refuserait la source
+    et ne pourrait jamais installer la release capable de migrer
+    (interblocage constaté sur poste réel, cf. #142).
+    """
+    return SCHEMA_VERSION < get_user_version(source_db)
+
+
 def run_schema_migrations(
     live_db: Path, source_db: Path, snapshot_path: Path
 ) -> bool:
@@ -858,7 +869,29 @@ def update_from_git(
                     env = dict(os.environ, XDG_DATA_HOME=folder)
                     sp.run([stage / "launcher", "setup"], env=env, check=True)
                     source_db = folder_path / "ambient/hot/db"
-                    run_schema_migrations(root() / "hot/db", source_db, snapshot_path)
+                    if migration_deleguee_au_stage(source_db):
+                        # #243 : le code installé ne connaît pas le schéma
+                        # source — la migration est déléguée au code du stage
+                        # via sa commande interne `migrate`. Une erreur du
+                        # sous-processus propage CalledProcessError et le
+                        # rollback existant (recover) s'applique.
+                        sp.run(
+                            [
+                                stage / "launcher",
+                                "migrate",
+                                "--live",
+                                str(root() / "hot/db"),
+                                "--source",
+                                str(source_db),
+                                "--snapshot",
+                                str(snapshot_path),
+                            ],
+                            check=True,
+                        )
+                    else:
+                        run_schema_migrations(
+                            root() / "hot/db", source_db, snapshot_path
+                        )
 
                     if not (stage / "frontend/dist/index.html").is_file():
                         raise ValueError("Frontend non compilé")

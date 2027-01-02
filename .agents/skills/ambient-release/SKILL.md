@@ -30,7 +30,7 @@ Utiliser ce skill lorsqu'une tâche concerne le packaging, la release, le SBOM, 
 1. Télécharge la dernière release depuis GitHub
 2. Vérifie checksum et attestation
 3. Extrait dans un staging directory
-4. Migre transactionnellement la version de schéma (`store.migrate_to_current`, ex. v1 → v2 #186) puis les ajouts additifs de tables/index (#142), avec snapshot avant écriture et DDL `workers` centralisé dans `store.py`
+4. Migre transactionnellement la version de schéma (`store.migrate_to_current`, ex. v1 → v2 #186) puis les ajouts additifs de tables/index (#142), avec snapshot avant écriture et DDL `workers` centralisé dans `store.py`. Si le code installé est plus ancien que le schéma source (saut de version), la migration est déléguée au code du stage via sa commande interne `migrate` (#243) — sinon l'updater installé ne pourrait jamais installer une release à schéma plus récent
 5. Bascule le symlink `current` atomiquement
 6. Redémarre les services
 7. Rollback du code en cas d'échec ; les ajouts de schéma rétrocompatibles sont conservés
