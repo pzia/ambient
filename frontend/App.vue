@@ -61,6 +61,8 @@ const list = ref<any[]>([]),
   showDecorations = ref(true),
   speakerAssignments = ref<any[]>([]),
   speakerConflicts = ref<any[]>([]),
+  // #235 phase 2 : propositions d'attribution automatique au passage.
+  speakerAttributions = ref<any[]>([]),
   // #93 phase 2 : catalogue des modèles (installation explicite, activation).
   modelsCatalog = ref<any[]>([]),
   modelsError = ref(""),
@@ -771,6 +773,18 @@ async function check() {
       cfg.value.record = current.record;
       cfg.value.live = current.live;
     }
+    // #235 phase 2 : propositions d'attribution automatique au passage
+    // (validation humaine). Rafraîchissement léger via le polling, sans
+    // toucher à l'édition en cours.
+    if (doc.value) {
+      const sid = doc.value.id;
+      request("/sessions/" + sid + "/speakers/attributions")
+        .then((attr: any) => {
+          if (doc.value?.id === sid)
+            speakerAttributions.value = attr.suggestions ?? [];
+        })
+        .catch(() => {});
+    }
   } catch (e) {
     health.value = null;
     apiConnected.value = false;
@@ -1334,19 +1348,25 @@ async function controlJob(jid: number, action: "cancel" | "retry") {
 async function details() {
   const id = doc.value.id;
   const path = "/sessions/" + id;
-  const [docs, versions, current, assignments, conflicts] = await Promise.all([
-    request(path + "/documents"),
-    request(path + "/raw"),
-    request(path),
-    request(path + "/speakers/assignments").catch(() => []),
-    request(path + "/speakers/conflicts").catch(() => []),
-  ]);
+  const [docs, versions, current, assignments, conflicts, attr] =
+    await Promise.all([
+      request(path + "/documents"),
+      request(path + "/raw"),
+      request(path),
+      request(path + "/speakers/assignments").catch(() => []),
+      request(path + "/speakers/conflicts").catch(() => []),
+      // #235 phase 2 : propositions d'attribution (validation humaine).
+      request(path + "/speakers/attributions").catch(() => ({
+        suggestions: [],
+      })),
+    ]);
   if (id !== doc.value.id) return;
   documents.value = docs;
   raw.value = versions;
   doc.value = current;
   speakerAssignments.value = assignments;
   speakerConflicts.value = conflicts;
+  speakerAttributions.value = attr.suggestions ?? [];
 }
 // #115 phase 4 : locuteurs. Réutilise les services existants (confirmation,
 // conflits, réassignation) ; aucune action simulée.
@@ -1442,6 +1462,49 @@ async function detachSpeaker(alias: string) {
   }
 }
 const speakersEl = ref<InstanceType<typeof SpeakersPanel> | null>(null); // #197 : panneau locuteurs piloté depuis la barre
+// #235 phase 2 : validation humaine d'une proposition d'attribution.
+// Accepter insère `@alias: ` en début de ligne (édition tracée) ; rejeter
+// archive la proposition sans modifier le texte.
+async function acceptAttribution(key: string, alias: string) {
+  if (!doc.value) return;
+  try {
+    await request(
+      "/sessions/" +
+        doc.value.id +
+        "/speakers/attributions/" +
+        encodeURIComponent(key) +
+        "/accept",
+      "POST",
+      { alias },
+    );
+    const s = await request("/sessions/" + doc.value.id);
+    shadow = s.body;
+    rev = s.rev;
+    doc.value = s;
+    dispatchTo(shadow);
+    await details();
+    message.value = `Attribution @${alias} acceptée et insérée`;
+  } catch {
+    message.value = "Attribution impossible";
+  }
+}
+async function rejectAttribution(key: string) {
+  if (!doc.value) return;
+  try {
+    await request(
+      "/sessions/" +
+        doc.value.id +
+        "/speakers/attributions/" +
+        encodeURIComponent(key) +
+        "/reject",
+      "POST",
+    );
+    await details();
+    message.value = "Proposition rejetée";
+  } catch {
+    message.value = "Rejet impossible";
+  }
+}
 function toggleSpeakers() {
   speakersEl.value?.toggle();
 }
@@ -1754,7 +1817,7 @@ onUnmounted(() => {
           </div>
         </div>
         <button
-          v-if="speakerStates.length"
+          v-if="speakerStates.length || speakerAttributions.length"
           aria-label="Afficher les locuteurs"
           title="Locuteurs"
           @click="toggleSpeakers"
@@ -1823,7 +1886,8 @@ onUnmounted(() => {
           documents.length ||
           raw.length ||
           doc?.passages.length ||
-          doc?.speakers.length
+          doc?.speakers.length ||
+          speakerAttributions.length
         "
       >
         <SpeakersPanel
@@ -1831,9 +1895,12 @@ onUnmounted(() => {
           :speaker-states="speakerStates"
           :speaker-conflicts="speakerConflicts"
           :speaker-assignments="speakerAssignments"
+          :attributions="speakerAttributions"
           @confirm="confirmSpeaker"
           @detach="detachSpeaker"
           @reassign="reassignFromEvent"
+          @accept-attribution="acceptAttribution"
+          @reject-attribution="rejectAttribution"
         />
         <ClipVersionsPanel
           :clip="clip"

@@ -98,6 +98,26 @@ class EmbeddingsEraseResponse(ResponseModel):
     erased: int
 
 
+class AttributionSuggestionResponse(ResponseModel):
+    """#235 phase 2 : proposition d'attribution automatique au passage."""
+
+    key: str
+    line: int
+    text: str
+    asset: str | None = None
+    suggested_alias: str
+    reason: str
+    profile_id: int | None = None
+
+
+class AttributionsResponse(ResponseModel):
+    suggestions: list[AttributionSuggestionResponse]
+
+
+class AttributionAcceptResponse(ResponseModel):
+    rev: int
+
+
 class SessionTargetResponse(ResponseModel):
     """#115 phase 1 : état de la cible d'acquisition d'une session."""
 

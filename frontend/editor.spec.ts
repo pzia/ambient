@@ -2017,3 +2017,54 @@ test("La légende ouverte suit une édition SSE (#241)", async ({ page }) => {
   await expect(panel).toContainText("Tag (#projet)");
   await expect(page.locator(".cm-content .ambient-tag")).toHaveText("#projet");
 });
+
+test("propositions d'attribution automatique : accepter et rejeter (#235 phase 2)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: /Nouvelle session/ }).click();
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText("alpha passage unique\nbeta passage unique");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  // Sans consentement empreintes vocales, repli honnête : alias génériques.
+  // Le bouton Locuteurs apparaît dès qu'une proposition existe (polling).
+  await expect
+    .poll(async () => {
+      const btn = page.getByRole("button", { name: "Afficher les locuteurs" });
+      if ((await btn.count()) === 0) return 0;
+      await btn.click();
+      return await page.locator(".speakers-panel").count();
+    })
+    .toBe(1);
+  const panel = page.locator(".speakers-panel");
+  await expect(panel).toContainText("2 proposition(s)");
+  await expect(panel).toContainText("@speaker1");
+  await expect(panel).toContainText("@speaker2");
+  await expect(panel).toContainText("alias générique");
+  // Accepter la première proposition : insertion tracée en début de ligne 1.
+  await page
+    .getByRole("button", {
+      name: /Accepter l’attribution @speaker1 ligne 1/,
+    })
+    .click();
+  await expect(page.getByText(/Attribution @speaker1 acceptée/)).toBeVisible();
+  await expect(editor).toContainText("@speaker1: alpha passage unique");
+  await expect(panel).toContainText("1 proposition(s)");
+  // Rejeter la seconde : plus de proposition, texte inchangé.
+  await page
+    .getByRole("button", { name: /Rejeter la proposition ligne 2/ })
+    .click();
+  await expect(page.getByText("Proposition rejetée")).toBeVisible();
+  await expect(panel).not.toContainText("proposition(s)");
+  await expect(editor).toContainText("beta passage unique");
+  await expect(editor).not.toContainText("@speaker2");
+  await browser.close();
+});
