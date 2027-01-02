@@ -583,6 +583,18 @@ async function configure() {
   message.value = error ? "Paramètres refusés" : "Paramètres enregistrés";
   await check();
 }
+let configureTimer: number | undefined;
+function onConfigure(immediate: boolean) {
+  // Autosave des réglages rapides (#245) : les cases Sources/Modèles et les
+  // selects du mode rapide sauvegardent sans attendre « Appliquer ».
+  // Debounce pour fusionner les toggles rapides ; « Appliquer » reste immédiat.
+  window.clearTimeout(configureTimer);
+  if (immediate) {
+    void configure();
+    return;
+  }
+  configureTimer = window.setTimeout(() => void configure(), 400);
+}
 async function check() {
   try {
     health.value = await request("/status");
@@ -1656,7 +1668,7 @@ onUnmounted(() => {
       v-model:new-glossary-term="newGlossaryTerm"
       v-model:new-glossary-replacement="newGlossaryReplacement"
       @toggle="toggle"
-      @configure="configure"
+      @configure="onConfigure"
       @install-model="installModel"
       @toggle-model-active="toggleModelActive"
       @add-glossary-entry="addGlossaryEntry"
