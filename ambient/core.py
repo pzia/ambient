@@ -6,7 +6,7 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from . import lexical, observability, reconciliation
+from . import lexical, observability, reconciliation, speaker_embedding
 from .config import PROFILE_PRIORITY
 from .store import rows
 from .timeline import get_reference
@@ -983,15 +983,23 @@ def confirm_speaker(d, sid, alias, name=None, asset=None, origin="manual"):
             )
         profile_id = existing["id"]
     else:
-        # Calcule l'embedding si un asset est fourni
+        # #81 : embedding vocal local optionnel — seulement avec consentement
+        # explicite et asset fourni ; moteur simulé réservé aux tests CI.
+        # Priorité humaine : aucun calcul automatique en arrière-plan.
         embedding = None
         embedding_model = None
-        if asset:
-            emb = compute_embedding(None)  # audio_path à résoudre
+        if asset and speaker_embedding.consent_given(d):
+            pcm = speaker_embedding.load_asset_audio(asset)
+            emb = (
+                speaker_embedding.compute_embedding(
+                    pcm, simulated=speaker_embedding.simulated_enabled(d)
+                )
+                if pcm
+                else None
+            )
             if emb is not None:
-                import json as _json
-                embedding = _json.dumps(emb).encode()
-                embedding_model = "sherpa-onnx-unspecified"
+                embedding = json.dumps(emb["vector"]).encode()
+                embedding_model = f"{emb['model']}:{emb['version']}"
         cur = d.execute(
             "insert into speaker_profiles(alias,name,embedding,embedding_model,created,updated) values(?,?,?,?,?,?)",
             (alias_norm, name or alias, embedding, embedding_model, now, now),

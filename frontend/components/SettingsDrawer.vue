@@ -12,6 +12,7 @@ defineProps<{
   glossaryEntries: any[];
   glossaryError: string;
   glossarySuggestions: any[];
+  embeddingConsent: boolean;
   editingGlossaryId: number | null;
   editGlossaryTerm: string;
   editGlossaryReplacement: string;
@@ -37,6 +38,8 @@ const emit = defineEmits<{
   removeGlossaryEntry: [id: number];
   acceptSuggestion: [seq: number];
   rejectSuggestion: [seq: number];
+  toggleEmbeddingConsent: [];
+  eraseEmbeddings: [];
 }>();
 </script>
 
@@ -74,8 +77,8 @@ const emit = defineEmits<{
           v-model="cfg.profiles"
           :value="p"
           @change="emit('configure', false)"
-        />{{ p === "nano" ? "Cohere Nano" : p }}
-        · {{ health?.models[p] ? "détecté" : "indisponible" }}</label
+        />{{ p === "nano" ? "Cohere Nano" : p }} ·
+        {{ health?.models[p] ? "détecté" : "indisponible" }}</label
       >
       <template v-if="cfg.profiles.includes('nano')">
         <label
@@ -239,6 +242,27 @@ const emit = defineEmits<{
           Rejeter
         </button>
       </div>
+      <h3>Empreintes vocales</h3>
+      <p>
+        <small
+          >Empreintes locales optionnelles, avec consentement explicite. Calcul
+          seulement lors d'une confirmation manuelle avec un extrait audio ;
+          aucune attribution automatique sans validation humaine.</small
+        >
+      </p>
+      <p>
+        <button @click="emit('toggleEmbeddingConsent')">
+          {{
+            embeddingConsent
+              ? "Retirer le consentement"
+              : "Donner le consentement"
+          }}
+        </button>
+        <button @click="emit('eraseEmbeddings')">Effacer les embeddings</button>
+      </p>
+      <p v-if="embeddingConsent">
+        <small>Consentement donné.</small>
+      </p>
     </div>
     <div id="advanced-options" class="options" v-show="advanced">
       <h3>Diagnostic</h3>

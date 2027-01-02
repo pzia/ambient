@@ -86,6 +86,18 @@ class SpeakerDetachResponse(ResponseModel):
     removed: int
 
 
+class EmbeddingConsentResponse(ResponseModel):
+    """#81 : consentement aux empreintes vocales locales."""
+
+    granted: bool
+
+
+class EmbeddingsEraseResponse(ResponseModel):
+    """#81 : résultat de l'effacement des embeddings."""
+
+    erased: int
+
+
 class SessionTargetResponse(ResponseModel):
     """#115 phase 1 : état de la cible d'acquisition d'une session."""
 

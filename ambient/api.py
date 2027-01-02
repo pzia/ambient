@@ -22,6 +22,7 @@ from . import (
     model_catalog,
     observability,
     providers,
+    speaker_embedding,
 )
 from . import pipeline as pipeline_mod
 from .access import authorize
@@ -546,6 +547,40 @@ def detach_speaker(sid: int, alias: str, line: int | None = None) -> api_models.
         except KeyError as e:
             raise HTTPException(404, str(e)) from None
         return api_models.SpeakerDetachResponse(removed=removed)
+
+
+# --- #81 : empreintes vocales locales optionnelles ---
+class EmbeddingConsentRequest(BaseModel):
+    granted: bool
+
+
+@app.get(P + "/speakers/embedding/consent")
+def embedding_consent_get() -> api_models.EmbeddingConsentResponse:
+    """#81 : consentement actuel aux empreintes vocales locales."""
+    with db() as d:
+        return api_models.EmbeddingConsentResponse(
+            granted=speaker_embedding.consent_given(d)
+        )
+
+
+@app.put(P + "/speakers/embedding/consent")
+def embedding_consent_put(
+    req: EmbeddingConsentRequest,
+) -> api_models.EmbeddingConsentResponse:
+    """#81 : définit le consentement (retrait ≠ effacement des embeddings)."""
+    with db(True) as d:
+        speaker_embedding.set_consent(d, req.granted)
+        return api_models.EmbeddingConsentResponse(granted=req.granted)
+
+
+@app.delete(P + "/speakers/embeddings")
+def embeddings_erase(
+    alias: str | None = None,
+) -> api_models.EmbeddingsEraseResponse:
+    """#81 : efface les embeddings (tous, ou un alias avec ``?alias=``)."""
+    with db(True) as d:
+        erased = speaker_embedding.erase_embeddings(d, alias)
+        return api_models.EmbeddingsEraseResponse(erased=erased)
 
 
 @app.get(P + "/sessions/{sid}/raw")

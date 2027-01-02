@@ -1729,3 +1729,44 @@ test("attribution de locuteur au passage : insertion et retrait (#235)", async (
   await expect(editor).not.toContainText(`@${alias}`);
   await browser.close();
 });
+
+test("empreintes vocales : consentement et effacement (#81)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  const auth = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+  // État initial maîtrisé : consentement retiré via l'API
+  await page.request.put(url + "/api/v1/speakers/embedding/consent", {
+    headers: auth,
+    data: { granted: false },
+  });
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Empreintes vocales" }),
+  ).toBeVisible();
+  // Donner le consentement
+  await page.getByRole("button", { name: "Donner le consentement" }).click();
+  await expect(
+    page.getByText("Consentement aux empreintes activé"),
+  ).toBeVisible();
+  const consent = await (
+    await page.request.get(url + "/api/v1/speakers/embedding/consent", {
+      headers: auth,
+    })
+  ).json();
+  expect(consent.granted).toBe(true);
+  // Retirer le consentement
+  await page.getByRole("button", { name: "Retirer le consentement" }).click();
+  await expect(page.getByText("Consentement retiré")).toBeVisible();
+  // Effacement des embeddings (aucun : 0 effacé, sans erreur)
+  await page.getByRole("button", { name: "Effacer les embeddings" }).click();
+  await expect(page.getByText(/embedding\(s\) effacé/)).toBeVisible();
+  await browser.close();
+});
