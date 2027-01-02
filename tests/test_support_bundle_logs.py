@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from ambient import diagnostics, store
+from ambient import diagnostics, metro, store
 from ambient.diagnostics import collect_recent_logs, support_bundle
 
 NOW = 1_767_225_600.0  # 2026-01-01T00:00:00Z
@@ -18,6 +18,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     store.init()
+    # #265 : ces tests ciblent le chemin journald (#135) ; le store
+    # applicatif, désormais source primaire, est coupé pour l'exercer.
+    monkeypatch.setattr(metro, "record_event", lambda *a, **k: None)
 
 
 def entry(epoch, message):

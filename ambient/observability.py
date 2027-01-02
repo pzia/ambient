@@ -124,3 +124,12 @@ def log_event(
     for k, v in extra.items():
         record[k] = _redact_value(k, v)
     print(json.dumps(record, ensure_ascii=False), file=sys.stderr, flush=True)
+    # #265 : double écriture dans le store applicatif centralisé (métrologie).
+    # Le record est déjà expurgé ci-dessus ; une panne du store ne doit
+    # jamais casser le flot applicatif.
+    try:
+        from . import metro
+
+        metro.record_event(record)
+    except Exception:
+        pass

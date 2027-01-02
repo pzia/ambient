@@ -34,8 +34,30 @@ l'historique des tickets ; la compaction technique reste suivie dans #39.
 | Profils et empreintes vocales | Conservés avec les sessions | Révocation explicite (#81) | Inclus (base SQLite) | Restaurés à l'identique |
 | Jobs | Jusqu'à état terminal | Rejouables après restauration | Inclus (base SQLite) | Restaurés à l'identique |
 | Historique d'exports | Conservé avec les documents | — | Inclus (base SQLite) | Restauré à l'identique |
-| Journaux et diagnostics | Fenêtre bornée à la collecte (#135) | Rotation naturelle | Exclus (diagnostic expurgé, pas une sauvegarde) | — |
+| Journaux et diagnostics | **< 12 h ET < 1 M entrées** (#265, store applicatif `logs/metro.db` + journald) | Purge applicative automatique (âge puis volume, plus anciennes d'abord), throttlée à 1/min ; rotation naturelle journald en complément | Exclus (diagnostic expurgé, pas une sauvegarde) | — |
 | Secrets (clés API) | Stockés à part | Révocation explicite | **JAMAIS inclus** | — |
+
+## Règle de conservation des journaux (#265)
+
+**< 12 h ET < 1 M entrées** (arbitrage mainteneur) : une entrée de journal
+n'est conservée que si son âge est strictement inférieur à 12 heures **et**
+si le store reste sous 1 000 000 d'entrées (« 1M » = 1 million d'entrées) ;
+au-delà de l'un ou l'autre seuil, les plus anciennes sont purgées. Les deux
+conditions sont cumulatives : atteindre 1 M entrées avant 12 h déclenche la
+purge par volume, et inversement. Aucune conservation au-delà.
+
+- Store applicatif centralisé : `logs/metro.db` (SQLite WAL, répertoire 0700),
+  alimenté par double écriture depuis `observability.log_event` — les deux
+  services (api et core) écrivent dans la même base.
+- Purge applicative dans `ambient/metro.py` (`purge`, throttlée par
+  `maybe_purge` à une fois par minute et par processus), fondée sur
+  l'horloge injectable (`now`) pour les tests.
+- Le stderr natif des processus fils (ffmpeg, décodeurs STT) n'est **jamais**
+  journalisé en texte : seuls des compteurs (octets, lignes, code de retour)
+  sont exposés via l'événement `PROCESS.STDERR`.
+- La collecte des exports (bundle #135/#136) lit le store en priorité,
+  journald en repli ; la fenêtre par défaut couvre toute la rétention (12 h)
+  et toute troncature est signalée dans le manifeste (jamais silencieuse).
 
 ## Protections contre la purge silencieuse (implémentées dans `archive.maintain`)
 

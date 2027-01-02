@@ -7,6 +7,7 @@ import random
 import re
 import subprocess as sp
 import tempfile
+import threading
 import time
 import wave
 from contextlib import ExitStack
@@ -17,6 +18,7 @@ import psutil
 from . import (
     crisp_server,
     latency,
+    metro,
     nano_group,
     observability,
     parakeet,
@@ -446,13 +448,25 @@ def _run_decoder(j, cmd, env, inp, output, deadline, context=None):
                 ],
                 stdin=inp,
                 stdout=output,
-                stderr=sp.DEVNULL,
+                stderr=sp.PIPE,  # #265 : métadonnées stderr, jamais le texte
                 **options,
             )
         except OSError as e:
             # Binaire absent ou non exécutable (#137) : code stable, sans
             # journaliser str(exc) qui peut contenir un chemin privé.
             raise TinySpawnError from e
+        # #265 : drain continu indispensable (sinon le fils bloque sur un pipe
+        # plein) ; seuls des compteurs sont journalisés — jamais le texte
+        # natif, qui peut contenir chemins privés, secrets ou périphériques.
+        meter = metro.StderrMeter()
+        stream = getattr(proc, "stderr", None)
+        drainer = (
+            threading.Thread(target=meter.drain, args=(stream,), daemon=True)
+            if stream is not None
+            else None
+        )
+        if drainer is not None:
+            drainer.start()
         with proc as p:
             resources.attach(reservation, p)
             try:
@@ -467,6 +481,9 @@ def _run_decoder(j, cmd, env, inp, output, deadline, context=None):
             finally:
                 if p.poll() is None:
                     p.kill()
+                if drainer is not None:
+                    drainer.join(timeout=2)
+                meter.log("stt-infer", "jobs", p.poll())
     return True
 
 

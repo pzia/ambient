@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ambient import audio, core, jobs, spool, store, workers
+from ambient import audio, core, jobs, metro, spool, store, workers
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +21,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     store.init()
+    # #265 : ces tests ciblent le chemin journald (#135) ; le store
+    # applicatif, désormais source primaire, est coupé pour l'exercer.
+    monkeypatch.setattr(metro, "record_event", lambda *a, **k: None)
 
 
 def log_records(capsys):
