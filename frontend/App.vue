@@ -10,6 +10,9 @@ import {
   setDecorations,
   legendEntries,
 } from "./decorations";
+import HealthBar from "./components/HealthBar.vue";
+import LegendPanel from "./components/LegendPanel.vue";
+import SpeakersPanel from "./components/SpeakersPanel.vue";
 const secret = ref(""),
   documents = ref<any[]>([]);
 const baseUrl = "/api/v1";
@@ -1216,10 +1219,9 @@ async function detachSpeaker(alias: string) {
     message.value = "Désolidarisation impossible";
   }
 }
-const speakersEl = ref<HTMLDetailsElement | null>(null); // #197 : panneau locuteurs piloté depuis la barre
+const speakersEl = ref<InstanceType<typeof SpeakersPanel> | null>(null); // #197 : panneau locuteurs piloté depuis la barre
 function toggleSpeakers() {
-  const el = speakersEl.value;
-  if (el) el.open = !el.open;
+  speakersEl.value?.toggle();
 }
 const speakerStates = computed(() => {
   const profiles: Record<string, number | null> = doc.value?.profiles ?? {};
@@ -1389,81 +1391,23 @@ onUnmounted(() => {
         </button></template
       >
     </header>
-    <nav
-      class="health-bar"
-      aria-label="État du fonctionnement"
-      aria-live="polite"
-    >
-      <button
-        type="button"
-        :class="{ warning: !apiConnected }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'connectivity'"
-        aria-controls="diagnostic-connectivity"
-        @click="openDiagnostic('connectivity', $event)"
-      >
-        {{ connectivityLabel }}
-      </button>
-      <button
-        type="button"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'record'"
-        aria-controls="diagnostic-record"
-        @click="openDiagnostic('record', $event)"
-      >
-        {{ recordLabel }}
-      </button>
-      <button
-        type="button"
-        :class="{ warning: captureAlert }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'capture'"
-        aria-controls="diagnostic-capture"
-        @click="openDiagnostic('capture', $event)"
-      >
-        {{ captureLabel }}
-      </button>
-      <button
-        type="button"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'streams'"
-        aria-controls="diagnostic-streams"
-        @click="openDiagnostic('streams', $event)"
-      >
-        {{ streamsLabel }}
-      </button>
-      <button
-        type="button"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'queue'"
-        aria-controls="diagnostic-queue"
-        @click="openDiagnostic('queue', $event)"
-      >
-        {{ queueLabel }}
-      </button>
-      <button
-        type="button"
-        title="Mesure moteur hors affichage"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'latency'"
-        aria-controls="diagnostic-latency"
-        @click="openDiagnostic('latency', $event)"
-      >
-        {{ latencyLabel }}
-      </button>
-      <button
-        type="button"
-        :class="{ warning: samplesAlert }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'samples'"
-        aria-controls="diagnostic-samples"
-        @click="openDiagnostic('samples', $event)"
-      >
-        {{ samplesLabel }}
-      </button>
-      <button
-        type="button"
-        :class="{ warning: storageAlert }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'samples'"
-        aria-controls="diagnostic-samples"
-        @click="openDiagnostic('samples', $event)"
-      >
-        {{ storageLabel }}
-      </button>
-    </nav>
+    <HealthBar
+      :api-connected="apiConnected"
+      :capture-alert="captureAlert"
+      :samples-alert="samplesAlert"
+      :storage-alert="storageAlert"
+      :diagnostics-open="diagnosticsOpen"
+      :diagnostic-section="diagnosticSection"
+      :connectivity-label="connectivityLabel"
+      :record-label="recordLabel"
+      :capture-label="captureLabel"
+      :streams-label="streamsLabel"
+      :queue-label="queueLabel"
+      :latency-label="latencyLabel"
+      :samples-label="samplesLabel"
+      :storage-label="storageLabel"
+      @open-diagnostic="openDiagnostic"
+    />
   </div>
   <section
     v-if="diagnosticsOpen"
@@ -1635,29 +1579,11 @@ onUnmounted(() => {
     </details>
     <p v-else>Diagnostic technique indisponible</p>
   </section>
-  <section
-    v-if="legendOpen"
-    id="legend-panel"
-    class="legend-panel"
-    role="dialog"
-    aria-label="Légende des décorations"
-    tabindex="-1"
-    @keydown.esc="closeLegend"
-  >
-    <div class="legend-header">
-      <b>Légende</b>
-      <button type="button" aria-label="Fermer la légende" @click="closeLegend">
-        Fermer
-      </button>
-    </div>
-    <ul v-if="legendKinds.length" class="legend-list">
-      <li v-for="entry in legendKinds" :key="entry.kind">
-        <span :class="entry.className" class="legend-swatch">Aperçu</span>
-        {{ entry.label }}
-      </li>
-    </ul>
-    <p v-else>Aucune décoration dans ce document.</p>
-  </section>
+  <LegendPanel
+    :open="legendOpen"
+    :entries="legendKinds"
+    @close="closeLegend"
+  />
   <div role="status" aria-live="polite" aria-atomic="true">{{ message }}</div>
   <main>
     <aside v-show="nav">
@@ -1847,74 +1773,15 @@ onUnmounted(() => {
           doc?.speakers.length
         "
       >
-        <details
-          v-if="speakerStates.length"
+        <SpeakersPanel
           ref="speakersEl"
-          class="speakers-panel"
-        >
-          <summary>
-            Locuteurs ({{ speakerStates.length }})
-            <span v-if="speakerConflicts.length" class="speakers-alert">
-              {{ speakerConflicts.length }} conflit(s)
-            </span>
-          </summary>
-          <ul class="speakers-list">
-            <li v-for="s in speakerStates" :key="s.alias">
-              <span>
-                @{{ s.alias }}
-                <span v-if="s.confirmed" class="speakers-ok">confirmé</span>
-                <span v-else class="speakers-proposed">proposé</span>
-                <span v-if="s.conflict" class="speakers-alert">conflit</span>
-              </span>
-              <button
-                v-if="!s.confirmed"
-                :aria-label="`Confirmer le locuteur ${s.alias}`"
-                @click="confirmSpeaker(s.alias)"
-              >
-                Confirmer
-              </button>
-              <button
-                :aria-label="`Retirer l’attribution @${s.alias} du texte`"
-                @click="detachSpeaker(s.alias)"
-              >
-                Retirer du texte
-              </button>
-            </li>
-          </ul>
-          <div v-if="speakerConflicts.length" class="speakers-conflicts">
-            <p
-              v-for="(c, i) in speakerConflicts"
-              :key="i"
-              class="speakers-conflict"
-            >
-              <template v-if="c.type === 'multiple_profiles'">
-                @{{ c.alias }} assigné à plusieurs profils (
-                {{ c.assets.join(", ") }}).
-                <span
-                  v-for="asset in c.assets"
-                  :key="asset"
-                  class="speakers-reassign"
-                >
-                  {{ asset }}
-                  <input
-                    :aria-label="`Nouvel alias pour ${asset}`"
-                    placeholder="nouvel @alias"
-                    @keydown.enter="reassignFromEvent(asset, $event)"
-                  />
-                </span>
-              </template>
-              <template v-else>
-                {{ c.message || `@${c.alias} : ${c.type}` }}
-              </template>
-            </p>
-          </div>
-          <div v-if="speakerAssignments.length" class="speakers-assignments">
-            <p v-for="a in speakerAssignments" :key="a.id">
-              @{{ a.alias }} · {{ a.asset }} · {{ a.origin }} ·
-              {{ a.provenance }}
-            </p>
-          </div>
-        </details>
+          :speaker-states="speakerStates"
+          :speaker-conflicts="speakerConflicts"
+          :speaker-assignments="speakerAssignments"
+          @confirm="confirmSpeaker"
+          @detach="detachSpeaker"
+          @reassign="reassignFromEvent"
+        />
         <div
           v-if="clip"
           class="player"
