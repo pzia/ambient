@@ -9,7 +9,7 @@ Utiliser ce skill lorsqu'une tâche modifie le schéma SQLite, les repositories 
 
 ## Schéma
 
-Initialisé dans `ambient/store.py` (`init()`). Version : `user_version=1`.
+Initialisé dans `ambient/store.py` (`init()`). Version : `user_version=2` (#186, `jobs.created`).
 
 Tables principales :
 - `config` : settings JSON (record, live, sources, profiles, etc.)
@@ -25,8 +25,8 @@ Tables principales :
 
 ## Contraintes critiques
 
-- **user_version doit rester à 1** : l'updater (`ambient/update.py`) refuse toute version différente
-- **Schéma identique après migration** : l'updater compare `sqlite_master` et n'automatise que les ajouts de tables et d'index
+- **Versions de schéma gérées par l'updater** (`ambient/update.py`) : migration de version via `store.migrate_to_current` (ex. v1 → v2, #186) puis ajouts additifs de tables/index (#142), transactionnels avec snapshot avant écriture ; toute version plus récente que le binaire est refusée
+- **Schéma identique après migration** : l'updater compare `sqlite_master` (texte normalisé, `ALTER TABLE` réécrit le DDL) et n'automatise que les migrations de version connues et les ajouts de tables et d'index, y compris après un bump de version
 - Réutiliser `WORKERS_DDL` pour `workers`, ne pas dupliquer son DDL dans un module métier
 - Toute modification, suppression, vue, trigger ou table virtuelle nouvelle reste refusée sans migration explicite
 - Pour ajouter des données sans changer le schéma : utiliser la table `runtime` en JSON
@@ -41,4 +41,4 @@ Pas de repository monolithique. Séparer par domaine dans les modules métier (`
 
 - Tests de migration avec fixtures SQLite
 - Tests de transaction et concurrence
-- Tests de schéma incompatible (user_version ≠ 1)
+- Tests de schéma incompatible (version plus récente que le binaire refusée)
