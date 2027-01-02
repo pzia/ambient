@@ -20,6 +20,11 @@ import SessionSidebar from "./components/SessionSidebar.vue";
 import SttVersions from "./components/SttVersions.vue";
 import ClipVersionsPanel from "./components/ClipVersionsPanel.vue";
 import SettingsDrawer from "./components/SettingsDrawer.vue";
+// #248 : synchronisation du transcript extraite dans des modules testables.
+import { applyText, diff, minimalChange, rebasePosition } from "./sync/text";
+import type { Edit as SyncEdit } from "./sync/text";
+import { clearDraft, readDraft, writeDraft } from "./sync/draft";
+import { listenEvents } from "./sync/sse";
 const secret = ref(""),
   documents = ref<any[]>([]);
 const baseUrl = "/api/v1";
@@ -124,63 +129,8 @@ let pending: Edit | undefined,
   inFlight: Flight | undefined,
   blockedOp: { edit: Edit; rev: number } | undefined,
   localVersion = 0;
-function diff(a: string, b: string): Edit {
-  const x = Array.from(a),
-    y = Array.from(b);
-  let i = 0,
-    j = 0;
-  while (i < x.length && x[i] === y[i]) i++;
-  while (
-    j < Math.min(x.length, y.length) - i &&
-    x[x.length - j - 1] === y[y.length - j - 1]
-  )
-    j++;
-  return {
-    base: rev,
-    oid: crypto.randomUUID(),
-    pos: i,
-    before: x.slice(i, x.length - j).join(""),
-    insert: y.slice(i, y.length - j).join(""),
-  };
-}
-function minimalChange(a: string, b: string) {
-  const x = Array.from(a),
-    y = Array.from(b);
-  let i = 0,
-    j = 0;
-  while (i < x.length && i < y.length && x[i] === y[i]) i++;
-  while (
-    j < Math.min(x.length, y.length) - i &&
-    x[x.length - j - 1] === y[y.length - j - 1]
-  )
-    j++;
-  return {
-    from: x.slice(0, i).join("").length,
-    to: x.slice(0, x.length - j).join("").length,
-    insert: y.slice(i, y.length - j).join(""),
-  };
-}
-function applyText(text: string, e: Edit) {
-  const a = Array.from(text);
-  if (
-    e.pos > a.length ||
-    a.slice(e.pos, e.pos + Array.from(e.before).length).join("") !== e.before
-  )
-    throw Error("conflict");
-  const from = a.slice(0, e.pos).join("").length;
-  return text.slice(0, from) + e.insert + text.slice(from + e.before.length);
-}
-function rebasePosition(pos: number, before: string, op: Edit) {
-  const end = pos + Array.from(before).length,
-    opEnd = op.pos + Array.from(op.before).length;
-  if (!before && op.before && op.pos === pos) throw Error("conflict");
-  if (opEnd <= pos)
-    return pos + Array.from(op.insert).length - Array.from(op.before).length;
-  if (op.pos < end) throw Error("conflict");
-  return pos;
-}
-function key() {
-  return "draft-" + doc.value.id;
+function diffEdit(a: string, b: string): Edit {
+  return diff(a, b, rev, crypto.randomUUID());
 }
 function canApplyVersion() {
   return (
@@ -198,26 +148,23 @@ function saved() {
     return;
   }
   state.value = "Enregistré";
-  sessionStorage.removeItem(key());
+  clearDraft(sessionStorage, doc.value.id);
 }
 function draft(preserve = false) {
   if (!view) return;
   const text = view.state.doc.toString();
   if (text === shadow) pending = undefined;
-  else if (!preserve || !pending) pending = diff(shadow, text);
-  sessionStorage.setItem(
-    key(),
-    JSON.stringify({
-      text,
-      rev,
-      shadow,
-      pending,
-      version: localVersion,
-      flight: inFlight
-        ? { request: inFlight.request, viewVersion: inFlight.viewVersion }
-        : undefined,
-    }),
-  );
+  else if (!preserve || !pending) pending = diffEdit(shadow, text);
+  writeDraft(sessionStorage, doc.value.id, {
+    text,
+    rev,
+    shadow,
+    pending,
+    version: localVersion,
+    flight: inFlight
+      ? { request: inFlight.request, viewVersion: inFlight.viewVersion }
+      : undefined,
+  });
   if (blocked) state.value = "Conflit · brouillon conservé";
   else if (!navigator.onLine) state.value = "Hors ligne · nouvelle tentative";
   else state.value = "En attente";
@@ -271,13 +218,13 @@ function receive(op: any, signal: AbortSignal) {
       pending = undefined;
       saved();
     } else {
-      pending = diff(shadow, current);
+      pending = diffEdit(shadow, current);
       draft(true);
     }
     return;
   }
   const local =
-    current === shadow ? undefined : (pending ?? diff(shadow, current));
+    current === shadow ? undefined : (pending ?? diffEdit(shadow, current));
   if (!local) {
     shadow = nextShadow;
     rev = op.rev;
@@ -307,7 +254,7 @@ function receive(op: any, signal: AbortSignal) {
     shadow = nextShadow;
     rev = op.rev;
     inFlight = undefined;
-    pending = current === shadow ? undefined : diff(shadow, current);
+    pending = current === shadow ? undefined : diffEdit(shadow, current);
     if (pending) draft(true);
     else saved();
   }
@@ -323,7 +270,7 @@ async function save() {
       saved();
       return;
     }
-    pending ??= diff(shadow, text);
+    pending ??= diffEdit(shadow, text);
     flight = {
       request: pending,
       viewVersion: localVersion,
@@ -369,40 +316,16 @@ async function save() {
     }
   }
 }
-async function listen(id: number, signal: AbortSignal) {
-  while (!signal.aborted && !blocked) {
-    try {
-      const r = await fetch(
-        baseUrl + "/sessions/" + id + "/events?after=" + rev,
-        { headers, signal },
-      );
-      if (!r.ok) throw Error(String(r.status));
-      if (!signal.aborted) sseConnected.value = true;
-      const reader = r.body!.pipeThrough(new TextDecoderStream()).getReader();
-      let buf = "";
-      while (!signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += value;
-        let end;
-        while ((end = buf.indexOf("\n\n")) >= 0) {
-          const data = buf
-            .slice(0, end)
-            .split("\n")
-            .find((l) => l.startsWith("data: "));
-          buf = buf.slice(end + 2);
-          if (!data) continue;
-          receive(JSON.parse(data.slice(6)), signal);
-          if (blocked || signal.aborted) {
-            if (blocked && !signal.aborted) sseConnected.value = false;
-            return;
-          }
-        }
-      }
-    } catch {}
-    if (!signal.aborted) sseConnected.value = false;
-    await new Promise((resolve) => setTimeout(resolve, 450));
-  }
+// #248 : la boucle SSE est extraite dans sync/sse.ts (testable unitairement).
+function listen(id: number, signal: AbortSignal) {
+  return listenEvents({
+    getUrl: () => baseUrl + "/sessions/" + id + "/events?after=" + rev,
+    headers,
+    signal,
+    isStopped: () => blocked,
+    onEvent: (data, sig) => receive(data, sig),
+    onConnected: (connected) => (sseConnected.value = connected),
+  });
 }
 async function resolveKeep() {
   if (!view) return;
@@ -421,7 +344,7 @@ async function resolveKeep() {
   pending =
     view.state.doc.toString() === shadow
       ? undefined
-      : diff(shadow, view.state.doc.toString());
+      : diffEdit(shadow, view.state.doc.toString());
   if (pending) draft(true);
   else saved();
   reconnect();
@@ -622,7 +545,7 @@ async function select(id: number) {
   message.value = "";
   releaseAudio();
   selectedClip.value = "";
-  const local = JSON.parse(sessionStorage.getItem(key()) || "null");
+  const local = readDraft(sessionStorage, doc.value.id) ?? null;
   state.value = "Enregistré";
   view = new EditorView({
     doc: local?.text ?? shadow,
@@ -679,7 +602,7 @@ async function forkDraft() {
     insert: text,
   });
   if (text !== view.state.doc.toString()) return;
-  sessionStorage.removeItem(key());
+  clearDraft(sessionStorage, doc.value.id);
   pending = undefined;
   inFlight = undefined;
   blockedOp = undefined;
