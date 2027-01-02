@@ -1854,3 +1854,76 @@ print(sid)
     await browser.close();
   }
 });
+
+test("workers, archivage et admission CPU (#240)", async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  try {
+    const page = await browser.newPage();
+    const privateValue = "/private/FAKE_TOKEN";
+    const workers = [
+      {
+        worker: "jobs",
+        state: "retrying",
+        heartbeat: Date.now() / 1000 - 20,
+        next_retry_at: Date.now() / 1000 + 60,
+        last_error_code: "WORKER.EXIT",
+      },
+      { worker: privateValue, state: "dead", last_error_code: privateValue },
+    ];
+    await page.route("**/api/v1/status", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          workers,
+          heavy_admission: "RESOURCE_BUDGET",
+          mounted: false,
+          archive: {
+            pending_volume: privateValue,
+            pending_transfers: 2,
+            pending_oldest_age_s: 90,
+            last_success_at: 1700000000,
+            last_error_code: "ARCHIVE.WRITE_FAILED",
+            retries: 4,
+          },
+        },
+      });
+    });
+    await page.route("**/api/v1/workers", (route) =>
+      route.fulfill({ json: { items: workers } }),
+    );
+    await page.goto("http://127.0.0.1:8765/#" + process.env.TEST_TOKEN);
+    await page.getByRole("button", { name: "Workers · attention" }).click();
+    const panel = page.locator("#diagnostic-workers");
+    await expect(panel).toBeFocused();
+    for (const label of [
+      "Reprise en attente",
+      "Arrêt en échec",
+      "Dernier signal : il y a",
+      "WORKER.EXIT",
+      "Prochaine reprise :",
+    ])
+      await expect(panel).toContainText(label);
+    await expect(page.locator(".diagnostics")).not.toContainText(privateValue);
+    await page.getByRole("button", { name: /^File STT/ }).click();
+    await expect(page.locator("#diagnostic-queue")).toContainText(
+      "budget de ressources atteint",
+    );
+    await page.getByRole("button", { name: /^Extraits/ }).click();
+    for (const label of [
+      "Archivage bloqué",
+      "Transferts en attente : 2",
+      "90 s",
+      "ARCHIVE.WRITE_FAILED",
+      "Reprises : 4",
+      "2023",
+    ])
+      await expect(page.locator("#diagnostic-samples")).toContainText(label);
+    await expect(page.locator(".diagnostics")).not.toContainText(privateValue);
+  } finally {
+    await browser.close();
+  }
+});

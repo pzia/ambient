@@ -10,6 +10,7 @@ import {
   setDecorations,
   legendEntries,
 } from "./decorations";
+import { safeArchive, safeWorkers, archiveWarning } from "./health";
 import HealthBar from "./components/HealthBar.vue";
 import LegendPanel from "./components/LegendPanel.vue";
 import SpeakersPanel from "./components/SpeakersPanel.vue";
@@ -605,9 +606,19 @@ function onConfigure(immediate: boolean) {
   }
   configureTimer = window.setTimeout(() => void configure(), 400);
 }
+async function loadWorkers(): Promise<
+  components["schemas"]["WorkerListResponse"]
+> {
+  return request("/workers");
+}
 async function check() {
   try {
-    health.value = await request("/status");
+    const status = await request("/status");
+    health.value = {
+      ...status,
+      workers: safeWorkers(status.workers),
+      archive: safeArchive(status.archive),
+    };
     apiConnected.value = true;
     // #193 : synchronise les contrôles Record/Live avec l'état confirmé par
     // le backend (actions GNOME, CLI ou autre UI), sans écraser une action
@@ -1008,10 +1019,18 @@ const samplesAlert = computed(
     (numberOrNull(health.value?.pending_clips) ?? 0) > 0 ||
     (numberOrNull(health.value?.tiny_empty) ?? 0) > 0,
 );
+const workerAlert = computed(
+  () =>
+    health.value?.workers?.some((w: { state: string }) =>
+      ["dead", "retrying"].includes(w.state),
+    ) ?? false,
+);
 const storageAlert = computed(
   () =>
     !!health.value &&
-    (health.value.mounted === false || health.value.space === false),
+    (health.value.mounted === false ||
+      health.value.space === false ||
+      !!archiveWarning(health.value.archive, health.value.mounted)),
 );
 const connectivityLabel = computed(() => {
   const sse = !doc.value
@@ -1085,6 +1104,7 @@ const diagnosticTitles: Record<string, string> = {
   record: "Record et Live",
   capture: "Capture",
   streams: "Flux actifs",
+  workers: "Workers",
   queue: "File STT",
   latency: "Latence moteur hors affichage",
   samples: "Extraits et stockage",
@@ -1455,6 +1475,7 @@ onUnmounted(() => {
       :api-connected="apiConnected"
       :capture-alert="captureAlert"
       :samples-alert="samplesAlert"
+      :worker-alert="workerAlert"
       :storage-alert="storageAlert"
       :diagnostics-open="diagnosticsOpen"
       :diagnostic-section="diagnosticSection"
@@ -1470,6 +1491,7 @@ onUnmounted(() => {
     />
   </div>
   <DiagnosticsPanel
+    :load-workers="loadWorkers"
     :open="diagnosticsOpen"
     :section="diagnosticSection"
     :title="diagnosticTitle"
