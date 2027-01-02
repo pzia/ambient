@@ -6,7 +6,7 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from . import observability, reconciliation
+from . import lexical, observability, reconciliation
 from .config import PROFILE_PRIORITY
 from .store import rows
 from .timeline import get_reference
@@ -225,10 +225,12 @@ def change(d, sid, e, origin="human"):
     data = applied.model_dump_json()
     body = s["body"][:pos] + e.insert + s["body"][end:]
     rev = s["rev"] + 1
-    d.execute(
+    op = d.execute(
         "insert into ops(sid,rev,origin,payload,oid) values(?,?,?,?,?)",
         (sid, rev, origin, data, e.oid),
     )
+    lexical.observe(d, sid, op.lastrowid, s["body"], body, applied,
+                    origin == "human" and getattr(applied, "layout", None) is None)
     if data != original_data:
         d.execute(
             "insert into runtime(key,value) values(?,?)",

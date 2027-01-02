@@ -1,9 +1,30 @@
 #include "tinyasr.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+#include <unistd.h>
+
+static void apply_context(tinyasr_session *session) {
+    const char *value = getenv("AMBIENT_TINY_CONTEXT_FD");
+    if (!value) return;
+    char *end;
+    long fd = strtol(value, &end, 10);
+    if (*end || fd < 3 || fd > INT_MAX) return;
+    char buf[2049];
+    ssize_t n = read((int)fd, buf, sizeof(buf));
+    close((int)fd);
+    if (n <= 0 || n >= (ssize_t)sizeof(buf)) return;
+    buf[n] = 0;
+    tinyasr_session_set_context(session, buf, NULL, NULL, 0.0f);
+}
 
 // 16 kHz signed PCM on stdin. Each line is a TinyASR v10 event array.
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--supports-context")) {
+        puts("context-v1");
+        return 0;
+    }
     if (argc != 4 || tinyasr_version() != 10) return 1;
     char err[512];
     tinyasr_models *model = tinyasr_load_file(argv[1], argv[2], err, sizeof(err));
@@ -13,6 +34,7 @@ int main(int argc, char **argv) {
     unsigned beam = option && option[0] == '1' && !option[1] ? 1 : 4;
     tinyasr_session *session = tinyasr_session_new(model, "fr", NULL, beam, 0, err, sizeof(err));
     if (!session) return 3;
+    apply_context(session);
     int16_t input[3200];
     float pcm[3200];
     size_t n;

@@ -204,6 +204,7 @@ def main():
         profiles = None
         source = None
         common_voice = None
+        compare_glossary = False
         corpus = None
         corpus_url = None
         output = None
@@ -217,6 +218,9 @@ def main():
             elif arg == "--source" and i + 1 < len(args):
                 source = args[i + 1]
                 i += 2
+            elif arg == "--compare-glossary":
+                compare_glossary = True
+                i += 1
             elif arg == "--common-voice" and i + 1 < len(args):
                 common_voice = args[i + 1]
                 i += 2
@@ -241,6 +245,7 @@ def main():
                 corpus_url=corpus_url,
                 source=source,
                 common_voice=common_voice,
+                compare_glossary=compare_glossary,
                 output=output,
                 simulated=simulated,
             )

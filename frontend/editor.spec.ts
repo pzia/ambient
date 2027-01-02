@@ -1562,6 +1562,18 @@ test("glossaire : suggestions de corrections avec validation humaine (#94 phase 
   await page.goto(url + "/#" + process.env.TEST_TOKEN);
   await page.getByRole("button", { name: "Réglages" }).click();
   await expect(page.getByRole("heading", { name: "Glossaire" })).toBeVisible();
+  const bias = page.getByLabel("Favoriser les termes validés dans TinyASR");
+  await expect(bias).not.toBeChecked();
+  await bias.check();
+  await page.getByRole("button", { name: "Appliquer" }).click();
+  await expect(page.getByText("Paramètres enregistrés")).toBeVisible();
+  expect(
+    (
+      await (
+        await page.request.get(url + "/api/v1/settings", { headers: auth })
+      ).json()
+    ).tiny_glossary,
+  ).toBe(true);
   // Deux suggestions issues des corrections humaines
   const sugOtt = page
     .locator(".glossary-suggestion")

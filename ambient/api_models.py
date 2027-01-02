@@ -66,6 +66,8 @@ class GlossarySuggestionResponse(ResponseModel):
     sid: int
     term: str
     replacement: str
+    occurrences: int = 1
+    sessions: int = 1
 
 
 class GlossarySuggestionsResponse(ResponseModel):

@@ -21,6 +21,7 @@ from . import (
     observability,
     parakeet,
     resources,
+    tiny_context,
     tiny_quality,
 )
 from .config import PROFILES
@@ -415,7 +416,7 @@ def _infer_crisp_server(j, audio: Path, profile: str, threads: int):
     return text, events
 
 
-def _run_decoder(j, cmd, env, inp, output, deadline):
+def _run_decoder(j, cmd, env, inp, output, deadline, context=None):
     profile = j["profile"]
     tiny = profile == "tiny"
     # Hashing a large file may have taken seconds. Recheck before spawn.
@@ -431,6 +432,7 @@ def _run_decoder(j, cmd, env, inp, output, deadline):
         if time.monotonic() > deadline:
             raise TinyTimeout
         try:
+            options = stack.enter_context(tiny_context.options(context, env)) if tiny else {"env": env}
             proc = sp.Popen(
                 [
                     "prlimit",
@@ -445,7 +447,7 @@ def _run_decoder(j, cmd, env, inp, output, deadline):
                 stdin=inp,
                 stdout=output,
                 stderr=sp.DEVNULL,
-                env=env,
+                **options,
             )
         except OSError as e:
             # Binaire absent ou non exécutable (#137) : code stable, sans
@@ -480,6 +482,7 @@ def _infer_tiny(j, audio, cmd, deadline):
     env = dict(os.environ, AMBIENT_TINY_BEAM=str(plan.beam))
     with db() as d:
         lead = get_reference(d, j["asset"]).lead_in_samples
+        context = tiny_context.terms(d) if settings(d).tiny_glossary else []
     sections = tiny_quality.sections(pcm, lead) if plan.prefix else [(0, len(pcm) // 2)]
     events: list[dict] = []
     for start, end in sections:
@@ -488,7 +491,7 @@ def _infer_tiny(j, audio, cmd, deadline):
             inp.write(bytes(plan.prefix * 2))
             inp.write(add_decoder_noise(chunk) if plan.noise else chunk)
             inp.seek(0)
-            if not _run_decoder(j, cmd, env, inp, output, deadline):
+            if not _run_decoder(j, cmd, env, inp, output, deadline, context):
                 return None
             output.seek(0)
             try:

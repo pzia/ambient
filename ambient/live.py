@@ -10,7 +10,7 @@ import time
 import uuid
 from contextlib import ExitStack
 
-from . import latency, observability, resources
+from . import latency, observability, resources, tiny_context
 from .core import create, reconcile
 from .jobs import available
 from .store import db, root, settings
@@ -209,6 +209,7 @@ class Preview:
     def _stream(self):
         with db() as d:
             c = settings(d)
+            context = tiny_context.terms(d) if c.tiny_glossary else []
         if not c.live or "tiny" not in c.profiles or not available("tiny", True):
             return
         m = root() / "models"
@@ -230,11 +231,13 @@ class Preview:
         ]
         with (
             stack,
+            tiny_context.options(context) as options,
             subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
+                **options,
             ) as p,
         ):
             resources.attach(reservation, p)

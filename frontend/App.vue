@@ -558,6 +558,7 @@ async function configure() {
         ...(await request("/settings")),
         sources: cfg.value.sources,
         profiles: cfg.value.profiles,
+        tiny_glossary: cfg.value.tiny_glossary,
         ...(cfg.value.profiles.includes("nano")
           ? { nano_mode: cfg.value.nano_mode }
           : {}),
@@ -1999,6 +2000,16 @@ onUnmounted(() => {
             modification automatique du document.</small
           >
         </p>
+        <label>
+          <input type="checkbox" v-model="cfg.tiny_glossary" />
+          Favoriser les termes validés dans TinyASR
+        </label>
+        <p>
+          <small
+            >À partir du prochain extrait, avec un moteur TinyASR reconstruit
+            pour le glossaire. Jusqu’à 32 termes récents, en local.</small
+          >
+        </p>
         <p v-if="glossaryError" role="alert" class="badge alert">
           {{ glossaryError }}
         </p>
@@ -2047,6 +2058,7 @@ onUnmounted(() => {
         </form>
         <p>
           <b>Suggestions de corrections</b>
+          <small> · Observations locales conservées au plus 30 jours</small>
         </p>
         <p v-if="!glossarySuggestions.length">
           <small>Aucune suggestion en attente.</small>
@@ -2057,7 +2069,12 @@ onUnmounted(() => {
           class="model-row glossary-suggestion"
         >
           <b>{{ s.term }}</b>
-          <small>→ {{ s.replacement }} · session {{ s.sid }}</small>
+          <small
+            >→ {{ s.replacement }} · {{ s.occurrences }} correction{{
+              s.occurrences > 1 ? "s" : ""
+            }}
+            dans {{ s.sessions }} session{{ s.sessions > 1 ? "s" : "" }}</small
+          >
           <button @click="acceptSuggestion(s.seq)">Accepter</button>
           <button
             :aria-label="`Rejeter la suggestion ${s.term}`"
