@@ -25,13 +25,12 @@ import hashlib
 import json
 import math
 import os
+import re
 import resource
-import shutil
+import sqlite3
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 import wave
 import zipfile
 from pathlib import Path
@@ -39,8 +38,9 @@ from typing import Any
 
 import psutil
 
-from . import jobs, scoring, store
-from .config import PROFILES
+from . import bench_sources, jobs, scoring, store
+from .bench_sources import BenchError
+from .config import PROFILES, Settings
 from .version import VERSION, revision
 
 MANIFEST_SCHEMA = 1
@@ -79,13 +79,8 @@ CORPUS_SPEC: dict[str, Any] = {
 }
 
 
-class BenchError(RuntimeError):
-    """Erreur actionnable de bench (manifeste, checksum, corpus, réseau)."""
-
-
 MAX_ARCHIVE_BYTES = 200 * 1024 * 1024  # #200 phase 2 : bornes de téléchargement
 MAX_EXTRACT_FILES = 1000
-DOWNLOAD_TIMEOUT_S = 30
 
 
 def _sha256_file(path: Path) -> str:
@@ -157,13 +152,44 @@ def load_and_verify_manifest(directory: Path) -> dict:
         manifest = json.loads(path.read_text())
     except ValueError as e:
         raise BenchError("Manifeste de corpus invalide (JSON)") from e
+    if not isinstance(manifest, dict):
+        raise BenchError("Manifeste invalide")
     if manifest.get("schema") != MANIFEST_SCHEMA:
         raise BenchError(f"Schéma de manifeste non supporté : {manifest.get('schema')}")
-    for key in ("version", "origin", "licence", "segments"):
-        if key not in manifest:
-            raise BenchError(f"Manifeste incomplet : champ '{key}' absent")
+    for field in ("version", "origin", "licence", "segments"):
+        if field not in manifest:
+            raise BenchError(f"Manifeste incomplet : champ '{field}' absent")
+    if any(
+        not isinstance(manifest[k], str) or not manifest[k].strip()
+        for k in ("version", "origin", "licence")
+    ):
+        raise BenchError("Version, origine ou licence de corpus invalide")
+    if not isinstance(manifest["segments"], list) or not manifest["segments"]:
+        raise BenchError("Corpus sans segments")
+    seen: set[str] = set()
     for segment in manifest["segments"]:
-        audio = directory / segment.get("file", "")
+        if not isinstance(segment, dict):
+            raise BenchError("Segment invalide")
+        key = segment.get("id")
+        file = segment.get("file")
+        if (
+            not isinstance(key, str)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]{1,120}", key)
+            or key in seen
+            or not isinstance(file, str)
+            or not file
+            or "\x00" in file
+            or not isinstance(segment.get("duration_ms"), int)
+            or segment["duration_ms"] <= 0
+            or not isinstance(segment.get("reference"), str)
+        ):
+            raise BenchError("Segment invalide ou identifiant en double")
+        seen.add(key)
+        audio = directory / file
+        if Path(file).is_absolute() or not audio.resolve().is_relative_to(
+            directory.resolve()
+        ):
+            raise BenchError("Chemin audio non autorisé")
         if not audio.is_file():
             raise BenchError(f"Segment audio absent : {segment.get('id')}")
         if _sha256_file(audio) != segment.get("sha256"):
@@ -172,26 +198,7 @@ def load_and_verify_manifest(directory: Path) -> dict:
 
 
 def _download_archive(url: str, dest: Path) -> None:
-    """Télécharge une archive ZIP de corpus depuis une source publique.
-
-    #200 phase 2 : téléchargement uniquement à l'invocation explicite de
-    ``ambient bench --corpus-url`` — jamais implicite. Borné en taille et en
-    temps ; erreurs actionnables sans exposer d'URL sensible dans les logs.
-    """
-    if not url.startswith(("https://", "http://")):
-        raise BenchError("URL de corpus non supportée (https:// ou http:// attendu)")
-    try:
-        with (
-            urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response,
-            dest.open("wb") as f,
-        ):
-            shutil.copyfileobj(response, f, length=1024 * 1024)
-    except (OSError, urllib.error.URLError) as e:
-        raise BenchError(
-            "Téléchargement du corpus impossible (réseau ou URL inaccessible)"
-        ) from e
-    if dest.stat().st_size > MAX_ARCHIVE_BYTES:
-        raise BenchError("Archive de corpus trop volumineuse (espace disque)")
+    bench_sources.download(url, dest, MAX_ARCHIVE_BYTES)
 
 
 def extract_corpus_archive(archive: Path, directory: Path) -> None:
@@ -205,14 +212,20 @@ def extract_corpus_archive(archive: Path, directory: Path) -> None:
     try:
         with zipfile.ZipFile(archive) as zf:
             names = zf.namelist()
-            if len(names) > MAX_EXTRACT_FILES:
+            if (
+                len(names) > MAX_EXTRACT_FILES
+                or len(set(names)) != len(names)
+                or sum(f.file_size for f in zf.infolist()) > MAX_ARCHIVE_BYTES
+            ):
                 raise BenchError("Archive de corpus trop volumineuse (fichiers)")
             for name in names:
                 target = (directory / name).resolve()
                 if not str(target).startswith(str(root) + os.sep):
                     raise BenchError(f"Chemin non autorisé dans l'archive : {name}")
             zf.extractall(directory)
-    except zipfile.BadZipFile as e:
+    except BenchError:
+        raise
+    except (zipfile.BadZipFile, RuntimeError, OSError) as e:
         raise BenchError("Archive de corpus invalide (ZIP illisible)") from e
 
 
@@ -227,6 +240,17 @@ def _latency_p95(values: list[float]) -> float | None:
     ordered = sorted(values)
     rank = min(len(ordered) - 1, int(0.95 * len(ordered)))
     return round(ordered[rank], 1)
+
+
+def _score_segment(segment: dict, text: str) -> dict:
+    ref = scoring.normalize(segment["reference"])
+    hyp = scoring.normalize(text)
+    return {
+        "wer": scoring.errors(ref.split(), hyp.split()) if ref else None,
+        "cer": scoring.errors(ref, hyp) if ref else None,
+        "reference_words": len(ref.split()),
+        "hypothesis_words": len(hyp.split()),
+    }
 
 
 def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
@@ -244,7 +268,7 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
     ref_words = []
     audio_seconds = 0.0
     for segment in manifest["segments"]:
-        aid = "bench-" + segment["id"]
+        aid = f"bench-{profile}-" + segment["id"]
         audio_path = Path(store.root()) / "hot" / aid
         audio_path.parent.mkdir(parents=True, exist_ok=True)
         audio_path.write_bytes((Path(segment["_dir"]) / segment["file"]).read_bytes())
@@ -263,14 +287,13 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
                 (aid, sid, duration_ms, sha),
             )
             d.execute(
-                "insert or replace into jobs(asset,profile,state,created) values(?,?, 'pending', unixepoch())",
+                "insert or replace into jobs(asset,profile,state,created) values(?,?, 'running', unixepoch())",
                 (aid, profile),
             )
             j = d.execute(
                 "select jobs.*,sid,sha from jobs join assets on assets.id=asset where jobs.asset=? and jobs.profile=?",
                 (aid, profile),
             ).fetchone()
-        audio_seconds += duration_ms / 1000.0
         started = time.monotonic()
         quality_code = None
         try:
@@ -299,6 +322,7 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
                 }
             )
             continue
+        audio_seconds += duration_ms / 1000.0
         text, _events = result
         latencies.append(latency_ms)
         segments_result.append(
@@ -309,6 +333,7 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
                 "latency_ms": round(latency_ms, 1),
                 "empty_on_speech": not text.strip() and bool(segment["reference"]),
                 "quality_code": quality_code,
+                **_score_segment(segment, text),
             }
         )
         hyp_words.append(scoring.normalize(text))
@@ -316,22 +341,26 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
     hyp = " ".join(w for w in hyp_words if w)
     ref = " ".join(w for w in ref_words if w)
     executed = [s for s in segments_result if s["status"] == "executed"]
+    statuses = {s["status"] for s in segments_result}
     return {
         "profile": profile,
-        "status": "executed",
+        "status": "failed"
+        if "failed" in statuses
+        else "blocked"
+        if "blocked" in statuses
+        else "executed",
         "simulated": False,
         "segments": segments_result,
         "metrics": {
             "wer": scoring.errors(ref.split(), hyp.split()) if ref else None,
             "cer": scoring.errors(ref, hyp) if ref else None,
-            "rtf": round(
-                (sum(latencies) / 1000.0) / audio_seconds, 3
-            )
+            "rtf": round((sum(latencies) / 1000.0) / audio_seconds, 3)
             if audio_seconds
             else None,
             "p95_latency_ms": _latency_p95(latencies),
             "audio_seconds": round(audio_seconds, 3),
             "executed_segments": len(executed),
+            "quality_rejections": sum(bool(s["quality_code"]) for s in executed),
             "empty_segments": sum(1 for s in executed if s.get("empty_on_speech")),
         },
     }
@@ -355,6 +384,7 @@ def _run_profile_simulated(manifest: dict, profile: str) -> dict:
                 "status": "executed",
                 "duration_ms": segment["duration_ms"],
                 "latency_ms": 1.0,
+                **_score_segment(segment, hypothesis),
                 "empty_on_speech": not hypothesis.strip() and bool(reference),
             }
         )
@@ -374,9 +404,57 @@ def _run_profile_simulated(manifest: dict, profile: str) -> dict:
             "p95_latency_ms": None,
             "audio_seconds": round(audio_seconds, 3),
             "executed_segments": len(segments_result),
-            "empty_segments": sum(1 for s in segments_result if s.get("empty_on_speech")),
+            "empty_segments": sum(
+                1 for s in segments_result if s.get("empty_on_speech")
+            ),
         },
     }
+
+
+def _configuration() -> Settings:
+    database = store.root() / "hot/db"
+    if not database.is_file():
+        return Settings()
+    try:
+        conn = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            return store.settings(conn)
+        finally:
+            conn.close()
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        raise BenchError("Configuration Ambient illisible") from exc
+
+
+def _measure(manifest: dict, profile: str, threads: int, simulated: bool) -> dict:
+    if simulated:
+        return _run_profile_simulated(manifest, profile)
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    result = _run_profile_real(manifest, profile, threads)
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    result["children_cpu_s"] = round(
+        after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 3
+    )
+    if result.get("segments"):
+        if profile == "parakeet":
+            files = [
+                "parakeet/" + f
+                for f in (
+                    "encoder.int8.onnx",
+                    "decoder.int8.onnx",
+                    "joiner.int8.onnx",
+                    "tokens.txt",
+                )
+            ]
+        elif profile == "tiny":
+            files = ["tiny", "fr-de.tzf", "silero_vad.onnx"]
+        else:
+            files = ["crispasr", jobs.model_file(profile)]
+        result["sha256"] = {
+            f: _sha256_file(store.root() / "models" / f)
+            for f in files
+            if (store.root() / "models" / f).is_file()
+        }
+    return result
 
 
 def run_bench(
@@ -384,22 +462,35 @@ def run_bench(
     corpus_dir: Path | None = None,
     corpus_url: str | None = None,
     simulated: bool = False,
-    threads: int = 2,
+    threads: int | None = None,
+    source: str | None = None,
+    common_voice: Path | None = None,
 ) -> dict:
     """Exécute le benchmark complet et retourne le résultat structuré."""
-    selected = list(profiles or [])
+    config = _configuration()
+    selected = list(dict.fromkeys(config.profiles if profiles is None else profiles))
+    if not selected:
+        raise BenchError("Aucun profil sélectionné, préciser --profiles")
+    if threads is None:
+        threads = config.threads
     for p in selected:
         if p not in PROFILES:
             raise BenchError(f"Profil inconnu : {p}")
     if corpus_dir is not None and corpus_url is not None:
         raise BenchError("Utiliser --corpus ou --corpus-url, pas les deux")
+    if sum(v is not None for v in (corpus_dir, corpus_url, source, common_voice)) > 1:
+        raise BenchError("Choisir une seule source de corpus")
     # Modèles réels résolus AVANT isolation, liés en lecture seule ensuite
     # (jamais copiés ni modifiés, jamais téléchargés implicitement).
-    real_models = store.root() / "models"
+    real_models = (store.root() / "models").resolve()
     old_xdg = os.environ.get("XDG_DATA_HOME")
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
-        if corpus_url is not None:
+        if common_voice is not None or (source is not None and source != "fixtures"):
+            corpus_dir = tmp_path / "corpus"
+            bench_sources.prepare(corpus_dir, source, common_voice)
+            manifest = load_and_verify_manifest(corpus_dir)
+        elif corpus_url is not None:
             # #200 phase 2 : corpus public téléchargé explicitement, extrait
             # dans l'isolation puis vérifié (manifeste + SHA-256).
             archive = tmp_path / "corpus.zip"
@@ -412,6 +503,7 @@ def run_bench(
             manifest = materialize_corpus(corpus_dir)
         else:
             manifest = load_and_verify_manifest(corpus_dir)
+        manifest_sha = _sha256_file(corpus_dir / "manifest.json")
         for segment in manifest["segments"]:
             segment["_dir"] = str(corpus_dir)
         # Isolation complète : base SQLite, config, spool et jobs neufs.
@@ -422,15 +514,21 @@ def run_bench(
             if real_models.is_dir():
                 (store.root() / "models").symlink_to(real_models)
             store.init()
+            with store.db(True) as d:
+                isolated = store.settings(d)
+                isolated.profiles = [p for p in PROFILES if p in selected]
+                isolated.threads = threads
+                isolated.idle_seconds = config.idle_seconds
+                isolated.nano_mode = config.nano_mode
+                d.execute("update config set value=?", (isolated.model_dump_json(),))
             results = []
-            for profile in selected or ["tiny"]:
-                if simulated:
-                    results.append(_run_profile_simulated(manifest, profile))
-                else:
-                    results.append(_run_profile_real(manifest, profile, threads))
+            for profile in selected:
+                results.append(_measure(manifest, profile, threads, simulated))
+                with store.db(True) as d:
+                    d.execute("delete from jobs")
             # Profils non demandés : explicitement « not_run » (jamais silencieux).
             for profile in PROFILES:
-                if profile not in (selected or ["tiny"]):
+                if profile not in selected:
                     results.append({"profile": profile, "status": "not_run"})
         finally:
             if old_xdg is None:
@@ -443,6 +541,24 @@ def run_bench(
                 "ambient_version": VERSION,
                 "ambient_revision": revision(),
                 "corpus_version": manifest["version"],
+                "manifest_sha256": manifest_sha,
+                "segments": [
+                    {
+                        k: seg[k]
+                        for k in (
+                            "id",
+                            "stride",
+                            "sha256",
+                            "source_sha256",
+                            "duration_ms",
+                        )
+                        if k in seg
+                    }
+                    for seg in manifest["segments"]
+                ],
+                "threads": threads,
+                "idle_seconds": config.idle_seconds,
+                "nano_mode": config.nano_mode,
                 "corpus_licence": manifest["licence"],
                 "corpus_origin": manifest["origin"],
                 "hardware": {
@@ -468,13 +584,16 @@ def _markdown_report(result: dict) -> str:
         "> Limites : un corpus synthétique ne démontre ni la qualité sur parole",
         "> humaine ni la tenue en endurance (#89/#32).",
         "",
-        "| Profil | Statut | Simulé | WER | CER | RTF | p95 latence (ms) | Audio (s) | Segments exécutés | Vides sur parole |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "> Les scores incluent les hypothèses brutes rejetées au premier passage.",
+        "> Vérifier les rejets avant de comparer les profils.",
+        "",
+        "| Profil | Statut | Simulé | WER | CER | RTF | p95 latence (ms) | Audio (s) | Segments exécutés | Vides sur parole | Rejets |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for profile in result["profiles"]:
         metrics = profile.get("metrics") or {}
         lines.append(
-            "| {profile} | {status} | {simulated} | {wer} | {cer} | {rtf} | {p95} | {audio} | {executed} | {empty} |".format(
+            "| {profile} | {status} | {simulated} | {wer} | {cer} | {rtf} | {p95} | {audio} | {executed} | {empty} | {rejected} |".format(
                 profile=profile["profile"],
                 status=profile["status"],
                 simulated="oui" if profile.get("simulated") else "non",
@@ -485,6 +604,7 @@ def _markdown_report(result: dict) -> str:
                 audio=metrics.get("audio_seconds"),
                 executed=metrics.get("executed_segments", 0),
                 empty=metrics.get("empty_segments", 0),
+                rejected=metrics.get("quality_rejections", "—"),
             )
         )
     lines.append("")
@@ -509,15 +629,31 @@ def main(
     corpus_url: str | None = None,
     output: str | None = None,
     simulated: bool = False,
+    source: str | None = None,
+    common_voice: str | None = None,
 ) -> None:
     """Point d'entrée CLI ``ambient bench`` (#200)."""
+    if not simulated and all(
+        x is None for x in (source, corpus, corpus_url, common_voice)
+    ):
+        source = "fr-en"
+    if source is not None and source in bench_sources.SOURCES:
+        spec = bench_sources.SOURCES[source]
+        print(
+            f"Corpus public {source} ({spec.licence}), {len(spec.files)} extraits",
+            file=sys.stderr,
+        )
     result = run_bench(
+        source=source,
+        common_voice=Path(common_voice) if common_voice else None,
         profiles=profiles,
         corpus_dir=Path(corpus) if corpus else None,
         corpus_url=corpus_url,
         simulated=simulated,
     )
-    output_dir = Path(output) if output else Path(tempfile.mkdtemp(prefix="ambient-bench-"))
+    output_dir = (
+        Path(output) if output else Path(tempfile.mkdtemp(prefix="ambient-bench-"))
+    )
     write_reports(result, output_dir)
     # Résumé JSON sur stdout, sans chemins ni contenus.
     print(
