@@ -689,3 +689,75 @@ def test_reconciliation_api_is_typed_and_main_token_only():
     )
     assert missing.status_code == 404
     assert ReconciliationState(sid=sid).version == 1
+
+
+def test_split_keeps_recognition_and_proposal_graph():
+    from ambient.reconciliation import (
+        EscalationRequest,
+        RecoveryMarker,
+        partition_for_split,
+    )
+
+    with store.db(True) as d:
+        sid = create_session(d)
+        run = make_run(sid, "nano", "nano", 16000, 32000)
+        record_recognition(d, run, make_hypothesis(run, "Bonjour", "hyp-nano"))
+        canonicalize(d, sid)
+        span = get_state(d, sid).spans[0]
+        op = TextOperation(
+            span_id=span.id, start=0, end=7, before="Bonjour", insert="Salut"
+        )
+        proposal = create_consolidation(d, sid, [op], "fixture", "v1", 0.9, [])
+        tiny = make_run(sid, "tiny", "tiny")
+        record_recognition(d, tiny, make_hypothesis(tiny, "texte", "hyp-tiny"))
+        state = get_state(d, sid)
+        state.escalations.append(
+            EscalationRequest(
+                id="e",
+                sid=sid,
+                interval=run.interval,
+                motif="fixture",
+                hypothesis_ids=["hyp-nano"],
+                input_assets=run.input_assets,
+                engine="nano",
+                model="fixture",
+                input_sha256=run.input_sha256,
+                idempotency_key=digest("e"),
+                cooldown_until=0,
+                budget=1,
+                provenance="fixture",
+            )
+        )
+        state.recoveries.append(
+            RecoveryMarker(
+                engine="nano",
+                interval=run.interval,
+                confidence=1,
+                hypothesis_ids=["hyp-nano"],
+                sequence=1,
+            )
+        )
+        snapshot = state.model_copy(deep=True)
+        left, right = partition_for_split(state, {"nano-asset"}, sid + 1)
+        assert [r.id for r in left.runs] == ["tiny"]
+        assert [r.id for r in right.runs] == ["nano"]
+        assert [h.id for h in right.hypotheses] == ["hyp-nano"]
+        assert [p.id for p in right.proposals] == [proposal]
+        assert right.proposals[0].run_id == right.consolidation_runs[0].id
+        assert [s.id for s in right.spans] == [span.id]
+        for part in (left, right):
+            for items in (
+                part.runs,
+                part.hypotheses,
+                part.consolidation_runs,
+                part.proposals,
+                part.spans,
+            ):
+                assert all(item.sid == part.sid for item in items)
+        assert right.escalations[0].sid == sid + 1
+        assert right.recoveries == state.recoveries
+        assert not left.escalations and not left.recoveries
+        assert state == snapshot
+        state.consolidation_runs[0].hypothesis_ids.append("hyp-tiny")
+        with pytest.raises(core.Conflict):
+            partition_for_split(state, {"nano-asset"}, sid + 1)
