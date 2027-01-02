@@ -29,7 +29,9 @@ if [[ ! -L "$base/current" ]]; then
 mkdir -p "$stage"
 mkdir -p "$stage/frontend"
 mkdir -p "$stage/ambient" "$stage/deploy"
-cp ambient/*.py ambient/LICENSE.vad "$stage/ambient/"
+# #254 : copie récursive du paquet Python (sous-paquets comme ambient/routes/),
+# en excluant les caches __pycache__ et les .pyc.
+tar -C ambient --exclude='__pycache__' --exclude='*.pyc' -cf - . | tar -C "$stage/ambient" -xf -
 cp deploy/*.sh deploy/*.py deploy/Tiny.lock deploy/tiny.c "$stage/deploy/"
 cp -r gnome-extension LICENSE contracts pyproject.toml uv.lock "$stage/"
 cp -r frontend/dist "$stage/frontend/"

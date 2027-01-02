@@ -1,38 +1,28 @@
-import asyncio
-import json
-import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 
 from . import analysis as analysis_mod
 from . import (
     api_models,
-    archive,
     audio,
     core,
     glossary,
-    model_catalog,
     observability,
     providers,
     speaker_attribution,
     speaker_embedding,
 )
-from . import pipeline as pipeline_mod
 from .access import authorize
-from .config import Settings, STTProfile
-from .diagnostics import doctor
-from .reconciliation import ReconciliationState
-from .reconciliation import get_state as get_reconciliation_state
-from .store import db, rows, settings
+from .routes import admin, attachments, sessions, transcription
+from .store import db, settings
 from .version import VERSION
 
 app = FastAPI(version=VERSION, title="Ambient")
@@ -80,6 +70,18 @@ class ApiRequestLog:
                 duration_ms=(time.monotonic() - started) * 1000,
             )
 
+# #254 : les routes sont réparties par domaine dans ambient/routes/ ; les
+# routeurs sont montés sur l'application unique ci-dessous.
+app.include_router(admin.router)
+app.include_router(attachments.router)
+app.include_router(sessions.router)
+app.include_router(transcription.router)
+
+# Ré-exports de compatibilité : certains tests et outils appellent ces
+# fonctions directement (api.configure, api.config, api.changes, api.split).
+from .routes.admin import config, configure  # noqa: E402,F401
+from .routes.sessions import SplitRequest, changes, events, split  # noqa: E402,F401
+
 # #96 : schéma d'erreur REST uniforme et typé. Les codes sont stables.
 ERROR_CODES = {
     400: "BAD_REQUEST",
@@ -103,37 +105,6 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorDetail
-
-
-# #96 : réponses typées des nouveaux endpoints de supervision.
-class JobState(BaseModel):
-    id: int
-    asset: str
-    sid: int | None = None
-    profile: STTProfile
-    state: api_models.JobStatus
-    tries: int
-    due: float
-
-
-class JobListResponse(BaseModel):
-    items: list[JobState]
-    total: int
-    offset: int
-    limit: int
-
-
-class WorkerState(BaseModel):
-    worker: str
-    state: str
-    heartbeat: float | None = None
-    retry_count: int = 0
-    next_retry_at: float | None = None
-    last_error_code: str | None = None
-
-
-class WorkerListResponse(BaseModel):
-    items: list[WorkerState]
 
 
 def error_response(request: Request, status: int, message: str) -> JSONResponse:
@@ -234,298 +205,7 @@ async def missing(request, exc):
     return error_response(request, 404, "Ressource introuvable")
 
 
-@app.get(P + "/status")
-def status() -> api_models.DoctorResponse:
-    return doctor()
-
-
-@app.get(P + "/settings")
-def config() -> Settings:
-    with db() as d:
-        return settings(d)
-
-
-@app.get(P + "/devices")
-def devices() -> api_models.DeviceList:
-    return api_models.DeviceList(
-        sources=audio.sources(), volumes=list(archive.volumes())
-    )
-
-
-@app.put(P + "/settings")
-def configure(c: Settings) -> Settings:
-    with db(True) as d:
-        d.execute("update config set value=?", (c.model_dump_json(),))
-    return c
-
-
-# #93 : catalogue des modèles STT, installation explicite et activation.
-@app.get(P + "/models", response_model=list[model_catalog.ModelStatus])
-def list_models() -> list[model_catalog.ModelStatus]:
-    with db() as d:
-        return model_catalog.list_models(d)
-
-
-@app.post(
-    P + "/models/{profile}/install",
-    response_model=model_catalog.ModelInstallResponse,
-)
-def install_model(profile: str) -> model_catalog.ModelInstallResponse:
-    """#93 : installation sur action explicite, checksum vérifié, atomique.
-
-    Exécuté HORS transaction (téléchargement réseau + filesystem).
-    """
-    if profile not in model_catalog.CATALOG:
-        raise HTTPException(404)
-    if profile not in model_catalog.INSTALLABLE:
-        raise HTTPException(409, "Installation par téléchargement non disponible")
-    try:
-        return model_catalog.install_model(profile)
-    except model_catalog.ModelInstallError as exc:
-        raise HTTPException(409, str(exc)) from None
-
-
-@app.put(
-    P + "/models/{profile}/active",
-    response_model=model_catalog.ModelStatus,
-)
-def set_model_active(
-    profile: str, req: model_catalog.ProfileActiveRequest
-) -> model_catalog.ModelStatus:
-    """#93 : active/désactive un profil dans Settings.profiles (aucune installation)."""
-    if profile not in model_catalog.CATALOG:
-        raise HTTPException(404)
-    try:
-        with db(True) as d:
-            return model_catalog.set_profile_active(d, profile, req.active)
-    except model_catalog.ModelInstallError as exc:
-        raise HTTPException(409, str(exc)) from None
-
-
-class CaptureToggle(BaseModel):
-    enabled: StrictBool
-
-
-@app.put(P + "/capture/record")
-def set_record(t: CaptureToggle) -> bool:
-    with db(True) as d:
-        d.execute(
-            "update config set value=json_set(value,'$.record',?) where id=1",
-            (t.enabled,),
-        )
-    return t.enabled
-
-
-@app.put(P + "/capture/live")
-def set_live(t: CaptureToggle) -> bool:
-    with db(True) as d:
-        d.execute(
-            "update config set value=json_set(value,'$.live',?) where id=1",
-            (t.enabled,),
-        )
-    return t.enabled
-
-
-@app.get(P + "/sessions")
-def listing(q: str = "", offset: int = 0) -> list[api_models.SessionSummary]:
-    sql = "select id,title,rev,pin,active,created from sessions"
-    params = []
-    if q:
-        sql += " where id in (select rowid from search where search match ?)"
-        params.append('"' + q.replace('"', '""') + '"')
-    with db() as d:
-        items = rows(
-            d, sql + " order by id desc limit 100 offset ?", *params, max(offset, 0)
-        )
-        # #115 phase 1 : expose l'état ouvert/fermé de la cible d'acquisition.
-        from .core import current_target
-
-        target = current_target(d)
-        open_sid = target["sid"] if target else None
-        for item in items:
-            item["is_open"] = item["id"] == open_sid
-        return items
-
-
-@app.post(P + "/sessions")
-def new() -> int:
-    with db(True) as d:
-        return core.create(d)
-
-
-class MergeRequest(BaseModel):
-    source_sid: int
-
-
-class SplitRequest(BaseModel):
-    pos: int
-
-
-@app.post(P + "/sessions/{sid}/merge")
-def merge(sid: int, req: MergeRequest) -> int:
-    with db(True) as d:
-        try:
-            return core.merge(d, sid, req.source_sid)
-        except core.Conflict as e:
-            raise HTTPException(409, str(e)) from None
-        except KeyError:
-            raise HTTPException(404) from None
-
-
-@app.post(P + "/sessions/{sid}/split")
-def split(sid: int, req: SplitRequest) -> int:
-    with db(True) as d:
-        try:
-            return core.split(d, sid, req.pos)
-        except core.Conflict as e:
-            raise HTTPException(409, str(e)) from None
-        except KeyError:
-            raise HTTPException(404) from None
-
-
-@app.post(P + "/sessions/{sid}/continue")
-def continue_session(sid: int) -> int:
-    with db(True) as d:
-        try:
-            return core.continue_session(d, sid)
-        except core.Conflict as e:
-            raise HTTPException(409, str(e)) from None
-        except KeyError:
-            raise HTTPException(404) from None
-
-
-@app.post(P + "/import")
-def ingest(file: UploadFile) -> int:
-    if not (file.content_type or "").startswith("audio/"):
-        raise HTTPException(415)
-    try:
-        return audio.decode(file.file)
-    except audio.Oversized:
-        raise HTTPException(413) from None
-    except (ValueError, subprocess.SubprocessError):
-        raise HTTPException(422) from None
-
-
-@app.get(P + "/sessions/{sid}")
-def get(sid: int) -> api_models.Transcript:
-    with db() as d:
-        return core.transcript(d, sid)
-
-
-# #198 : decorations légères pour le rafraîchissement dynamique de la
-# coloration syntaxique sans recharger tout le transcript.
-@app.get(
-    P + "/sessions/{sid}/decorations",
-    response_model=list[api_models.Decoration],
-)
-def get_decorations(sid: int) -> list[api_models.Decoration]:
-    with db() as d:
-        core.session(d, sid)  # KeyError → 404 via handler
-        return [
-            api_models.Decoration(**dec) for dec in core.decorations(d, sid)
-        ]
-
-
-@app.get(P + "/sessions/{sid}/reconciliation", response_model=ReconciliationState)
-def reconciliation_state(sid: int) -> ReconciliationState:
-    with db() as d:
-        if not d.execute("select 1 from sessions where id=?", (sid,)).fetchone():
-            raise KeyError(sid)
-        return get_reconciliation_state(d, sid)
-
-
-# --- Pièces jointes ---
-
-ATTACHMENTS_KEY = "attachments"
-
-
-def _load_attachments() -> list[dict]:
-    with db() as d:
-        row = d.execute(
-            "select value from runtime where key=?", (ATTACHMENTS_KEY,)
-        ).fetchone()
-        return json.loads(row[0]) if row else []
-
-
-def _update_attachments(mutator):
-    """#152 : applique ``mutator(items) -> items`` dans UNE transaction
-    ``begin immediate``. La lecture et l'écriture sont sérialisées entre
-    writers concurrentes : aucune modification confirmée n'est perdue."""
-    with db(True) as d:
-        row = d.execute(
-            "select value from runtime where key=?", (ATTACHMENTS_KEY,)
-        ).fetchone()
-        items = json.loads(row[0]) if row else []
-        items = mutator(items)
-        d.execute(
-            "insert or replace into runtime values(?,?)",
-            (ATTACHMENTS_KEY, json.dumps(items)),
-        )
-        return items
-
-
-@app.post(P + "/attachments")
-async def upload_attachment(file: UploadFile) -> api_models.AttachmentSummary:
-    from . import attachments as att
-
-    content = await file.read()
-    try:
-        result = att.extract_attachment(file.filename or "attachment", content)
-    except att.TooLarge:
-        raise HTTPException(413, "Fichier trop volumineux") from None
-    except att.UnsupportedFormat:
-        raise HTTPException(415, "Format non supporté") from None
-    except att.Malformed:
-        raise HTTPException(422, "Fichier malformé") from None
-    except att.ExtractionError:
-        raise HTTPException(422, "Extraction impossible") from None
-    item = {
-        "id": result["sha256"][:16],
-        "filename": result["filename"],
-        "format": result["format"],
-        "sha256": result["sha256"],
-        "size": result["size"],
-        "text": result["text"],
-        "created_at": __import__("time").time(),
-    }
-    _update_attachments(lambda items: items + [item])
-    # Ne pas retourner le texte complet dans la réponse de liste
-    return api_models.AttachmentSummary(
-        **{k: v for k, v in item.items() if k != "text"}
-    )
-
-
-@app.get(P + "/attachments")
-def list_attachments() -> list[api_models.AttachmentSummary]:
-    items = _load_attachments()
-    return [
-        api_models.AttachmentSummary(
-            **{k: v for k, v in item.items() if k != "text"}
-        )
-        for item in items
-    ]
-
-
-@app.get(P + "/attachments/{aid}")
-def get_attachment(aid: str) -> api_models.AttachmentDetail:
-    for item in _load_attachments():
-        if item["id"] == aid:
-            return api_models.AttachmentDetail(**item)
-    raise KeyError
-
-
-@app.delete(P + "/attachments/{aid}")
-def delete_attachment(aid: str) -> bool:
-    def mutator(items: list[dict]) -> list[dict]:
-        new_items = [item for item in items if item["id"] != aid]
-        if len(new_items) == len(items):
-            raise KeyError(aid)
-        return new_items
-
-    _update_attachments(mutator)
-    return True
-
-
+# --- Locuteurs (#115, #235, #81) ---
 @app.post(P + "/sessions/{sid}/speakers")
 def speaker(sid: int, alias: str) -> int:
     with db(True) as d:
@@ -676,160 +356,6 @@ def reject_attribution(sid: int, key: str) -> bool:
         return True
 
 
-@app.get(P + "/sessions/{sid}/raw")
-def raw(sid: int) -> list[api_models.RawJob]:
-    with db() as d:
-        return rows(
-            d,
-            "select jobs.id,asset,profile,state,tries,due,result,events from jobs join assets on assets.id=asset"
-            " where sid=? and assets.id not like 'tech-%' order by jobs.id",  # #102 : pas les assets techniques
-            sid,
-        )
-
-
-@app.get(P + "/jobs")
-def list_jobs(
-    state: str = "", profile: str = "", offset: int = 0, limit: int = 100
-) -> JobListResponse:
-    """#96 : liste paginée et typée des jobs (filtres state/profile)."""
-    where, params = ["1=1"], []
-    if state:
-        where.append("jobs.state=?")
-        params.append(state)
-    if profile:
-        where.append("jobs.profile=?")
-        params.append(profile)
-    clause = " and ".join(where)
-    with db() as d:
-        total = d.execute(
-            f"select count(*) from jobs where {clause}", params
-        ).fetchone()[0]
-        items = rows(
-            d,
-            f"select jobs.id,asset,profile,state,tries,due,assets.sid from jobs"
-            f" left join assets on assets.id=asset where {clause}"
-            " order by jobs.id desc limit ? offset ?",
-            *params,
-            max(1, min(limit, 200)),
-            max(offset, 0),
-        )
-    return JobListResponse(
-        items=[JobState(**i) for i in items], total=total, offset=offset, limit=limit
-    )
-
-
-@app.get(P + "/jobs/{jid}")
-def get_job(jid: int) -> JobState:
-    """#96 : état typé d'un job."""
-    with db() as d:
-        row = d.execute(
-            "select jobs.id,asset,profile,state,tries,due,assets.sid from jobs"
-            " left join assets on assets.id=asset where jobs.id=?", (jid,)
-        ).fetchone()
-    if not row:
-        raise KeyError
-    return JobState(**dict(row))
-
-
-@app.get(P + "/workers")
-def list_workers() -> WorkerListResponse:
-    """#96 : état observable (heartbeat/retry) des workers."""
-    from . import workers
-
-    return WorkerListResponse(
-        items=[WorkerState(**w) for w in workers.list_workers()]
-    )
-
-
-@app.post(P + "/jobs/{jid}/{action}")
-def control_job(jid: int, action: Literal["cancel", "retry"]) -> str:
-    with db(True) as d:
-        try:
-            return core.control_job(d, jid, action)
-        except core.Conflict:
-            raise HTTPException(409, "État incompatible") from None
-
-
-class ReprocessRequest(BaseModel):
-    profile: STTProfile
-
-
-@app.post(P + "/assets/{aid}/reprocess")
-def reprocess(aid: str, req: ReprocessRequest) -> int:
-    from . import jobs
-    try:
-        return jobs.reprocess(aid, req.profile)
-    except KeyError:
-        raise HTTPException(404, "Asset introuvable") from None
-    except ValueError as e:
-        raise HTTPException(409, str(e)) from None
-
-
-@app.get(P + "/assets/{aid}/versions")
-def versions(aid: str, profile: str = "tiny") -> list[api_models.JobVersion]:
-    from . import jobs
-    return [
-        api_models.JobVersion(**row) for row in jobs.job_versions(aid, profile)
-    ]
-
-
-@app.get(P + "/assets/{aid}/compare")
-def compare(aid: str) -> api_models.EngineComparison:
-    from . import jobs
-    return api_models.EngineComparison(**jobs.compare_engines(aid))
-
-
-class SelectVersionRequest(BaseModel):
-    profile: str
-    text: str | None = None
-    force: bool = False
-
-
-@app.post(P + "/sessions/{sid}/assets/{aid}/select-version")
-def select_version(
-    sid: int, aid: str, req: SelectVersionRequest
-) -> api_models.SelectVersionResponse:
-    """#80 : choisit explicitement une version STT de manière réversible."""
-    with db(True) as d:
-        try:
-            return api_models.SelectVersionResponse(
-                **core.select_asset_version(d, sid, aid, req.profile, req.text, req.force)
-            )
-        except KeyError as e:
-            raise HTTPException(404, str(e)) from None
-        except ValueError as e:
-            raise HTTPException(409, str(e)) from None
-
-
-class RenameRequest(BaseModel):
-    title: str
-
-
-@app.put(P + "/sessions/{sid}/title")
-def rename_session(sid: int, req: RenameRequest) -> api_models.SessionTitleResponse:
-    """#115 : renommage manuel (titre seul, body/rev intacts)."""
-    with db(True) as d:
-        try:
-            title = core.rename(d, sid, req.title)
-        except ValueError as e:
-            raise HTTPException(422, str(e)) from None
-        return api_models.SessionTitleResponse(id=sid, title=title)
-
-
-@app.get(P + "/sessions/{sid}/title/suggest")
-def suggest_session_title(sid: int) -> api_models.SessionTitleSuggestResponse:
-    """#187 : proposition de titre locale (template), sans mutation ni appel
-    distant. Ne modifie jamais le titre confirmé."""
-    with db() as d:
-        try:
-            s = core.session(d, sid)
-        except KeyError:
-            raise HTTPException(404, "Session introuvable") from None
-        return api_models.SessionTitleSuggestResponse(
-            id=sid, title=core.suggest_title(s["body"] or "")
-        )
-
-
 # --- #94 phase 1 : glossaire local (table runtime, aucun changement de schéma) ---
 class GlossaryEntryRequest(BaseModel):
     term: str
@@ -915,170 +441,6 @@ def glossary_reject_suggestion(seq: int) -> bool:
         except KeyError:
             raise HTTPException(404, "Suggestion introuvable ou traitée") from None
         return True
-
-
-# --- #115 phase 1 : état ouvert/fermé de la cible d'acquisition ---
-@app.post(P + "/sessions/{sid}/open", response_model=api_models.SessionTargetResponse)
-def open_session_target(sid: int) -> api_models.SessionTargetResponse:
-    """Ouvre ``sid`` comme UNIQUE cible d'acquisition (ferme les autres)."""
-    with db(True) as d:
-        try:
-            target = core.open_target(d, sid)
-        except KeyError:
-            raise HTTPException(404) from None
-        return api_models.SessionTargetResponse(
-            sid=sid, is_open=True, rev=target["rev"], since=target["since"]
-        )
-
-
-@app.post(P + "/sessions/{sid}/close", response_model=api_models.SessionTargetResponse)
-def close_session_target(sid: int) -> api_models.SessionTargetResponse:
-    """Ferme ``sid`` si c'est la cible d'acquisition ouverte."""
-    with db(True) as d:
-        core.session(d, sid)  # KeyError → 404 via handler
-        core.close_target(d, sid)
-        return api_models.SessionTargetResponse(sid=sid, is_open=False)
-
-
-@app.get(P + "/target", response_model=api_models.SessionTargetResponse)
-def current_session_target() -> api_models.SessionTargetResponse:
-    """#115 : la cible d'acquisition actuellement ouverte (sid=null si aucune)."""
-    with db() as d:
-        target = core.current_target(d)
-        if target is None:
-            return api_models.SessionTargetResponse(sid=None, is_open=False)
-        return api_models.SessionTargetResponse(
-            sid=target["sid"], is_open=True, rev=target["rev"], since=target["since"]
-        )
-
-
-@app.put(P + "/sessions/{sid}/pin")
-def pin(sid: int, value: bool) -> bool:
-    with db(True) as d:
-        core.session(d, sid)
-        d.execute("update sessions set pin=? where id=?", (value, sid))
-    return value
-
-
-@app.get(
-    P + "/audio/{aid}",
-    response_class=FileResponse,
-    responses={
-        200: {
-            "content": {
-                "audio/wav": {"schema": {"type": "string", "format": "binary"}}
-            }
-        }
-    },
-)
-def preview(aid: str) -> FileResponse:
-    with db() as d:
-        if settings(d).record:
-            raise HTTPException(409, "Suspendre la capture pour écouter")
-        a = d.execute("select * from assets where id=?", (aid,)).fetchone()
-        if not a:
-            raise KeyError
-    path = archive.location(a)
-    if not path.is_file() or path.is_symlink():
-        raise KeyError
-    return FileResponse(path, media_type="audio/wav")
-
-
-@app.post(P + "/sessions/{sid}/operations")
-def edit(sid: int, e: core.Edit) -> int:
-    try:
-        with db(True) as d:
-            return core.change(d, sid, e)
-    except core.Conflict:
-        raise HTTPException(409, "Révision concurrente") from None
-
-
-def changes(sid, after) -> list[api_models.OperationEvent]:
-    with db() as d:
-        return [
-            api_models.OperationEvent(**row)
-            for row in rows(
-                d,
-                "select rev,origin,payload from ops where sid=? and rev>? order by rev limit 128",
-                sid,
-                after,
-            )
-        ]
-
-
-@app.get(
-    P + "/sessions/{sid}/events",
-    response_class=StreamingResponse,
-    responses={
-        200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}
-    },
-)
-async def events(sid: int, request: Request, after: int = 0) -> StreamingResponse:
-    async def feed(cursor):
-        while True:
-            for op in await asyncio.to_thread(changes, sid, cursor):
-                cursor = op.rev
-                yield f"id: {cursor}\ndata: {json.dumps(op.model_dump(mode='json'))}\n\n"
-            yield ": ping\n\n"
-            await asyncio.sleep(0.5)
-
-    return StreamingResponse(
-        feed(int(request.headers.get("last-event-id", after))),
-        media_type="text/event-stream",
-    )
-
-
-@app.post(P + "/provider-key")
-async def key(request: Request) -> bool:
-    data = await request.body()
-    if len(data) > 4096 or not data.isascii() or b"\n" in data:
-        raise HTTPException(422)
-    with db() as d:
-        c = settings(d)
-    if not c.provider:
-        raise HTTPException(409)
-    archive.publish(providers.credentials(c.provider), data)
-    return True
-
-
-@app.get(P + "/sessions/{sid}/documents")
-def documents(sid: int) -> list[api_models.DocumentVersion]:
-    with db() as d:
-        return rows(
-            d, "select * from documents where sid=? order by rev desc limit 50", sid
-        )
-
-
-# --- #31 : génération d'un document depuis un template validé ---
-@app.post(
-    P + "/sessions/{sid}/documents/generate",
-    response_model=analysis_mod.GeneratedDocument,
-)
-def generate_session_document(
-    sid: int, req: analysis_mod.DocumentGenerateRequest
-) -> analysis_mod.GeneratedDocument:
-    """Génère un document traçable depuis un template validé et un provider
-    consenti. Le transcript canonique n'est jamais modifié."""
-    with db(True) as d:
-        try:
-            return analysis_mod.generate_document(d, sid, req)
-        except KeyError:
-            raise HTTPException(404) from None
-        except ValueError as e:
-            raise HTTPException(409, str(e)) from None
-
-
-@app.post(P + "/sessions/{sid}/stt/{aid}")
-def external(sid: int, aid: str) -> bool:
-    with db(True) as d:
-        if not settings(d).allow_stt:
-            raise HTTPException(403)
-        if not d.execute(
-            "select 1 from assets where sid=? and id=?", (sid, aid)
-        ).fetchone():
-            raise KeyError
-        providers.enqueue(d, sid, aid)
-    return True
 
 
 # --- #138 : socle d'analyse à la demande par LLM (patterns versionnés) ---
@@ -1253,63 +615,6 @@ def analysis_run_status(
 def cancel_analysis_run(pattern_id: str, sid: int) -> bool:
     with db(True) as d:
         return analysis_mod.cancel_analysis(d, pattern_id, sid)
-
-
-# --- #180 phase 1 : file orchestrée de pipeline (socle) ---
-@app.post(
-    P + "/sessions/{sid}/pipeline",
-    response_model=list[pipeline_mod.PipelineStepState],
-)
-def define_session_pipeline(
-    sid: int, req: pipeline_mod.PipelineDefineRequest
-) -> list[pipeline_mod.PipelineStepState]:
-    """Snapshotte la définition du pipeline (étapes + dépendances) et
-    enfile les étapes sans dépendances. Refuse de remplacer un pipeline
-    actif (409)."""
-    with db(True) as d:
-        try:
-            pipeline_mod.define_pipeline(d, sid, req.steps)
-        except KeyError:
-            raise HTTPException(404) from None
-        except ValueError as e:
-            raise HTTPException(409, str(e)) from None
-        pipeline_mod.enqueue_ready(d, sid)
-        return pipeline_mod.pipeline_status(d, sid)
-
-
-@app.get(
-    P + "/sessions/{sid}/pipeline",
-    response_model=list[pipeline_mod.PipelineStepState],
-)
-def get_session_pipeline(sid: int) -> list[pipeline_mod.PipelineStepState]:
-    with db() as d:
-        if not d.execute("select 1 from sessions where id=?", (sid,)).fetchone():
-            raise HTTPException(404)
-        return pipeline_mod.pipeline_status(d, sid)
-
-
-@app.post(
-    P + "/sessions/{sid}/pipeline/{step_key}/cancel",
-    response_model=pipeline_mod.PipelineStepState,
-)
-def cancel_pipeline_step(sid: int, step_key: str) -> pipeline_mod.PipelineStepState:
-    with db(True) as d:
-        if not pipeline_mod.cancel_step(d, sid, step_key):
-            raise HTTPException(409, "Étape absente ou déjà terminée")
-        states = {s.key: s for s in pipeline_mod.pipeline_status(d, sid)}
-        return states[step_key]
-
-
-@app.post(
-    P + "/sessions/{sid}/pipeline/{step_key}/retry",
-    response_model=pipeline_mod.PipelineStepState,
-)
-def retry_pipeline_step(sid: int, step_key: str) -> pipeline_mod.PipelineStepState:
-    with db(True) as d:
-        if not pipeline_mod.retry_step(d, sid, step_key):
-            raise HTTPException(409, "Étape absente ou encore active")
-        states = {s.key: s for s in pipeline_mod.pipeline_status(d, sid)}
-        return states[step_key]
 
 
 # #96 : documente les réponses d'erreur typées dans le contrat OpenAPI.
