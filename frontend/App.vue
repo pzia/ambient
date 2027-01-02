@@ -15,6 +15,7 @@ import LegendPanel from "./components/LegendPanel.vue";
 import SpeakersPanel from "./components/SpeakersPanel.vue";
 import DiagnosticsPanel from "./components/DiagnosticsPanel.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
+import SttVersions from "./components/SttVersions.vue";
 import ClipVersionsPanel from "./components/ClipVersionsPanel.vue";
 import SettingsDrawer from "./components/SettingsDrawer.vue";
 const secret = ref(""),
@@ -176,6 +177,15 @@ function rebasePosition(pos: number, before: string, op: Edit) {
 }
 function key() {
   return "draft-" + doc.value.id;
+}
+function canApplyVersion() {
+  return (
+    !!view &&
+    !pending &&
+    !inFlight &&
+    !blocked &&
+    view.state.doc.toString() === shadow
+  );
 }
 function saved() {
   if (inFlight) {
@@ -1681,6 +1691,19 @@ onUnmounted(() => {
           "
           @control-job="controlJob"
         />
+        <SttVersions
+          v-if="clip && cfg"
+          :key="doc.id + ':' + clip.id"
+          :client="client"
+          :sid="doc.id"
+          :aid="clip.id"
+          :jobs="versions"
+          :enabled="cfg.profiles"
+          :purged="!!clip.purged"
+          :labels="jobLabels"
+          :can-apply="canApplyVersion"
+          @changed="details"
+        />
       </div>
     </section>
     <SettingsDrawer
@@ -2176,7 +2199,7 @@ section {
 }
 .versions {
   overflow: auto;
-  max-height: 160px;
+  max-height: min(40vh, 360px);
   padding: 8px;
 }
 p,

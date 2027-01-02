@@ -1770,3 +1770,87 @@ test("empreintes vocales : consentement et effacement (#81)", async () => {
   await expect(page.getByText(/embedding\(s\) effacé/)).toBeVisible();
   await browser.close();
 });
+
+test("versions STT : comparer, choisir, restaurer et protéger la correction", async () => {
+  test.setTimeout(60000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  try {
+    const page = await browser.newPage();
+    const url = "http://127.0.0.1:8765";
+    const headers = { Authorization: "Bearer " + process.env.TEST_TOKEN };
+    const sid = Number(
+      execFileSync(
+        ".venv/bin/python",
+        [
+          "-c",
+          `
+from ambient import store,core,audio
+with store.db(True) as d:
+ sid=core.create(d,"Comparaison STT")
+aid="d"*32
+audio.save(bytes(32000),"synthetic",0,sid=sid,aid=aid)
+with store.db(True) as d:
+ d.execute("delete from jobs where asset=?", (aid,))
+ for profile,text in [("tiny","Texte initial"),("nano","Texte alternatif")]:
+  d.execute("insert into jobs(asset,profile,state,result) values(?,?,'completed',?)",(aid,profile,text))
+ core.reconcile(d,sid,aid,"tiny","Texte initial")
+print(sid)
+`,
+        ],
+        { cwd: ".." },
+      )
+        .toString()
+        .trim(),
+    );
+    const settings = await (
+      await page.request.get(url + "/api/v1/settings", { headers })
+    ).json();
+    await page.request.put(url + "/api/v1/settings", {
+      headers,
+      data: { ...settings, profiles: ["tiny", "nano"] },
+    });
+    await page.goto(url + "/#" + process.env.TEST_TOKEN);
+    await page
+      .getByRole("button", { name: "Afficher l’audio et les versions" })
+      .click();
+    const click = async (name: string) =>
+      page.getByRole("button", { name, exact: true }).click();
+    await click("Comparer et retraiter");
+    const editor = page.locator(".cm-content");
+    await expect(
+      page.getByRole("article", { name: "Profil nano" }),
+    ).toContainText("Texte alternatif");
+    await click("Choisir nano");
+    await expect(editor).toHaveText("Texte alternatif");
+    await click("Choisir tiny");
+    await expect(editor).toHaveText("Texte initial");
+    await click("Retraiter nano");
+    await expect(
+      page.getByText("Retraitement demandé pour nano."),
+    ).toBeVisible();
+    await click("Historique nano");
+    await page.getByRole("button", { name: /Restaurer nano/ }).click();
+    await expect(editor).toHaveText("Texte alternatif");
+    const path = url + "/api/v1/sessions/" + sid;
+    const current = await (await page.request.get(path, { headers })).json();
+    const edited = await page.request.post(path + "/operations", {
+      headers,
+      data: {
+        oid: "human-239",
+        base: current.rev,
+        pos: 0,
+        before: "Texte alternatif",
+        insert: "Correction manuelle",
+      },
+    });
+    expect(edited.ok()).toBeTruthy();
+    await expect(editor).toHaveText("Correction manuelle");
+    await click("Choisir tiny");
+    await expect(page.getByText(/Correction humaine protégée/)).toBeVisible();
+    await expect(editor).toHaveText("Correction manuelle");
+  } finally {
+    await browser.close();
+  }
+});
