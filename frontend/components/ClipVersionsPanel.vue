@@ -20,12 +20,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div
-    v-if="clip"
-    class="player"
-    role="group"
-    aria-label="Écoute des extraits"
-  >
+  <div v-if="clip" class="player" role="group" aria-label="Écoute des extraits">
     <button
       :disabled="clipIndex === 0"
       aria-label="Extrait précédent"

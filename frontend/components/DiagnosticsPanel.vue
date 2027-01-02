@@ -51,11 +51,7 @@ const emit = defineEmits<{
         Fermer
       </button>
     </div>
-    <div
-      :id="`diagnostic-${section}`"
-      class="diagnostic-target"
-      tabindex="-1"
-    >
+    <div :id="`diagnostic-${section}`" class="diagnostic-target" tabindex="-1">
       <template v-if="section === 'connectivity'">
         <p>API : {{ apiConnected ? "connectée" : "indisponible" }}</p>
         <p>

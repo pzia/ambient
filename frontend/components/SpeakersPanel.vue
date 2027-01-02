@@ -60,11 +60,7 @@ defineExpose({ toggle });
       </li>
     </ul>
     <div v-if="speakerConflicts.length" class="speakers-conflicts">
-      <p
-        v-for="(c, i) in speakerConflicts"
-        :key="i"
-        class="speakers-conflict"
-      >
+      <p v-for="(c, i) in speakerConflicts" :key="i" class="speakers-conflict">
         <template v-if="c.type === 'multiple_profiles'">
           @{{ c.alias }} assigné à plusieurs profils (
           {{ c.assets.join(", ") }}).

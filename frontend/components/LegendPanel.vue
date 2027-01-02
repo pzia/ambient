@@ -23,7 +23,11 @@ const emit = defineEmits<{
   >
     <div class="legend-header">
       <b>Légende</b>
-      <button type="button" aria-label="Fermer la légende" @click="emit('close')">
+      <button
+        type="button"
+        aria-label="Fermer la légende"
+        @click="emit('close')"
+      >
         Fermer
       </button>
     </div>

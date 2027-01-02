@@ -16,6 +16,7 @@ import SpeakersPanel from "./components/SpeakersPanel.vue";
 import DiagnosticsPanel from "./components/DiagnosticsPanel.vue";
 import SessionSidebar from "./components/SessionSidebar.vue";
 import ClipVersionsPanel from "./components/ClipVersionsPanel.vue";
+import SettingsDrawer from "./components/SettingsDrawer.vue";
 const secret = ref(""),
   documents = ref<any[]>([]);
 const baseUrl = "/api/v1";
@@ -1435,11 +1436,7 @@ onUnmounted(() => {
     @copy="copyDiagnostic"
     @close="closeDiagnostic"
   />
-  <LegendPanel
-    :open="legendOpen"
-    :entries="legendKinds"
-    @close="closeLegend"
-  />
+  <LegendPanel :open="legendOpen" :entries="legendKinds" @close="closeLegend" />
   <div role="status" aria-live="polite" aria-atomic="true">{{ message }}</div>
   <main>
     <SessionSidebar
@@ -1640,371 +1637,35 @@ onUnmounted(() => {
         />
       </div>
     </section>
-    <aside v-if="panel && devices" class="settings" aria-label="Réglages">
-      <button
-        :aria-expanded="advanced"
-        aria-controls="advanced-options"
-        @click="advanced = !advanced"
-      >
-        {{ advanced ? "← Réglages rapides" : "Paramètres avancés" }}
-      </button>
-      <div v-show="!advanced" class="options">
-        <label
-          ><input
-            type="checkbox"
-            v-model="cfg.live"
-            @change="toggle"
-          />Transcription en direct</label
-        >
-        <h3>Sources</h3>
-        <label v-for="s in devices.sources"
-          ><input type="checkbox" v-model="cfg.sources" :value="s" />{{
-            s
-          }}</label
-        >
-        <p v-if="!devices.sources.length">Aucune source PipeWire</p>
-        <h3>Modèles CPU</h3>
-        <label v-for="p in ['tiny', 'nano', '2b']"
-          ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{
-            p === "nano" ? "Cohere Nano" : p
-          }}
-          · {{ health?.models[p] ? "détecté" : "indisponible" }}</label
-        >
-        <template v-if="cfg.profiles.includes('nano')">
-          <label
-            >Transcription Nano
-            <select v-model="cfg.nano_mode">
-              <option value="verbatim">Mot à mot</option>
-              <option value="clean">Nettoyée</option>
-            </select>
-          </label>
-          <small
-            >Le mode nettoyé réduit les hésitations et les répétitions. Nano
-            traite les extraits sur secteur.</small
-          >
-        </template>
-        <h3>Catalogue des modèles</h3>
-        <p v-if="modelsError" role="alert" class="badge alert">
-          {{ modelsError }}
-        </p>
-        <div v-for="m in modelsCatalog" :key="m.profile" class="model-row">
-          <b>{{ m.label }}</b>
-          <small>{{ m.licence }} · {{ m.role }}</small>
-          <small v-if="m.note">{{ m.note }}</small>
-          <span>{{
-            m.installed && m.verified
-              ? "installé · checksum vérifié"
-              : m.installable
-                ? "non installé"
-                : "installation CLI"
-          }}</span>
-          <button
-            v-if="m.installable && !m.installed"
-            :disabled="installing === m.profile"
-            @click="installModel(m.profile)"
-          >
-            {{ installing === m.profile ? "Installation…" : "Installer" }}
-          </button>
-          <button
-            v-if="m.installed && m.verified"
-            @click="toggleModelActive(m.profile, !m.active)"
-          >
-            {{ m.active ? "Désactiver" : "Activer" }}
-          </button>
-        </div>
-        <h3>Glossaire</h3>
-        <p>
-          <small
-            >Termes et corrections locaux, soumis à validation humaine. Aucune
-            modification automatique du document.</small
-          >
-        </p>
-        <label>
-          <input type="checkbox" v-model="cfg.tiny_glossary" />
-          Favoriser les termes validés dans TinyASR
-        </label>
-        <p>
-          <small
-            >À partir du prochain extrait, avec un moteur TinyASR reconstruit
-            pour le glossaire. Jusqu’à 32 termes récents, en local.</small
-          >
-        </p>
-        <p v-if="glossaryError" role="alert" class="badge alert">
-          {{ glossaryError }}
-        </p>
-        <div
-          v-for="e in glossaryEntries"
-          :key="e.id"
-          class="model-row glossary-row"
-        >
-          <template v-if="editingGlossaryId === e.id">
-            <input
-              v-model="editGlossaryTerm"
-              aria-label="Terme en cours d’édition"
-            />
-            <input
-              v-model="editGlossaryReplacement"
-              aria-label="Correction en cours d’édition"
-              placeholder="Correction"
-            />
-            <button @click="saveGlossaryEdit(e.id)">Enregistrer</button>
-            <button @click="editingGlossaryId = null">Annuler</button>
-          </template>
-          <template v-else>
-            <b>{{ e.term }}</b>
-            <small v-if="e.replacement">→ {{ e.replacement }}</small>
-            <button @click="startGlossaryEdit(e)">Modifier</button>
-            <button
-              :aria-label="`Supprimer le terme ${e.term}`"
-              @click="removeGlossaryEntry(e.id)"
-            >
-              Supprimer
-            </button>
-          </template>
-        </div>
-        <form class="glossary-add" @submit.prevent="addGlossaryEntry">
-          <input
-            v-model="newGlossaryTerm"
-            placeholder="Terme"
-            aria-label="Nouveau terme du glossaire"
-          />
-          <input
-            v-model="newGlossaryReplacement"
-            placeholder="Correction (optionnel)"
-            aria-label="Correction du nouveau terme"
-          />
-          <button type="submit">Ajouter</button>
-        </form>
-        <p>
-          <b>Suggestions de corrections</b>
-          <small> · Observations locales conservées au plus 30 jours</small>
-        </p>
-        <p v-if="!glossarySuggestions.length">
-          <small>Aucune suggestion en attente.</small>
-        </p>
-        <div
-          v-for="s in glossarySuggestions"
-          :key="s.seq"
-          class="model-row glossary-suggestion"
-        >
-          <b>{{ s.term }}</b>
-          <small
-            >→ {{ s.replacement }} · {{ s.occurrences }} correction{{
-              s.occurrences > 1 ? "s" : ""
-            }}
-            dans {{ s.sessions }} session{{ s.sessions > 1 ? "s" : "" }}</small
-          >
-          <button @click="acceptSuggestion(s.seq)">Accepter</button>
-          <button
-            :aria-label="`Rejeter la suggestion ${s.term}`"
-            @click="rejectSuggestion(s.seq)"
-          >
-            Rejeter
-          </button>
-        </div>
-      </div>
-      <div id="advanced-options" class="options" v-show="advanced">
-        <h3>Diagnostic</h3>
-        <template v-if="health">
-          <div v-if="health.latency_ms">
-            <b>Latence moteur hors affichage</b>
-            <p
-              v-for="(label, key) in {
-                first_partial: 'Premier texte',
-                tiny_final: 'Texte final',
-              }"
-              :key="key"
-            >
-              {{ label }} · {{ health.latency_ms[key].count }} mesures
-              <template v-if="health.latency_ms[key].count"
-                ><br />Dernière {{ health.latency_ms[key].last }} ms · p95
-                {{ health.latency_ms[key].p95 }} ms</template
-              >
-            </p>
-          </div>
-          <p>
-            {{ health.streams }} flux actifs ·
-            {{ health.pending_clips }} extraits à récupérer
-          </p>
-          <p>Tiny sans texte final · {{ health.tiny_empty ?? "—" }}</p>
-          <p>
-            {{ health.mounted ? "Stockage accessible" : "Volume déconnecté" }} ·
-            {{ health.space ? "Espace disponible" : "Espace insuffisant" }}
-          </p>
-          <details>
-            <summary>Diagnostic technique</summary>
-            <pre>{{ JSON.stringify(health, null, 2) }}</pre>
-          </details>
-        </template>
-        <p v-else>Service indisponible</p>
-        <h3>Performances</h3>
-        <label
-          >Threads
-          <input type="number" v-model.number="cfg.threads" min="1" max="6"
-        /></label>
-        <label
-          >Inactivité GNOME avant Nano et 2B (secondes)
-          <input
-            type="number"
-            min="0"
-            max="3600"
-            v-model.number="cfg.idle_seconds"
-        /></label>
-        <small
-          >0 désactive le contrôle d’inactivité. La protection sur batterie
-          reste active.</small
-        >
-        <p v-if="health?.heavy_admission === 'IDLE_UNAVAILABLE'">
-          Compteur GNOME indisponible. Traitements lourds en attente.
-        </p>
-        <h3>Archives</h3>
-        <label
-          >Volume de stockage
-          <select v-model="cfg.volume" aria-label="Volume de stockage">
-            <option value="">Disque local</option>
-            <option v-for="v in devices.volumes">{{ v }}</option>
-          </select>
-        </label>
-        <label
-          >Jours <input type="number" v-model.number="cfg.days" min="1"
-        /></label>
-        <h3>Fournisseur facultatif</h3>
-        <label
-          >URL du provider
-          <input
-            placeholder="URL HTTPS"
-            aria-label="URL du provider"
-            v-model="cfg.provider"
-            @input="cfg.allow_summary = cfg.allow_stt = false"
-          />
-        </label>
-        <label
-          >Modèle de résumé
-          <input
-            placeholder="Modèle de résumé"
-            aria-label="Modèle de résumé"
-            v-model="cfg.summary_model"
-          />
-        </label>
-        <label
-          ><input type="checkbox" v-model="cfg.allow_summary" />Envoyer
-          automatiquement les textes des sessions closes, historique compris,
-          pour résumé</label
-        >
-        <label
-          >Modèle audio
-          <input
-            placeholder="Modèle audio"
-            aria-label="Modèle audio STT"
-            v-model="cfg.stt_model"
-          />
-        </label>
-        <label
-          ><input type="checkbox" v-model="cfg.allow_stt" />Autoriser l’envoi
-          manuel de pistes audio</label
-        >
-        <label
-          >Clé du provider
-          <input
-            type="password"
-            placeholder="Clé du fournisseur"
-            aria-label="Clé du provider"
-            v-model="secret"
-          />
-        </label>
-        <h3>Providers nommés</h3>
-        <p>
-          <small
-            >Registre de providers distants (#20). Chaque usage distant exige un
-            consentement explicite, désactivé par défaut. Les clés API restent
-            stockées séparément.</small
-          >
-        </p>
-        <div
-          v-for="(p, index) in cfg.providers"
-          :key="index"
-          class="provider-entry"
-        >
-          <input
-            v-model="p.name"
-            placeholder="Nom du provider"
-            :aria-label="`Nom du provider ${index}`"
-          />
-          <label><input type="checkbox" v-model="p.enabled" />Activé</label>
-          <input
-            v-model="p.url"
-            placeholder="URL HTTPS"
-            :aria-label="`URL du provider ${p.name || index}`"
-          />
-          <input
-            v-model="p.summary_model"
-            placeholder="Modèle résumé"
-            :aria-label="`Modèle résumé de ${p.name || index}`"
-          />
-          <input
-            v-model="p.stt_model"
-            placeholder="Modèle audio"
-            :aria-label="`Modèle audio de ${p.name || index}`"
-          />
-          <label
-            >Quota/jour
-            <input
-              v-model.number="p.quota_per_day"
-              type="number"
-              min="0"
-              :aria-label="`Quota journalier de ${p.name || index}`"
-          /></label>
-          <button
-            @click="cfg.providers.splice(index, 1)"
-            :aria-label="`Supprimer le provider ${p.name || index}`"
-          >
-            ✕
-          </button>
-        </div>
-        <button
-          @click="
-            cfg.providers.push({
-              name: '',
-              url: '',
-              summary_model: '',
-              stt_model: '',
-              enabled: true,
-              quota_per_day: 0,
-            })
-          "
-        >
-          + Ajouter un provider
-        </button>
-        <h4>Affectation par usage</h4>
-        <label
-          >Résumé :
-          <select v-model="cfg.usage_provider.summary">
-            <option value="">(ancien provider unique)</option>
-            <option v-for="p in cfg.providers" :value="p.name">
-              {{ p.name }}
-            </option>
-          </select>
-        </label>
-        <label
-          >STT distant :
-          <select v-model="cfg.usage_provider.stt">
-            <option value="">(ancien provider unique)</option>
-            <option v-for="p in cfg.providers" :value="p.name">
-              {{ p.name }}
-            </option>
-          </select>
-        </label>
-        <label
-          ><input type="checkbox" v-model="cfg.allow_documents" />Autoriser la
-          génération de documents distants</label
-        >
-        <label
-          ><input type="checkbox" v-model="cfg.allow_diagnostic" />Autoriser
-          l’envoi de diagnostics distants</label
-        >
-      </div>
-      <button class="primary" @click="configure">Appliquer</button>
-    </aside>
+    <SettingsDrawer
+      :visible="panel"
+      :devices="devices"
+      :cfg="cfg"
+      :health="health"
+      v-model:advanced="advanced"
+      v-model:secret="secret"
+      :models-catalog="modelsCatalog"
+      :models-error="modelsError"
+      :installing="installing"
+      :glossary-entries="glossaryEntries"
+      :glossary-error="glossaryError"
+      :glossary-suggestions="glossarySuggestions"
+      v-model:editing-glossary-id="editingGlossaryId"
+      v-model:edit-glossary-term="editGlossaryTerm"
+      v-model:edit-glossary-replacement="editGlossaryReplacement"
+      v-model:new-glossary-term="newGlossaryTerm"
+      v-model:new-glossary-replacement="newGlossaryReplacement"
+      @toggle="toggle"
+      @configure="configure"
+      @install-model="installModel"
+      @toggle-model-active="toggleModelActive"
+      @add-glossary-entry="addGlossaryEntry"
+      @start-glossary-edit="startGlossaryEdit"
+      @save-glossary-edit="saveGlossaryEdit"
+      @remove-glossary-entry="removeGlossaryEntry"
+      @accept-suggestion="acceptSuggestion"
+      @reject-suggestion="rejectSuggestion"
+    />
   </main>
 </template>
 <style>
