@@ -74,6 +74,18 @@ class GlossarySuggestionsResponse(ResponseModel):
     suggestions: list[GlossarySuggestionResponse]
 
 
+class SpeakerAliasResponse(ResponseModel):
+    """#235 : alias générique proposé pour l'attribution au passage."""
+
+    alias: str
+
+
+class SpeakerDetachResponse(ResponseModel):
+    """#235 : résultat d'une désolidarisation de passage."""
+
+    removed: int
+
+
 class SessionTargetResponse(ResponseModel):
     """#115 phase 1 : état de la cible d'acquisition d'une session."""
 

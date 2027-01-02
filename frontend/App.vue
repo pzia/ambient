@@ -1157,6 +1157,65 @@ function reassignFromEvent(asset: string, event: Event) {
   reassignAsset(asset, input.value);
   input.value = "";
 }
+// #235 : attribution des locuteurs au niveau du passage de texte.
+// L'insertion d'un alias `@speakerN:` en début de ligne du curseur passe par
+// l'édition normale du transcript (sauvegarde et provenance existantes).
+async function assignSpeakerAtCursor() {
+  if (!view || !doc.value) return;
+  try {
+    const r: any = await request(
+      "/sessions/" + doc.value.id + "/speakers/next-alias",
+    );
+    const alias: string = r.alias;
+    const line = view.state.doc.lineAt(view.state.selection.main.head);
+    const existing = view.state.doc.sliceString(line.from, line.to);
+    if (/^@[^:\n]+:/.test(existing)) {
+      message.value = "Ce passage a déjà un locuteur";
+      return;
+    }
+    view.dispatch({ changes: { from: line.from, insert: `@${alias}: ` } });
+    message.value = `Alias @${alias} inséré — renomme-le si besoin`;
+    await reloadDocIfIdle();
+  } catch {
+    message.value = "Attribution impossible";
+  }
+}
+// #235 : recharge le document une fois l'édition synchronisée (délai borné),
+// pour que les alias @ insérés apparaissent dans le panneau Locuteurs sans
+// rechargement manuel. N'écrase jamais une édition encore en cours.
+async function reloadDocIfIdle() {
+  if (!view || !doc.value) return;
+  for (let i = 0; i < 100; i++) {
+    if (!busy && !inFlight && view.state.doc.toString() === shadow) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (busy || inFlight || view.state.doc.toString() !== shadow) return;
+  const s = await request("/sessions/" + doc.value.id);
+  shadow = s.body;
+  rev = s.rev;
+  doc.value = s;
+  await details();
+}
+// #235 : désolidarisation — retire le label `@alias:` du texte de la session
+// (édition tracée côté backend), puis resynchronise l'éditeur et le panneau.
+async function detachSpeaker(alias: string) {
+  if (!doc.value) return;
+  try {
+    await request(
+      "/sessions/" + doc.value.id + "/speakers/" + encodeURIComponent(alias),
+      "DELETE",
+    );
+    const s = await request("/sessions/" + doc.value.id);
+    shadow = s.body;
+    rev = s.rev;
+    doc.value = s;
+    dispatchTo(shadow);
+    await details();
+    message.value = `Attribution @${alias} retirée du texte`;
+  } catch {
+    message.value = "Désolidarisation impossible";
+  }
+}
 const speakersEl = ref<HTMLDetailsElement | null>(null); // #197 : panneau locuteurs piloté depuis la barre
 function toggleSpeakers() {
   const el = speakersEl.value;
@@ -1735,6 +1794,14 @@ onUnmounted(() => {
           👥
         </button>
         <button
+          v-if="doc"
+          aria-label="Attribuer un locuteur au passage"
+          title="Insérer un alias @speaker au passage (ligne du curseur)"
+          @click="assignSpeakerAtCursor"
+        >
+          @+
+        </button>
+        <button
           class="legend-button"
           aria-label="Afficher la légende"
           title="Légende"
@@ -1805,6 +1872,12 @@ onUnmounted(() => {
                 @click="confirmSpeaker(s.alias)"
               >
                 Confirmer
+              </button>
+              <button
+                :aria-label="`Retirer l’attribution @${s.alias} du texte`"
+                @click="detachSpeaker(s.alias)"
+              >
+                Retirer du texte
               </button>
             </li>
           </ul>
