@@ -302,51 +302,80 @@ Un grand nombre de segments de huit secondes indique des coupures à la durée l
 
 ## Benchmark reproductible multi-profils (#200)
 
+Avec FFmpeg et les moteurs installés, lancer `ambient bench`. Cette commande
+télécharge le petit corpus synthétique public `fr-en` dans un dossier
+temporaire et mesure les profils sélectionnés dans les réglages. Sans base
+existante, le profil par défaut est Tiny. La commande affiche le dossier des
+rapports sur stderr et le résumé JSON sur stdout. Utiliser un dossier de
+sortie distinct par campagne pour conserver les rapports précédents.
+
 ```bash
-# fixtures synthétiques intégrées, moteurs simulés étiquetés (CI/tests)
-ambient bench --simulated --profiles tiny,nano --output ./bench-results
-
-# exécution réelle avec les modèles installés (isolation complète)
-ambient bench --profiles tiny,nano --output ./bench-results
-
-# corpus externe avec manifeste versionné (SHA-256 vérifiés)
-ambient bench --corpus /chemin/du/corpus --output ./bench-results
+ambient bench --list-sources
+ambient bench --source fr-en --profiles tiny,nano --output ./bench-fr-en
+ambient bench --source fr-vits-nc --profiles tiny,nano --output ./bench-fr-nc
+ambient bench --source fixtures --profiles tiny --output ./bench-hors-ligne
+ambient bench --simulated --profiles tiny,nano --output ./bench-ci
 ```
 
-- L'exécution est isolée : base SQLite, configuration, capture, spool et jobs
-  réels ne sont ni modifiés ni mélangés au benchmark ; l'environnement du
-  processus est restauré à la sortie.
-- Aucun téléchargement implicite des modèles. Les profils absents, invalides
-  ou bloqués sont marqués `blocked`, distincts des échecs (`failed`) et des
-  profils non exécutés (`not_run`).
-- `--simulated` utilise des moteurs simulés **étiquetés** (`simulated: true`
-  dans les exports) pour la CI : aucune mesure réelle n'est prétendue.
-- Exports : `bench.json` (mesures brutes pour les analyses appariées de #185)
-  et `rapport.md` (WER/CER, RTF, latences p95, segments vides sur parole),
-  sans chemins absolus ni contenus audio/transcrits.
-- Limites : un corpus synthétique ne démontre ni la qualité sur parole
-  humaine ni la tenue en endurance (#89/#32). Le téléchargement d'un corpus
-  synthétique externe et les mesures multi-modèles réelles restent à exécuter
-  sur le poste cible avec les modèles installés.
+### Sources publiques vérifiées le 2 janvier 2027
 
-### Corpus public de référence pour `--corpus-url` (#200 phase 2)
+| Option | Provenance et licence | Sélection |
+| --- | --- | --- |
+| `--source fr-en` (par défaut) | [Atufa, codeswitch-fr-en-kyutai-stt](https://huggingface.co/datasets/Atufa/codeswitch-fr-en-kyutai-stt/tree/62c58248585038f930e6abea5dbbc7fcaf167b29), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 8 extraits Edge TTS, 208,248 s. Les voix humaines VoxPopuli 01 et 03 sont exclues. Références automatiques corrigées, champ `text` de `train_metadata.jsonl`. |
+| `--source fr-vits-nc` | [nprak26, Synthetic Multilingual Speech ASR](https://huggingface.co/datasets/nprak26/synthetic-multilingual-speech-asr/tree/1452d40b8bc51508307201d43185dcf4886bef2e/fr), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), **usage non commercial uniquement** | 5 phrases françaises VITS, 17,292 s. Seuls les WAV 0 à 4 ont une référence `ref_text` dans `fr/manifest.jsonl`. |
+| `--source fixtures` | Génération locale Ambient, CC0 | Silence et deux tons pour tester la chaîne sans réseau. |
 
-Choix retenu : **Common Voice (Mozilla), sous-ensemble français — licence CC0**
-(domaine public), avec références texte transcrites permettant le calcul
-WER/CER. C'est la source publique la plus permissive et la mieux alignée avec
-les besoins francophone du benchmark d'intégration/robustesse.
+Les deux sources distantes utilisent des révisions fixes. Les SHA-256 du
+JSONL et des WAV d’origine sont contrôlés **avant** conversion locale en WAV
+PCM 16 bits mono à 16 kHz. Chaque fichier audio est limité à 8 Mio et 60 s.
+Les erreurs de téléchargement, d’intégrité et de conversion interrompent
+la campagne sans bascule sur des données simulées. Aucun script du corpus
+n’est chargé. Aucun poids de modèle n’est téléchargé. Les démons ne
+déclenchent jamais cette opération. `--simulated` seul reste hors ligne et
+utilise les fixtures. Si une source publique est explicitement sélectionnée
+avec cette option, seuls les moteurs sont simulés.
 
-- Page des datasets versionnés : https://commonvoice.mozilla.org/fr/datasets
-- L'URL exacte du dump versionné à passer à `--corpus-url` est à renseigner au
-  moment de l'utilisation (le dump complet est volumineux : extraire un
-  sous-ensemble borné de segments avec leurs références).
-- Limites : il s'agit de parole **humaine** — ce corpus ne remplace pas le
-  corpus français autorisé indépendant de #90, et ne démontre pas à lui seul
-  la qualité sur parole humaine (#185 reste le ticket d'évaluation).
-- Le téléchargement n'a lieu qu'à l'invocation explicite de
-  `ambient bench --corpus-url URL` ; le manifeste et les SHA-256 des segments
-  sont vérifiés à la réception, avec erreurs actionnables (réseau, checksum,
-  archive invalide, espace disque).
+### Common Voice et autres corpus
+
+[Common Voice Scripted Speech 28.0 FR](https://mozilladatacollective.com/datasets/cmxnx2e4900g107o0qec27lcb)
+contient de la parole humaine, sous CC0. L’archive de 28,59 Go est distribuée
+par Mozilla Data Collective selon ses conditions d’accès. Une fois le jeu
+obtenu et extrait localement, indiquer le dossier français contenant
+`test.tsv` et `clips/`. Ambient traite les 20 premières lignes au maximum,
+dans l’ordre, et conserve uniquement les références nécessaires au calcul.
+Aucun identifiant de locuteur n’est exporté. Conserver la version du jeu
+avec les résultats pour reproduire une campagne.
+
+```bash
+ambient bench --common-voice /chemin/vers/fr --output ./bench-cv
+ambient bench --corpus /chemin/vers/corpus-ambient --output ./bench-local
+```
+
+Choisir une seule entrée. `--corpus` lit un dossier au format Ambient.
+`--corpus-url URL` reste réservé à un ZIP Ambient avec `manifest.json` à
+la racine et SHA-256 des fichiers. Les tailles téléchargée et décompressée
+sont plafonnées à 200 Mio chacune. Une page de catalogue ou une archive
+Common Voice brute ne peut pas servir de ZIP Ambient.
+
+### Interprétation et isolation
+
+La configuration est lue en lecture seule. La base, les jobs et le spool
+du benchmark sont temporaires. Les contrôles de ressources restent actifs.
+Les modèles manquants ou préemptés sont signalés par `blocked`, les erreurs
+techniques par `failed` et les profils non demandés par `not_run`.
+Vérifier le nombre de segments exécutés avant de comparer les scores.
+
+`bench.json` contient les empreintes du manifeste, des segments et des
+moteurs locaux, les scores par extrait et les agrégats. `rapport.md` donne
+la synthèse. Le temps CPU concerne les processus enfants terminés et le pic
+RSS est cumulatif. Un rejet Tiny compte comme inférence exécutée. Le score
+porte sur l’hypothèse brute du premier essai et `quality_code` précise le
+rejet. Les résultats simulés portent `simulated: true`.
+
+Les deux corpus synthétiques servent à l’intégration et aux essais de
+robustesse. Les alternances de langue et les références automatiques limitent
+l’interprétation du WER. Aucun de ces essais ne remplace le corpus humain
+indépendant de #90, la comparaison de #185 ni l’endurance sur cible de #32.
 
 ## TinyASR et continuité de la transcription (#227)
 

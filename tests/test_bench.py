@@ -213,3 +213,145 @@ def test_rejected_nonempty_is_scored_separately(monkeypatch):
     segments = bench.run_bench(["tiny"])["profiles"][0]["segments"]
     assert all(s["quality_code"] == "TINY.INCOMPLETE_TRANSCRIPT" for s in segments)
     assert not any(s["empty_on_speech"] for s in segments)
+
+
+@pytest.mark.parametrize("name", ["fr-en", "fr-vits-nc"])
+def test_public_source_pinned_local_mock(name, monkeypatch, tmp_path):
+    import hashlib
+    from dataclasses import replace
+
+    from ambient import bench_sources as src
+
+    spec = src.SOURCES[name]
+    filename = next(iter(spec.files))
+    raw = b"synthetic fake"
+    metadata = json.dumps(
+        {
+            spec.audio_field: "/producer/" + Path(filename).name,
+            spec.text_field: "essai local",
+            "hyp_text": "mauvaise hypothèse",
+        }
+    ).encode()
+    spec = replace(
+        spec,
+        metadata_sha256=hashlib.sha256(metadata).hexdigest(),
+        files={filename: hashlib.sha256(raw).hexdigest()},
+    )
+    monkeypatch.setitem(src.SOURCES, name, spec)
+    requests = []
+
+    def download(url, dest, limit):
+        requests.append(url)
+        dest.write_bytes(metadata if url.endswith(".jsonl") else raw)
+
+    def convert(path, target):
+        assert path.read_bytes() == raw
+        bench._write_wav(target, 1000, "silence")
+        return 1000
+
+    monkeypatch.setattr(src, "download", download)
+    monkeypatch.setattr(src, "convert", convert)
+    result = bench.run_bench(["tiny", "nano"], simulated=True, source=name)
+    assert requests == [f"{spec.url}/{spec.metadata}", f"{spec.url}/{filename}"]
+    assert spec.revision in result["provenance"]["corpus_version"]
+    assert result["provenance"]["corpus_licence"] == spec.licence
+    assert result["profiles"][0]["segments"] == result["profiles"][1]["segments"]
+    assert result["profiles"][0]["segments"][0]["reference_words"] == 2
+    assert "essai local" not in json.dumps(result)
+    raw = b"changed"
+    with pytest.raises(bench.BenchError, match="Checksum source"):
+        bench.run_bench(source=name, simulated=True)
+    metadata = b"changed"
+    with pytest.raises(bench.BenchError, match="Checksum incompatible"):
+        bench.run_bench(source=name, simulated=True)
+
+
+def test_common_voice_local_only(monkeypatch, tmp_path):
+    from ambient import bench_sources as src
+
+    def convert(path, target):
+        bench._write_wav(target, 100, "silence")
+        return 100
+
+    monkeypatch.setattr(src, "convert", convert)
+    monkeypatch.setattr(src, "download", lambda *a: pytest.fail("network"))
+    (tmp_path / "clips").mkdir()
+    entries = ["client_id\tpath\tsentence"]
+    for i in range(21):
+        name = f"common_voice_fr_{i}.mp3"
+        entries.append(f"private-id\t{name}\ttexte confidentiel")
+        (tmp_path / "clips" / name).write_bytes(b"fixture")
+    tsv = tmp_path / "test.tsv"
+    tsv.write_text("\n".join(entries))
+    result = bench.run_bench(common_voice=tmp_path, simulated=True)
+    assert result["profiles"][0]["metrics"]["executed_segments"] == 20
+    assert "private-id" not in json.dumps(result)
+    assert "confidentiel" not in json.dumps(result)
+    tsv.write_text("path\tsentence\n../out.mp3\ttest")
+    with pytest.raises(bench.BenchError, match="test.tsv"):
+        bench.run_bench(common_voice=tmp_path, simulated=True)
+
+
+def test_sources_exclusive_and_offline(monkeypatch):
+    from ambient import bench_sources as src
+
+    monkeypatch.setattr(src, "download", lambda *a: pytest.fail("network"))
+    with pytest.raises(bench.BenchError, match="seule source"):
+        bench.run_bench(source="fr-en", corpus_url="https://example.test/a")
+    with pytest.raises(bench.BenchError, match="inconnue"):
+        bench.run_bench(source="invalid")
+    bench.run_bench(source="fixtures", simulated=True)
+
+
+def test_real_path_configured_profiles_with_fake_engine(monkeypatch):
+    with store.db(True) as d:
+        cfg = store.settings(d)
+        cfg.profiles = ["tiny", "nano"]
+        cfg.threads = 3
+        d.execute("update config set value=?", (cfg.model_dump_json(),))
+
+    def infer(job, threads):
+        with store.db() as d:
+            assert job["profile"] in store.settings(d).profiles
+            assert not d.execute("select 1 from jobs where state='pending'").fetchone()
+        assert threads == 3
+        return ("test", []) if job["profile"] == "tiny" else None
+
+    monkeypatch.setattr(bench.jobs, "available", lambda *a: True)
+    monkeypatch.setattr(bench.jobs, "infer", infer)
+    result = bench.run_bench()
+    assert [p["status"] for p in result["profiles"][:2]] == ["executed", "blocked"]
+    with store.db() as d:
+        assert store.settings(d) == cfg
+        assert not d.execute("select 1 from jobs").fetchone()
+
+
+def test_refuse_external_audio_and_missing_licence(tmp_path):
+    corpus = tmp_path / "local"
+    m = bench.materialize_corpus(corpus)
+    for field, value, message in [
+        ("licence", "", "licence"),
+        ("file", "../x", "non autorisé"),
+    ]:
+        data = dict(m)
+        if field == "file":
+            data["segments"][0]["file"] = value
+        else:
+            data[field] = value
+        (corpus / "manifest.json").write_text(json.dumps(data))
+        with pytest.raises(bench.BenchError, match=message):
+            bench.load_and_verify_manifest(corpus)
+
+
+def test_cli_default_public_and_simulated_offline(monkeypatch, tmp_path):
+    requested = []
+
+    def prepare(directory, source, common_voice):
+        requested.append(source)
+        bench.materialize_corpus(directory)
+
+    monkeypatch.setattr(bench.bench_sources, "prepare", prepare)
+    monkeypatch.setattr(bench.jobs, "available", lambda *a: False)
+    bench.main(output=str(tmp_path / "bench"))
+    bench.main(simulated=True, output=str(tmp_path / "offline"))
+    assert requested == ["fr-en"]
