@@ -1,6 +1,7 @@
 import asyncio
 import json
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -37,6 +38,47 @@ from .version import VERSION
 app = FastAPI(version=VERSION, title="Ambient")
 P = "/api/v1"
 URL = "http://127.0.0.1:8765"
+
+
+class ApiRequestLog:
+    """#265 : journal API structuré dans le store centralisé (métrologie).
+
+    Middleware **ASGI pur** — il ne touche ni au canal `receive` ni au canal
+    `send` (seule une enveloppe d'observation du statut) : les uploads
+    chunked et le middleware `ImportLimit` (413 en cours de réception)
+    conservent leur sémantique exacte. La route journalisée est le gabarit
+    typé (``/api/v1/sessions/{sid}``), jamais le chemin brut ; aucun corps,
+    en-tête ou paramètre n'est journalisé.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        started = time.monotonic()
+        status = 500
+
+        async def observe(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            return await send(message)
+
+        try:
+            await self.app(scope, receive, observe)
+        finally:
+            route = scope.get("route")
+            template = getattr(route, "path", None) or scope.get("path", "")
+            observability.log_event(
+                "API.REQUEST",
+                component="api",
+                method=scope.get("method", ""),
+                route=template,
+                status_code=status,
+                duration_ms=(time.monotonic() - started) * 1000,
+            )
 
 # #96 : schéma d'erreur REST uniforme et typé. Les codes sont stables.
 ERROR_CODES = {
@@ -167,6 +209,11 @@ async def guard(req: Request, next_call):
         }
     )
     return r
+
+
+# #265 : ajoutée en dernier → middleware utilisateur la plus externe ; ASGI
+# pur, elle n'altère ni receive ni send (uploads chunked préservés).
+app.add_middleware(ApiRequestLog)
 
 
 @app.exception_handler(HTTPException)

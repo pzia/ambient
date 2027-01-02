@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from . import latency, spool
+from . import latency, metro, spool
 from .config import SAMPLE_RATE, AudioConfig
 from .core import create
 from .live import Preview
@@ -253,8 +253,19 @@ class Track:
                 "pipe:1",
             ],
             stdout=sp.PIPE,
-            stderr=sp.DEVNULL,
+            stderr=sp.PIPE,  # #265 : métadonnées stderr, jamais le texte
         )
+        # #265 : drain continu du stderr natif (sinon ffmpeg bloque sur un
+        # pipe plein) ; seuls des compteurs sont journalisés en fin de piste.
+        self.stderr_meter = metro.StderrMeter()
+        stream = getattr(self.p, "stderr", None)
+        self.stderr_drainer = (
+            threading.Thread(target=self.stderr_meter.drain, args=(stream,), daemon=True)
+            if stream is not None
+            else None
+        )
+        if self.stderr_drainer is not None:
+            self.stderr_drainer.start()
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
 
@@ -354,6 +365,16 @@ class Track:
             )
         finally:
             self.p.kill()
+            # #265 : métadonnées du stderr natif en fin de piste (compteurs
+            # seuls, jamais le texte). Gardes pour les Track de tests
+            # construits sans __init__.
+            drainer = getattr(self, "stderr_drainer", None)
+            if drainer is not None:
+                drainer.join(timeout=2)
+            meter = getattr(self, "stderr_meter", None)
+            if meter is not None:
+                poll = getattr(self.p, "poll", None)
+                meter.log("capture-ffmpeg", "audio", poll() if callable(poll) else None)
 
 
 def retire_track(retired, name, t):

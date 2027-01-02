@@ -12,6 +12,7 @@ from . import (
     job_origin,
     jobs,
     latency,
+    metro,
     observability,
     resources,
     spool,
@@ -224,9 +225,11 @@ def doctor(deep=False):
 
 
 LOG_SERVICES = ("ambient-api.service", "ambient-core.service")
-DEFAULT_LOGS_WINDOW_MINUTES = 30
-MAX_LOGS_BYTES = 1024 * 1024
-MAX_LOGS_LINES = 5000
+# #265 : la fenêtre par défaut couvre toute la rétention du store applicatif
+# (< 12 h ET < 1 M entrées, voir ambient/metro.py) ; journald reste le repli.
+DEFAULT_LOGS_WINDOW_MINUTES = 12 * 60
+MAX_LOGS_BYTES = 64 * 1024 * 1024
+MAX_LOGS_LINES = 1_000_000
 MAX_LOG_MESSAGE_CHARS = 4096
 
 # #153 : fraîcheur exigée avant d'annoncer une capture saine. La boucle de
@@ -334,11 +337,18 @@ def collect_recent_logs(
     max_bytes=None,
     max_lines=None,
     now=None,
+    source=None,
 ):
-    """Fenêtre bornée de journaux récents, expurgée à la collecte (#135).
+    """Fenêtre bornée de journaux récents, expurgée à la collecte (#135, #265).
 
     Retourne ``(records, manifeste)``. Les statuts distinguent journal absent,
     vide, tronqué ou illisible ; un journal vide ne produit aucun fichier.
+
+    #265 : ``source`` vaut ``None`` (automatique), ``"store"`` ou
+    ``"journald"``. En automatique, le store applicatif centralisé
+    (ambient/metro) est interrogé d'abord — c'est la source primaire depuis
+    #265 — et journald n'est consulté qu'en repli si le store est vide ou
+    illisible. Le manifeste porte un champ ``source``.
     """
     window_minutes = (
         DEFAULT_LOGS_WINDOW_MINUTES if window_minutes is None else window_minutes
@@ -346,6 +356,17 @@ def collect_recent_logs(
     max_bytes = MAX_LOGS_BYTES if max_bytes is None else max_bytes
     max_lines = MAX_LOGS_LINES if max_lines is None else max_lines
     now = time.time() if now is None else now
+    if source not in (None, "store", "journald"):
+        raise ValueError(f"source inconnue : {source}")
+    if source in (None, "store"):
+        records, manifest = metro.collect(
+            window_s=window_minutes * 60,
+            max_entries=max_lines,
+            max_bytes=max_bytes,
+            now=now,
+        )
+        if records or source == "store":
+            return records, manifest
     since = now - window_minutes * 60
     services = {}
     collected: list[tuple[float | None, str, dict]] = []
@@ -381,6 +402,7 @@ def collect_recent_logs(
             info["status"] = "truncated"
     epochs = [epoch for epoch, _, _ in kept if epoch is not None]
     manifest = {
+        "source": "journald",
         "window_minutes": window_minutes,
         "requested_since": _iso(since),
         "collected_at": _iso(now),
@@ -396,6 +418,97 @@ def collect_recent_logs(
         "services": services,
     }
     return [record for _, _, record in kept], manifest
+
+
+def build_llm_preanalysis(now=None):
+    """#265 : rapport agrégé et expurgé pour préanalyse LLM.
+
+    Uniquement des agrégats — comptes par événement/code d'erreur/composant,
+    histogramme horaire, état de capture et files de jobs : aucun message
+    brut, aucun nom de périphérique, aucun chemin, aucun identifiant de
+    correlation. Le rapport est produit localement (CLI ``doctor --llm``) ;
+    aucun envoi réseau n'a lieu, et la CLI exige le consentement
+    ``allow_diagnostic`` avant de l'imprimer.
+    """
+    now = time.time() if now is None else now
+    records, manifest = metro.collect(now=now)
+    by_event: dict[str, int] = {}
+    by_error: dict[str, int] = {}
+    by_component: dict[str, int] = {}
+    by_level: dict[str, int] = {}
+    hours: dict[str, int] = {}
+    for r in records:
+        event = str(r.get("event") or "?")
+        by_event[event] = by_event.get(event, 0) + 1
+        code = r.get("error_code")
+        if code:
+            by_error[str(code)] = by_error.get(str(code), 0) + 1
+        component = str(r.get("component") or "?")
+        by_component[component] = by_component.get(component, 0) + 1
+        level = str(r.get("level") or "info")
+        by_level[level] = by_level.get(level, 0) + 1
+        stamp = str(r.get("timestamp") or "")
+        bucket = stamp[:13] if len(stamp) >= 13 else "?"
+        hours[bucket] = hours.get(bucket, 0) + 1
+    report = doctor()
+    capture = report.get("capture") or {}
+    job_errors = report.get("job_errors") or {}
+    anomalies = []
+    if report.get("capture_assessment") not in ("capture_ok", "capture_stopped"):
+        anomalies.append(f"capture:{report.get('capture_assessment')}")
+    if manifest.get("truncated"):
+        anomalies.append("logs:truncated")
+    if metro.write_errors():
+        anomalies.append("metro:write_errors")
+    for code, count in sorted(by_error.items()):
+        anomalies.append(f"error:{code}x{count}")
+    return {
+        "kind": "ambient.llm_preanalysis",
+        "version": VERSION,
+        "generated_at": _iso(now),
+        "retention": manifest.get("retention"),
+        "window": {
+            "requested_since": manifest.get("requested_since"),
+            "coverage": manifest.get("coverage"),
+            "lines": manifest.get("lines"),
+            "truncated": manifest.get("truncated", False),
+            "status": manifest.get("status"),
+        },
+        "counts": {
+            "by_event": dict(sorted(by_event.items())),
+            "by_error_code": dict(sorted(by_error.items())),
+            "by_component": dict(sorted(by_component.items())),
+            "by_level": dict(sorted(by_level.items())),
+            "by_hour": dict(sorted(hours.items())),
+        },
+        "capture": {
+            "assessment": report.get("capture_assessment"),
+            "state": capture.get("state"),
+            "cause": capture.get("cause"),
+            "frames_read": capture.get("frames_read"),
+            "frames_lost": capture.get("frames_lost"),
+            "track_restarts": capture.get("track_restarts"),
+            "write_errors": capture.get("write_errors"),
+        },
+        "jobs": {
+            "backlog_seconds": report.get("backlog_seconds"),
+            "oldest_job_age": report.get("oldest_job_age"),
+            "errors_by_code": job_errors.get("by_code") or {},
+            "failed_tries": job_errors.get("failed_tries"),
+        },
+        "workers": [
+            {
+                "worker": w.get("worker"),
+                "state": w.get("state"),
+                "retry_count": w.get("retry_count"),
+                "last_error_code": w.get("last_error_code"),
+            }
+            for w in workers.list_workers()
+        ],
+        "metro": {"write_errors": metro.write_errors(), "entries": metro.count(now)},
+        "anomalies": anomalies,
+        "privacy": "agrege-expurge",
+    }
 
 
 def device_aliases(parts, extra_names=()):

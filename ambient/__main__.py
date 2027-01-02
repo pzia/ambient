@@ -119,8 +119,9 @@ def main():
         run_schema_migrations(migrate_live, migrate_source, migrate_snapshot)
         return
     if cmd == "core":
-        from . import archive, audio, jobs, providers, spool
+        from . import archive, audio, jobs, metro, providers, spool
 
+        metro.start_metrics_sampler()  # #265 : métriques continues
         signal.signal(signal.SIGTERM, lambda *_: sys.exit())
         if spool.recover():
             print('{"error":"SPOOL.PENDING"}', flush=True)
@@ -160,8 +161,32 @@ def main():
         )
         return
     if cmd == "doctor":
-        from .diagnostics import doctor
+        from .diagnostics import build_llm_preanalysis, doctor
 
+        if "--llm" in args:
+            # #265 : préanalyse LLM agrégée et expurgée, produite localement.
+            # Derrière le consentement allow_diagnostic ; aucun envoi réseau.
+            from .store import db, settings
+
+            with db() as d:
+                allowed = settings(d).allow_diagnostic
+            if not allowed:
+                sys.exit(
+                    "doctor --llm : consentement allow_diagnostic requis"
+                    " (Paramètres → diagnostic)"
+                )
+            report = build_llm_preanalysis()
+            text = json.dumps(report, indent=2, ensure_ascii=False)
+            if "--out" in args:
+                i = args.index("--out")
+                if i + 1 >= len(args):
+                    sys.exit("doctor --llm : --out attend un chemin")
+                with open(args[i + 1], "w", encoding="utf-8") as f:
+                    f.write(text + "\n")
+                print(f"Préanalyse écrite dans {args[i + 1]}")
+            else:
+                print(text)
+            return
         print(json.dumps(doctor("--deep" in args), indent=2))
         return
     if cmd == "models":
@@ -377,6 +402,9 @@ def main():
     elif cmd == "api":
         import uvicorn
 
+        from . import metro
+
+        metro.start_metrics_sampler()  # #265 : métriques continues
         uvicorn.run(
             api.app, host="127.0.0.1", port=8765, access_log=False, proxy_headers=False
         )
