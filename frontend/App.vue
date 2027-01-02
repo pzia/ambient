@@ -13,6 +13,9 @@ import {
 import HealthBar from "./components/HealthBar.vue";
 import LegendPanel from "./components/LegendPanel.vue";
 import SpeakersPanel from "./components/SpeakersPanel.vue";
+import DiagnosticsPanel from "./components/DiagnosticsPanel.vue";
+import SessionSidebar from "./components/SessionSidebar.vue";
+import ClipVersionsPanel from "./components/ClipVersionsPanel.vue";
 const secret = ref(""),
   documents = ref<any[]>([]);
 const baseUrl = "/api/v1";
@@ -1409,176 +1412,29 @@ onUnmounted(() => {
       @open-diagnostic="openDiagnostic"
     />
   </div>
-  <section
-    v-if="diagnosticsOpen"
-    class="diagnostics"
-    aria-label="Diagnostics détaillés"
-    @keydown.esc="closeDiagnostic"
-  >
-    <div class="diagnostics-header">
-      <b>{{ diagnosticTitle }}</b>
-      <button
-        type="button"
-        aria-label="Copier le diagnostic dans le presse-papiers"
-        @click="copyDiagnostic"
-      >
-        Copier
-      </button>
-      <button
-        type="button"
-        aria-label="Fermer les diagnostics"
-        @click="closeDiagnostic"
-      >
-        Fermer
-      </button>
-    </div>
-    <div
-      :id="`diagnostic-${diagnosticSection}`"
-      class="diagnostic-target"
-      tabindex="-1"
-    >
-      <template v-if="diagnosticSection === 'connectivity'">
-        <p>API : {{ apiConnected ? "connectée" : "indisponible" }}</p>
-        <p>
-          SSE :
-          {{
-            !doc ? "indisponible" : sseConnected ? "connecté" : "reconnexion"
-          }}
-        </p>
-      </template>
-      <template v-else-if="diagnosticSection === 'record'">
-        <template v-if="health">
-          <p>
-            Record :
-            {{
-              typeof health.record === "boolean"
-                ? health.record
-                  ? "actif"
-                  : "arrêté"
-                : "indisponible"
-            }}
-          </p>
-          <p>
-            Live :
-            {{
-              typeof health.live === "boolean"
-                ? health.live
-                  ? "actif"
-                  : "inactif"
-                : "indisponible"
-            }}
-          </p>
-        </template>
-        <p v-else>Record/Live : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'capture'">
-        <template v-if="health">
-          <p>{{ captureLabel }}</p>
-          <p>État publié : {{ health.capture_assessment ?? "indisponible" }}</p>
-          <p>Sources détectées : {{ formatMetric(health.sources) }}</p>
-        </template>
-        <p v-else>Capture : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'streams'">
-        <p>{{ streamsLabel }}</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'queue'">
-        <template v-if="health">
-          <p>
-            Live / Retraitement : ventilé par origine des jobs quand elle est
-            connue (capture = live, retraitement ciblé = retraitement) ; les
-            jobs antérieurs au marquage restent « indéterminé ».
-          </p>
-          <p>
-            <small
-              >En attente : job créé non commencé · En cours : traitement en
-              cours · Arrêt en cours : annulation demandée · Arriéré audio :
-              durée audio restant à traiter · Ancienneté : temps depuis la
-              création du plus ancien job non terminé du segment. Une métrique
-              absente reste « indisponible ».</small
-            >
-          </p>
-          <div
-            v-for="g in queueSegments ?? []"
-            :key="g.profile"
-            class="queue-profile"
-          >
-            <p>
-              <b>{{ g.label }}</b>
-              ({{ g.profile }}) ·
-              {{ g.configured ? "configuré" : "non configuré" }}
-            </p>
-            <p v-if="!g.segments.length">
-              <small>Aucun travail pour ce modèle.</small>
-            </p>
-            <p v-for="s in g.segments" :key="s.state">
-              {{ jobLabels[s.state] ?? s.state }} : {{ s.count
-              }}{{ originBreakdown(s) }} · arriéré audio
-              {{ formatSeconds(s.backlog_seconds) }} · plus ancien
-              {{ formatSeconds(s.oldest_age_s) }}
-            </p>
-          </div>
-          <p>
-            Total (tous modèles) : {{ formatMetric(pendingJobs) }} en attente ·
-            {{ formatMetric(runningJobs) }} en cours ·
-            {{ formatMetric(cancellingJobs) }} arrêt en cours
-          </p>
-          <p>
-            Audio en attente (total) :
-            {{ formatSeconds(health.backlog_seconds) }}
-          </p>
-          <p>
-            Plus ancien travail (total) :
-            {{ formatSeconds(health.oldest_job_age) }}
-          </p>
-          <p>
-            Plus ancien extrait en capture :
-            {{ formatSeconds(health.pending_oldest_age_s) }}
-          </p>
-        </template>
-        <p v-else>File STT : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'latency'">
-        <template v-if="health">
-          <p>Mesures moteur hors affichage, sans latence UI déduite.</p>
-          <p
-            v-for="(label, key) in {
-              first_partial: 'Premier texte',
-              tiny_final: 'Texte final',
-            }"
-            :key="key"
-          >
-            {{ label }} :
-            <template v-if="health.latency_ms?.[key]?.count">
-              dernière {{ formatMetric(health.latency_ms[key].last, " ms") }},
-              p95 {{ formatMetric(health.latency_ms[key].p95, " ms") }},
-              {{ health.latency_ms[key].count }} mesures
-            </template>
-            <template v-else>indisponible</template>
-          </p>
-        </template>
-        <p v-else>Latence STT : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'samples'">
-        <template v-if="health">
-          <p>Extraits à récupérer : {{ formatMetric(health.pending_clips) }}</p>
-          <p>Tiny sans texte final : {{ formatMetric(health.tiny_empty) }}</p>
-          <p v-if="samplesAlert">
-            Alerte : des extraits à récupérer ou des finales Tiny vides sont
-            présents.
-          </p>
-          <p>{{ storageLabel }}</p>
-          <p>Purge bloquée : {{ formatMetric(health.purge_blocked) }}</p>
-        </template>
-        <p v-else>Extraits et stockage : indisponibles</p>
-      </template>
-    </div>
-    <details v-if="health">
-      <summary>Diagnostic technique</summary>
-      <pre>{{ JSON.stringify(health, null, 2) }}</pre>
-    </details>
-    <p v-else>Diagnostic technique indisponible</p>
-  </section>
+  <DiagnosticsPanel
+    :open="diagnosticsOpen"
+    :section="diagnosticSection"
+    :title="diagnosticTitle"
+    :api-connected="apiConnected"
+    :sse-connected="sseConnected"
+    :has-doc="!!doc"
+    :health="health"
+    :capture-label="captureLabel"
+    :streams-label="streamsLabel"
+    :storage-label="storageLabel"
+    :samples-alert="samplesAlert"
+    :queue-segments="queueSegments"
+    :job-labels="jobLabels"
+    :pending-jobs="pendingJobs"
+    :running-jobs="runningJobs"
+    :cancelling-jobs="cancellingJobs"
+    :format-metric="formatMetric"
+    :format-seconds="formatSeconds"
+    :origin-breakdown="originBreakdown"
+    @copy="copyDiagnostic"
+    @close="closeDiagnostic"
+  />
   <LegendPanel
     :open="legendOpen"
     :entries="legendKinds"
@@ -1586,33 +1442,16 @@ onUnmounted(() => {
   />
   <div role="status" aria-live="polite" aria-atomic="true">{{ message }}</div>
   <main>
-    <aside v-show="nav">
-      <button class="primary" @click="add">＋ Nouvelle session</button>
-      <label class="file"
-        >Importer un audio<input
-          type="file"
-          accept="audio/*"
-          multiple
-          @change="upload"
-      /></label>
-      <input
-        type="search"
-        placeholder="Rechercher…"
-        aria-label="Rechercher dans les sessions"
-        v-model="query"
-        @input="refresh"
-      />
-      <button
-        v-for="s in list"
-        :key="s.id"
-        @click="select(s.id)"
-        :class="{ active: s.id === doc?.id }"
-      >
-        {{ s.pin ? "★ " : "" }}{{ s.title }} · {{ s.id
-        }}<small v-if="s.is_open" class="target-badge">ouverte</small
-        ><small>{{ new Date(s.created * 1000).toLocaleString("fr") }}</small>
-      </button>
-    </aside>
+    <SessionSidebar
+      :visible="nav"
+      :list="list"
+      :current-id="doc?.id"
+      v-model:query="query"
+      @add="add"
+      @upload="upload"
+      @search="refresh"
+      @select="select"
+    />
     <section>
       <div v-if="doc" class="bar">
         <button
@@ -1782,83 +1621,23 @@ onUnmounted(() => {
           @detach="detachSpeaker"
           @reassign="reassignFromEvent"
         />
-        <div
-          v-if="clip"
-          class="player"
-          role="group"
-          aria-label="Écoute des extraits"
-        >
-          <button
-            :disabled="clipIndex === 0"
-            aria-label="Extrait précédent"
-            @click="choose(clipIndex - 1)"
-          >
-            ←
-          </button>
-          <span aria-live="polite" :title="clip.source"
-            >Extrait {{ clipIndex + 1 }} / {{ clips.length }} ·
-            {{ sourceName(clip.source) }} ·
-            {{ (clip.ms / 1000).toLocaleString("fr") }} s</span
-          >
-          <button
-            :disabled="clipIndex === clips.length - 1"
-            aria-label="Extrait suivant"
-            @click="choose(clipIndex + 1)"
-          >
-            →
-          </button>
-          <audio
-            v-if="audio"
-            controls
-            autoplay
-            :src="audio"
-            aria-label="Lecteur audio de l’extrait"
-          ></audio>
-          <button
-            v-else
-            :disabled="clip.purged || cfg.record"
-            @click="play(clip.id)"
-          >
-            {{
-              clip.purged
-                ? "Purgé"
-                : cfg.record
-                  ? "Suspendre pour écouter"
-                  : "▶ Lire l’extrait"
-            }}
-          </button>
-          <button
-            v-if="cfg.allow_stt && !clip.purged"
-            @click="request('/sessions/' + doc.id + '/stt/' + clip.id, 'POST')"
-          >
-            Envoyer cet extrait à {{ cfg.provider }}
-          </button>
-        </div>
-        <p v-for="d in documents">
-          {{ d.kind }} · v{{ d.rev }} · {{ d.value }}
-        </p>
-        <p v-for="j in versions" :key="j.id">
-          #{{ j.id }} · {{ j.profile }} · {{ jobLabels[j.state] }}
-          {{
-            j.state === "completed" && !j.result?.trim()
-              ? "Aucun texte final"
-              : j.result
-          }}
-          <button
-            v-if="['running', 'pending'].includes(j.state)"
-            :aria-label="`Annuler le job ${j.id}`"
-            @click="controlJob(j.id, 'cancel')"
-          >
-            Annuler
-          </button>
-          <button
-            v-if="['failed', 'cancelled'].includes(j.state)"
-            :aria-label="`Relancer le job ${j.id}`"
-            @click="controlJob(j.id, 'retry')"
-          >
-            Relancer
-          </button>
-        </p>
+        <ClipVersionsPanel
+          :clip="clip"
+          :clip-index="clipIndex"
+          :clips-count="clips.length"
+          :audio="audio"
+          :cfg="cfg"
+          :documents="documents"
+          :versions="versions"
+          :job-labels="jobLabels"
+          :source-name="sourceName"
+          @choose="choose"
+          @play="play"
+          @send-external="
+            (id) => request('/sessions/' + doc.id + '/stt/' + id, 'POST')
+          "
+          @control-job="controlJob"
+        />
       </div>
     </section>
     <aside v-if="panel && devices" class="settings" aria-label="Réglages">
