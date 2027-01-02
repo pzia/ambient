@@ -10,6 +10,13 @@ import {
   setDecorations,
   legendEntries,
 } from "./decorations";
+import HealthBar from "./components/HealthBar.vue";
+import LegendPanel from "./components/LegendPanel.vue";
+import SpeakersPanel from "./components/SpeakersPanel.vue";
+import DiagnosticsPanel from "./components/DiagnosticsPanel.vue";
+import SessionSidebar from "./components/SessionSidebar.vue";
+import ClipVersionsPanel from "./components/ClipVersionsPanel.vue";
+import SettingsDrawer from "./components/SettingsDrawer.vue";
 const secret = ref(""),
   documents = ref<any[]>([]);
 const baseUrl = "/api/v1";
@@ -1216,10 +1223,9 @@ async function detachSpeaker(alias: string) {
     message.value = "Désolidarisation impossible";
   }
 }
-const speakersEl = ref<HTMLDetailsElement | null>(null); // #197 : panneau locuteurs piloté depuis la barre
+const speakersEl = ref<InstanceType<typeof SpeakersPanel> | null>(null); // #197 : panneau locuteurs piloté depuis la barre
 function toggleSpeakers() {
-  const el = speakersEl.value;
-  if (el) el.open = !el.open;
+  speakersEl.value?.toggle();
 }
 const speakerStates = computed(() => {
   const profiles: Record<string, number | null> = doc.value?.profiles ?? {};
@@ -1389,304 +1395,60 @@ onUnmounted(() => {
         </button></template
       >
     </header>
-    <nav
-      class="health-bar"
-      aria-label="État du fonctionnement"
-      aria-live="polite"
-    >
-      <button
-        type="button"
-        :class="{ warning: !apiConnected }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'connectivity'"
-        aria-controls="diagnostic-connectivity"
-        @click="openDiagnostic('connectivity', $event)"
-      >
-        {{ connectivityLabel }}
-      </button>
-      <button
-        type="button"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'record'"
-        aria-controls="diagnostic-record"
-        @click="openDiagnostic('record', $event)"
-      >
-        {{ recordLabel }}
-      </button>
-      <button
-        type="button"
-        :class="{ warning: captureAlert }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'capture'"
-        aria-controls="diagnostic-capture"
-        @click="openDiagnostic('capture', $event)"
-      >
-        {{ captureLabel }}
-      </button>
-      <button
-        type="button"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'streams'"
-        aria-controls="diagnostic-streams"
-        @click="openDiagnostic('streams', $event)"
-      >
-        {{ streamsLabel }}
-      </button>
-      <button
-        type="button"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'queue'"
-        aria-controls="diagnostic-queue"
-        @click="openDiagnostic('queue', $event)"
-      >
-        {{ queueLabel }}
-      </button>
-      <button
-        type="button"
-        title="Mesure moteur hors affichage"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'latency'"
-        aria-controls="diagnostic-latency"
-        @click="openDiagnostic('latency', $event)"
-      >
-        {{ latencyLabel }}
-      </button>
-      <button
-        type="button"
-        :class="{ warning: samplesAlert }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'samples'"
-        aria-controls="diagnostic-samples"
-        @click="openDiagnostic('samples', $event)"
-      >
-        {{ samplesLabel }}
-      </button>
-      <button
-        type="button"
-        :class="{ warning: storageAlert }"
-        :aria-expanded="diagnosticsOpen && diagnosticSection === 'samples'"
-        aria-controls="diagnostic-samples"
-        @click="openDiagnostic('samples', $event)"
-      >
-        {{ storageLabel }}
-      </button>
-    </nav>
+    <HealthBar
+      :api-connected="apiConnected"
+      :capture-alert="captureAlert"
+      :samples-alert="samplesAlert"
+      :storage-alert="storageAlert"
+      :diagnostics-open="diagnosticsOpen"
+      :diagnostic-section="diagnosticSection"
+      :connectivity-label="connectivityLabel"
+      :record-label="recordLabel"
+      :capture-label="captureLabel"
+      :streams-label="streamsLabel"
+      :queue-label="queueLabel"
+      :latency-label="latencyLabel"
+      :samples-label="samplesLabel"
+      :storage-label="storageLabel"
+      @open-diagnostic="openDiagnostic"
+    />
   </div>
-  <section
-    v-if="diagnosticsOpen"
-    class="diagnostics"
-    aria-label="Diagnostics détaillés"
-    @keydown.esc="closeDiagnostic"
-  >
-    <div class="diagnostics-header">
-      <b>{{ diagnosticTitle }}</b>
-      <button
-        type="button"
-        aria-label="Copier le diagnostic dans le presse-papiers"
-        @click="copyDiagnostic"
-      >
-        Copier
-      </button>
-      <button
-        type="button"
-        aria-label="Fermer les diagnostics"
-        @click="closeDiagnostic"
-      >
-        Fermer
-      </button>
-    </div>
-    <div
-      :id="`diagnostic-${diagnosticSection}`"
-      class="diagnostic-target"
-      tabindex="-1"
-    >
-      <template v-if="diagnosticSection === 'connectivity'">
-        <p>API : {{ apiConnected ? "connectée" : "indisponible" }}</p>
-        <p>
-          SSE :
-          {{
-            !doc ? "indisponible" : sseConnected ? "connecté" : "reconnexion"
-          }}
-        </p>
-      </template>
-      <template v-else-if="diagnosticSection === 'record'">
-        <template v-if="health">
-          <p>
-            Record :
-            {{
-              typeof health.record === "boolean"
-                ? health.record
-                  ? "actif"
-                  : "arrêté"
-                : "indisponible"
-            }}
-          </p>
-          <p>
-            Live :
-            {{
-              typeof health.live === "boolean"
-                ? health.live
-                  ? "actif"
-                  : "inactif"
-                : "indisponible"
-            }}
-          </p>
-        </template>
-        <p v-else>Record/Live : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'capture'">
-        <template v-if="health">
-          <p>{{ captureLabel }}</p>
-          <p>État publié : {{ health.capture_assessment ?? "indisponible" }}</p>
-          <p>Sources détectées : {{ formatMetric(health.sources) }}</p>
-        </template>
-        <p v-else>Capture : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'streams'">
-        <p>{{ streamsLabel }}</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'queue'">
-        <template v-if="health">
-          <p>
-            Live / Retraitement : ventilé par origine des jobs quand elle est
-            connue (capture = live, retraitement ciblé = retraitement) ; les
-            jobs antérieurs au marquage restent « indéterminé ».
-          </p>
-          <p>
-            <small
-              >En attente : job créé non commencé · En cours : traitement en
-              cours · Arrêt en cours : annulation demandée · Arriéré audio :
-              durée audio restant à traiter · Ancienneté : temps depuis la
-              création du plus ancien job non terminé du segment. Une métrique
-              absente reste « indisponible ».</small
-            >
-          </p>
-          <div
-            v-for="g in queueSegments ?? []"
-            :key="g.profile"
-            class="queue-profile"
-          >
-            <p>
-              <b>{{ g.label }}</b>
-              ({{ g.profile }}) ·
-              {{ g.configured ? "configuré" : "non configuré" }}
-            </p>
-            <p v-if="!g.segments.length">
-              <small>Aucun travail pour ce modèle.</small>
-            </p>
-            <p v-for="s in g.segments" :key="s.state">
-              {{ jobLabels[s.state] ?? s.state }} : {{ s.count
-              }}{{ originBreakdown(s) }} · arriéré audio
-              {{ formatSeconds(s.backlog_seconds) }} · plus ancien
-              {{ formatSeconds(s.oldest_age_s) }}
-            </p>
-          </div>
-          <p>
-            Total (tous modèles) : {{ formatMetric(pendingJobs) }} en attente ·
-            {{ formatMetric(runningJobs) }} en cours ·
-            {{ formatMetric(cancellingJobs) }} arrêt en cours
-          </p>
-          <p>
-            Audio en attente (total) :
-            {{ formatSeconds(health.backlog_seconds) }}
-          </p>
-          <p>
-            Plus ancien travail (total) :
-            {{ formatSeconds(health.oldest_job_age) }}
-          </p>
-          <p>
-            Plus ancien extrait en capture :
-            {{ formatSeconds(health.pending_oldest_age_s) }}
-          </p>
-        </template>
-        <p v-else>File STT : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'latency'">
-        <template v-if="health">
-          <p>Mesures moteur hors affichage, sans latence UI déduite.</p>
-          <p
-            v-for="(label, key) in {
-              first_partial: 'Premier texte',
-              tiny_final: 'Texte final',
-            }"
-            :key="key"
-          >
-            {{ label }} :
-            <template v-if="health.latency_ms?.[key]?.count">
-              dernière {{ formatMetric(health.latency_ms[key].last, " ms") }},
-              p95 {{ formatMetric(health.latency_ms[key].p95, " ms") }},
-              {{ health.latency_ms[key].count }} mesures
-            </template>
-            <template v-else>indisponible</template>
-          </p>
-        </template>
-        <p v-else>Latence STT : indisponible</p>
-      </template>
-      <template v-else-if="diagnosticSection === 'samples'">
-        <template v-if="health">
-          <p>Extraits à récupérer : {{ formatMetric(health.pending_clips) }}</p>
-          <p>Tiny sans texte final : {{ formatMetric(health.tiny_empty) }}</p>
-          <p v-if="samplesAlert">
-            Alerte : des extraits à récupérer ou des finales Tiny vides sont
-            présents.
-          </p>
-          <p>{{ storageLabel }}</p>
-          <p>Purge bloquée : {{ formatMetric(health.purge_blocked) }}</p>
-        </template>
-        <p v-else>Extraits et stockage : indisponibles</p>
-      </template>
-    </div>
-    <details v-if="health">
-      <summary>Diagnostic technique</summary>
-      <pre>{{ JSON.stringify(health, null, 2) }}</pre>
-    </details>
-    <p v-else>Diagnostic technique indisponible</p>
-  </section>
-  <section
-    v-if="legendOpen"
-    id="legend-panel"
-    class="legend-panel"
-    role="dialog"
-    aria-label="Légende des décorations"
-    tabindex="-1"
-    @keydown.esc="closeLegend"
-  >
-    <div class="legend-header">
-      <b>Légende</b>
-      <button type="button" aria-label="Fermer la légende" @click="closeLegend">
-        Fermer
-      </button>
-    </div>
-    <ul v-if="legendKinds.length" class="legend-list">
-      <li v-for="entry in legendKinds" :key="entry.kind">
-        <span :class="entry.className" class="legend-swatch">Aperçu</span>
-        {{ entry.label }}
-      </li>
-    </ul>
-    <p v-else>Aucune décoration dans ce document.</p>
-  </section>
+  <DiagnosticsPanel
+    :open="diagnosticsOpen"
+    :section="diagnosticSection"
+    :title="diagnosticTitle"
+    :api-connected="apiConnected"
+    :sse-connected="sseConnected"
+    :has-doc="!!doc"
+    :health="health"
+    :capture-label="captureLabel"
+    :streams-label="streamsLabel"
+    :storage-label="storageLabel"
+    :samples-alert="samplesAlert"
+    :queue-segments="queueSegments"
+    :job-labels="jobLabels"
+    :pending-jobs="pendingJobs"
+    :running-jobs="runningJobs"
+    :cancelling-jobs="cancellingJobs"
+    :format-metric="formatMetric"
+    :format-seconds="formatSeconds"
+    :origin-breakdown="originBreakdown"
+    @copy="copyDiagnostic"
+    @close="closeDiagnostic"
+  />
+  <LegendPanel :open="legendOpen" :entries="legendKinds" @close="closeLegend" />
   <div role="status" aria-live="polite" aria-atomic="true">{{ message }}</div>
   <main>
-    <aside v-show="nav">
-      <button class="primary" @click="add">＋ Nouvelle session</button>
-      <label class="file"
-        >Importer un audio<input
-          type="file"
-          accept="audio/*"
-          multiple
-          @change="upload"
-      /></label>
-      <input
-        type="search"
-        placeholder="Rechercher…"
-        aria-label="Rechercher dans les sessions"
-        v-model="query"
-        @input="refresh"
-      />
-      <button
-        v-for="s in list"
-        :key="s.id"
-        @click="select(s.id)"
-        :class="{ active: s.id === doc?.id }"
-      >
-        {{ s.pin ? "★ " : "" }}{{ s.title }} · {{ s.id
-        }}<small v-if="s.is_open" class="target-badge">ouverte</small
-        ><small>{{ new Date(s.created * 1000).toLocaleString("fr") }}</small>
-      </button>
-    </aside>
+    <SessionSidebar
+      :visible="nav"
+      :list="list"
+      :current-id="doc?.id"
+      v-model:query="query"
+      @add="add"
+      @upload="upload"
+      @search="refresh"
+      @select="select"
+    />
     <section>
       <div v-if="doc" class="bar">
         <button
@@ -1847,518 +1609,63 @@ onUnmounted(() => {
           doc?.speakers.length
         "
       >
-        <details
-          v-if="speakerStates.length"
+        <SpeakersPanel
           ref="speakersEl"
-          class="speakers-panel"
-        >
-          <summary>
-            Locuteurs ({{ speakerStates.length }})
-            <span v-if="speakerConflicts.length" class="speakers-alert">
-              {{ speakerConflicts.length }} conflit(s)
-            </span>
-          </summary>
-          <ul class="speakers-list">
-            <li v-for="s in speakerStates" :key="s.alias">
-              <span>
-                @{{ s.alias }}
-                <span v-if="s.confirmed" class="speakers-ok">confirmé</span>
-                <span v-else class="speakers-proposed">proposé</span>
-                <span v-if="s.conflict" class="speakers-alert">conflit</span>
-              </span>
-              <button
-                v-if="!s.confirmed"
-                :aria-label="`Confirmer le locuteur ${s.alias}`"
-                @click="confirmSpeaker(s.alias)"
-              >
-                Confirmer
-              </button>
-              <button
-                :aria-label="`Retirer l’attribution @${s.alias} du texte`"
-                @click="detachSpeaker(s.alias)"
-              >
-                Retirer du texte
-              </button>
-            </li>
-          </ul>
-          <div v-if="speakerConflicts.length" class="speakers-conflicts">
-            <p
-              v-for="(c, i) in speakerConflicts"
-              :key="i"
-              class="speakers-conflict"
-            >
-              <template v-if="c.type === 'multiple_profiles'">
-                @{{ c.alias }} assigné à plusieurs profils (
-                {{ c.assets.join(", ") }}).
-                <span
-                  v-for="asset in c.assets"
-                  :key="asset"
-                  class="speakers-reassign"
-                >
-                  {{ asset }}
-                  <input
-                    :aria-label="`Nouvel alias pour ${asset}`"
-                    placeholder="nouvel @alias"
-                    @keydown.enter="reassignFromEvent(asset, $event)"
-                  />
-                </span>
-              </template>
-              <template v-else>
-                {{ c.message || `@${c.alias} : ${c.type}` }}
-              </template>
-            </p>
-          </div>
-          <div v-if="speakerAssignments.length" class="speakers-assignments">
-            <p v-for="a in speakerAssignments" :key="a.id">
-              @{{ a.alias }} · {{ a.asset }} · {{ a.origin }} ·
-              {{ a.provenance }}
-            </p>
-          </div>
-        </details>
-        <div
-          v-if="clip"
-          class="player"
-          role="group"
-          aria-label="Écoute des extraits"
-        >
-          <button
-            :disabled="clipIndex === 0"
-            aria-label="Extrait précédent"
-            @click="choose(clipIndex - 1)"
-          >
-            ←
-          </button>
-          <span aria-live="polite" :title="clip.source"
-            >Extrait {{ clipIndex + 1 }} / {{ clips.length }} ·
-            {{ sourceName(clip.source) }} ·
-            {{ (clip.ms / 1000).toLocaleString("fr") }} s</span
-          >
-          <button
-            :disabled="clipIndex === clips.length - 1"
-            aria-label="Extrait suivant"
-            @click="choose(clipIndex + 1)"
-          >
-            →
-          </button>
-          <audio
-            v-if="audio"
-            controls
-            autoplay
-            :src="audio"
-            aria-label="Lecteur audio de l’extrait"
-          ></audio>
-          <button
-            v-else
-            :disabled="clip.purged || cfg.record"
-            @click="play(clip.id)"
-          >
-            {{
-              clip.purged
-                ? "Purgé"
-                : cfg.record
-                  ? "Suspendre pour écouter"
-                  : "▶ Lire l’extrait"
-            }}
-          </button>
-          <button
-            v-if="cfg.allow_stt && !clip.purged"
-            @click="request('/sessions/' + doc.id + '/stt/' + clip.id, 'POST')"
-          >
-            Envoyer cet extrait à {{ cfg.provider }}
-          </button>
-        </div>
-        <p v-for="d in documents">
-          {{ d.kind }} · v{{ d.rev }} · {{ d.value }}
-        </p>
-        <p v-for="j in versions" :key="j.id">
-          #{{ j.id }} · {{ j.profile }} · {{ jobLabels[j.state] }}
-          {{
-            j.state === "completed" && !j.result?.trim()
-              ? "Aucun texte final"
-              : j.result
-          }}
-          <button
-            v-if="['running', 'pending'].includes(j.state)"
-            :aria-label="`Annuler le job ${j.id}`"
-            @click="controlJob(j.id, 'cancel')"
-          >
-            Annuler
-          </button>
-          <button
-            v-if="['failed', 'cancelled'].includes(j.state)"
-            :aria-label="`Relancer le job ${j.id}`"
-            @click="controlJob(j.id, 'retry')"
-          >
-            Relancer
-          </button>
-        </p>
+          :speaker-states="speakerStates"
+          :speaker-conflicts="speakerConflicts"
+          :speaker-assignments="speakerAssignments"
+          @confirm="confirmSpeaker"
+          @detach="detachSpeaker"
+          @reassign="reassignFromEvent"
+        />
+        <ClipVersionsPanel
+          :clip="clip"
+          :clip-index="clipIndex"
+          :clips-count="clips.length"
+          :audio="audio"
+          :cfg="cfg"
+          :documents="documents"
+          :versions="versions"
+          :job-labels="jobLabels"
+          :source-name="sourceName"
+          @choose="choose"
+          @play="play"
+          @send-external="
+            (id) => request('/sessions/' + doc.id + '/stt/' + id, 'POST')
+          "
+          @control-job="controlJob"
+        />
       </div>
     </section>
-    <aside v-if="panel && devices" class="settings" aria-label="Réglages">
-      <button
-        :aria-expanded="advanced"
-        aria-controls="advanced-options"
-        @click="advanced = !advanced"
-      >
-        {{ advanced ? "← Réglages rapides" : "Paramètres avancés" }}
-      </button>
-      <div v-show="!advanced" class="options">
-        <label
-          ><input
-            type="checkbox"
-            v-model="cfg.live"
-            @change="toggle"
-          />Transcription en direct</label
-        >
-        <h3>Sources</h3>
-        <label v-for="s in devices.sources"
-          ><input type="checkbox" v-model="cfg.sources" :value="s" />{{
-            s
-          }}</label
-        >
-        <p v-if="!devices.sources.length">Aucune source PipeWire</p>
-        <h3>Modèles CPU</h3>
-        <label v-for="p in ['tiny', 'nano', '2b']"
-          ><input type="checkbox" v-model="cfg.profiles" :value="p" />{{
-            p === "nano" ? "Cohere Nano" : p
-          }}
-          · {{ health?.models[p] ? "détecté" : "indisponible" }}</label
-        >
-        <template v-if="cfg.profiles.includes('nano')">
-          <label
-            >Transcription Nano
-            <select v-model="cfg.nano_mode">
-              <option value="verbatim">Mot à mot</option>
-              <option value="clean">Nettoyée</option>
-            </select>
-          </label>
-          <small
-            >Le mode nettoyé réduit les hésitations et les répétitions. Nano
-            traite les extraits sur secteur.</small
-          >
-        </template>
-        <h3>Catalogue des modèles</h3>
-        <p v-if="modelsError" role="alert" class="badge alert">
-          {{ modelsError }}
-        </p>
-        <div v-for="m in modelsCatalog" :key="m.profile" class="model-row">
-          <b>{{ m.label }}</b>
-          <small>{{ m.licence }} · {{ m.role }}</small>
-          <small v-if="m.note">{{ m.note }}</small>
-          <span>{{
-            m.installed && m.verified
-              ? "installé · checksum vérifié"
-              : m.installable
-                ? "non installé"
-                : "installation CLI"
-          }}</span>
-          <button
-            v-if="m.installable && !m.installed"
-            :disabled="installing === m.profile"
-            @click="installModel(m.profile)"
-          >
-            {{ installing === m.profile ? "Installation…" : "Installer" }}
-          </button>
-          <button
-            v-if="m.installed && m.verified"
-            @click="toggleModelActive(m.profile, !m.active)"
-          >
-            {{ m.active ? "Désactiver" : "Activer" }}
-          </button>
-        </div>
-        <h3>Glossaire</h3>
-        <p>
-          <small
-            >Termes et corrections locaux, soumis à validation humaine. Aucune
-            modification automatique du document.</small
-          >
-        </p>
-        <label>
-          <input type="checkbox" v-model="cfg.tiny_glossary" />
-          Favoriser les termes validés dans TinyASR
-        </label>
-        <p>
-          <small
-            >À partir du prochain extrait, avec un moteur TinyASR reconstruit
-            pour le glossaire. Jusqu’à 32 termes récents, en local.</small
-          >
-        </p>
-        <p v-if="glossaryError" role="alert" class="badge alert">
-          {{ glossaryError }}
-        </p>
-        <div
-          v-for="e in glossaryEntries"
-          :key="e.id"
-          class="model-row glossary-row"
-        >
-          <template v-if="editingGlossaryId === e.id">
-            <input
-              v-model="editGlossaryTerm"
-              aria-label="Terme en cours d’édition"
-            />
-            <input
-              v-model="editGlossaryReplacement"
-              aria-label="Correction en cours d’édition"
-              placeholder="Correction"
-            />
-            <button @click="saveGlossaryEdit(e.id)">Enregistrer</button>
-            <button @click="editingGlossaryId = null">Annuler</button>
-          </template>
-          <template v-else>
-            <b>{{ e.term }}</b>
-            <small v-if="e.replacement">→ {{ e.replacement }}</small>
-            <button @click="startGlossaryEdit(e)">Modifier</button>
-            <button
-              :aria-label="`Supprimer le terme ${e.term}`"
-              @click="removeGlossaryEntry(e.id)"
-            >
-              Supprimer
-            </button>
-          </template>
-        </div>
-        <form class="glossary-add" @submit.prevent="addGlossaryEntry">
-          <input
-            v-model="newGlossaryTerm"
-            placeholder="Terme"
-            aria-label="Nouveau terme du glossaire"
-          />
-          <input
-            v-model="newGlossaryReplacement"
-            placeholder="Correction (optionnel)"
-            aria-label="Correction du nouveau terme"
-          />
-          <button type="submit">Ajouter</button>
-        </form>
-        <p>
-          <b>Suggestions de corrections</b>
-          <small> · Observations locales conservées au plus 30 jours</small>
-        </p>
-        <p v-if="!glossarySuggestions.length">
-          <small>Aucune suggestion en attente.</small>
-        </p>
-        <div
-          v-for="s in glossarySuggestions"
-          :key="s.seq"
-          class="model-row glossary-suggestion"
-        >
-          <b>{{ s.term }}</b>
-          <small
-            >→ {{ s.replacement }} · {{ s.occurrences }} correction{{
-              s.occurrences > 1 ? "s" : ""
-            }}
-            dans {{ s.sessions }} session{{ s.sessions > 1 ? "s" : "" }}</small
-          >
-          <button @click="acceptSuggestion(s.seq)">Accepter</button>
-          <button
-            :aria-label="`Rejeter la suggestion ${s.term}`"
-            @click="rejectSuggestion(s.seq)"
-          >
-            Rejeter
-          </button>
-        </div>
-      </div>
-      <div id="advanced-options" class="options" v-show="advanced">
-        <h3>Diagnostic</h3>
-        <template v-if="health">
-          <div v-if="health.latency_ms">
-            <b>Latence moteur hors affichage</b>
-            <p
-              v-for="(label, key) in {
-                first_partial: 'Premier texte',
-                tiny_final: 'Texte final',
-              }"
-              :key="key"
-            >
-              {{ label }} · {{ health.latency_ms[key].count }} mesures
-              <template v-if="health.latency_ms[key].count"
-                ><br />Dernière {{ health.latency_ms[key].last }} ms · p95
-                {{ health.latency_ms[key].p95 }} ms</template
-              >
-            </p>
-          </div>
-          <p>
-            {{ health.streams }} flux actifs ·
-            {{ health.pending_clips }} extraits à récupérer
-          </p>
-          <p>Tiny sans texte final · {{ health.tiny_empty ?? "—" }}</p>
-          <p>
-            {{ health.mounted ? "Stockage accessible" : "Volume déconnecté" }} ·
-            {{ health.space ? "Espace disponible" : "Espace insuffisant" }}
-          </p>
-          <details>
-            <summary>Diagnostic technique</summary>
-            <pre>{{ JSON.stringify(health, null, 2) }}</pre>
-          </details>
-        </template>
-        <p v-else>Service indisponible</p>
-        <h3>Performances</h3>
-        <label
-          >Threads
-          <input type="number" v-model.number="cfg.threads" min="1" max="6"
-        /></label>
-        <label
-          >Inactivité GNOME avant Nano et 2B (secondes)
-          <input
-            type="number"
-            min="0"
-            max="3600"
-            v-model.number="cfg.idle_seconds"
-        /></label>
-        <small
-          >0 désactive le contrôle d’inactivité. La protection sur batterie
-          reste active.</small
-        >
-        <p v-if="health?.heavy_admission === 'IDLE_UNAVAILABLE'">
-          Compteur GNOME indisponible. Traitements lourds en attente.
-        </p>
-        <h3>Archives</h3>
-        <label
-          >Volume de stockage
-          <select v-model="cfg.volume" aria-label="Volume de stockage">
-            <option value="">Disque local</option>
-            <option v-for="v in devices.volumes">{{ v }}</option>
-          </select>
-        </label>
-        <label
-          >Jours <input type="number" v-model.number="cfg.days" min="1"
-        /></label>
-        <h3>Fournisseur facultatif</h3>
-        <label
-          >URL du provider
-          <input
-            placeholder="URL HTTPS"
-            aria-label="URL du provider"
-            v-model="cfg.provider"
-            @input="cfg.allow_summary = cfg.allow_stt = false"
-          />
-        </label>
-        <label
-          >Modèle de résumé
-          <input
-            placeholder="Modèle de résumé"
-            aria-label="Modèle de résumé"
-            v-model="cfg.summary_model"
-          />
-        </label>
-        <label
-          ><input type="checkbox" v-model="cfg.allow_summary" />Envoyer
-          automatiquement les textes des sessions closes, historique compris,
-          pour résumé</label
-        >
-        <label
-          >Modèle audio
-          <input
-            placeholder="Modèle audio"
-            aria-label="Modèle audio STT"
-            v-model="cfg.stt_model"
-          />
-        </label>
-        <label
-          ><input type="checkbox" v-model="cfg.allow_stt" />Autoriser l’envoi
-          manuel de pistes audio</label
-        >
-        <label
-          >Clé du provider
-          <input
-            type="password"
-            placeholder="Clé du fournisseur"
-            aria-label="Clé du provider"
-            v-model="secret"
-          />
-        </label>
-        <h3>Providers nommés</h3>
-        <p>
-          <small
-            >Registre de providers distants (#20). Chaque usage distant exige un
-            consentement explicite, désactivé par défaut. Les clés API restent
-            stockées séparément.</small
-          >
-        </p>
-        <div
-          v-for="(p, index) in cfg.providers"
-          :key="index"
-          class="provider-entry"
-        >
-          <input
-            v-model="p.name"
-            placeholder="Nom du provider"
-            :aria-label="`Nom du provider ${index}`"
-          />
-          <label><input type="checkbox" v-model="p.enabled" />Activé</label>
-          <input
-            v-model="p.url"
-            placeholder="URL HTTPS"
-            :aria-label="`URL du provider ${p.name || index}`"
-          />
-          <input
-            v-model="p.summary_model"
-            placeholder="Modèle résumé"
-            :aria-label="`Modèle résumé de ${p.name || index}`"
-          />
-          <input
-            v-model="p.stt_model"
-            placeholder="Modèle audio"
-            :aria-label="`Modèle audio de ${p.name || index}`"
-          />
-          <label
-            >Quota/jour
-            <input
-              v-model.number="p.quota_per_day"
-              type="number"
-              min="0"
-              :aria-label="`Quota journalier de ${p.name || index}`"
-          /></label>
-          <button
-            @click="cfg.providers.splice(index, 1)"
-            :aria-label="`Supprimer le provider ${p.name || index}`"
-          >
-            ✕
-          </button>
-        </div>
-        <button
-          @click="
-            cfg.providers.push({
-              name: '',
-              url: '',
-              summary_model: '',
-              stt_model: '',
-              enabled: true,
-              quota_per_day: 0,
-            })
-          "
-        >
-          + Ajouter un provider
-        </button>
-        <h4>Affectation par usage</h4>
-        <label
-          >Résumé :
-          <select v-model="cfg.usage_provider.summary">
-            <option value="">(ancien provider unique)</option>
-            <option v-for="p in cfg.providers" :value="p.name">
-              {{ p.name }}
-            </option>
-          </select>
-        </label>
-        <label
-          >STT distant :
-          <select v-model="cfg.usage_provider.stt">
-            <option value="">(ancien provider unique)</option>
-            <option v-for="p in cfg.providers" :value="p.name">
-              {{ p.name }}
-            </option>
-          </select>
-        </label>
-        <label
-          ><input type="checkbox" v-model="cfg.allow_documents" />Autoriser la
-          génération de documents distants</label
-        >
-        <label
-          ><input type="checkbox" v-model="cfg.allow_diagnostic" />Autoriser
-          l’envoi de diagnostics distants</label
-        >
-      </div>
-      <button class="primary" @click="configure">Appliquer</button>
-    </aside>
+    <SettingsDrawer
+      :visible="panel"
+      :devices="devices"
+      :cfg="cfg"
+      :health="health"
+      v-model:advanced="advanced"
+      v-model:secret="secret"
+      :models-catalog="modelsCatalog"
+      :models-error="modelsError"
+      :installing="installing"
+      :glossary-entries="glossaryEntries"
+      :glossary-error="glossaryError"
+      :glossary-suggestions="glossarySuggestions"
+      v-model:editing-glossary-id="editingGlossaryId"
+      v-model:edit-glossary-term="editGlossaryTerm"
+      v-model:edit-glossary-replacement="editGlossaryReplacement"
+      v-model:new-glossary-term="newGlossaryTerm"
+      v-model:new-glossary-replacement="newGlossaryReplacement"
+      @toggle="toggle"
+      @configure="configure"
+      @install-model="installModel"
+      @toggle-model-active="toggleModelActive"
+      @add-glossary-entry="addGlossaryEntry"
+      @start-glossary-edit="startGlossaryEdit"
+      @save-glossary-edit="saveGlossaryEdit"
+      @remove-glossary-entry="removeGlossaryEntry"
+      @accept-suggestion="acceptSuggestion"
+      @reject-suggestion="rejectSuggestion"
+    />
   </main>
 </template>
 <style>
