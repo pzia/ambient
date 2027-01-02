@@ -733,6 +733,39 @@ async function rejectSuggestion(seq: number) {
     glossaryError.value = "Suggestion introuvable ou déjà traitée";
   }
 }
+// #81 : consentement et effacement des empreintes vocales locales.
+// Le consentement est explicite ; les embeddings ne sont calculés que lors
+// d'une confirmation manuelle avec un extrait audio (priorité humaine).
+const embeddingConsent = ref(false);
+async function loadEmbeddingConsent() {
+  try {
+    const r: any = await request("/speakers/embedding/consent");
+    embeddingConsent.value = r.granted;
+  } catch {
+    embeddingConsent.value = false;
+  }
+}
+async function toggleEmbeddingConsent() {
+  try {
+    const r: any = await request("/speakers/embedding/consent", "PUT", {
+      granted: !embeddingConsent.value,
+    });
+    embeddingConsent.value = r.granted;
+    message.value = r.granted
+      ? "Consentement aux empreintes activé"
+      : "Consentement retiré";
+  } catch {
+    message.value = "Consentement non enregistré";
+  }
+}
+async function eraseEmbeddings() {
+  try {
+    const r: any = await request("/speakers/embeddings", "DELETE");
+    message.value = `${r.erased} embedding(s) effacé(s)`;
+  } catch {
+    message.value = "Effacement impossible";
+  }
+}
 async function toggleModelActive(profile: string, active: boolean) {
   modelsError.value = "";
   try {
@@ -1310,6 +1343,7 @@ onMounted(async () => {
     await loadModels();
     await loadGlossary(); // #94 phase 1 : glossaire local
     await loadGlossarySuggestions(); // #94 phase 2 : suggestions de corrections
+    await loadEmbeddingConsent(); // #81 : consentement empreintes vocales
     setInterval(() => {
       if (panel.value)
         request("/devices")
@@ -1662,6 +1696,7 @@ onUnmounted(() => {
       :glossary-entries="glossaryEntries"
       :glossary-error="glossaryError"
       :glossary-suggestions="glossarySuggestions"
+      :embedding-consent="embeddingConsent"
       v-model:editing-glossary-id="editingGlossaryId"
       v-model:edit-glossary-term="editGlossaryTerm"
       v-model:edit-glossary-replacement="editGlossaryReplacement"
@@ -1677,6 +1712,8 @@ onUnmounted(() => {
       @remove-glossary-entry="removeGlossaryEntry"
       @accept-suggestion="acceptSuggestion"
       @reject-suggestion="rejectSuggestion"
+      @toggle-embedding-consent="toggleEmbeddingConsent"
+      @erase-embeddings="eraseEmbeddings"
     />
   </main>
 </template>
