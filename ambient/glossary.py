@@ -3,14 +3,13 @@
 Stockage dans la table ``runtime`` existante (clé ``glossary``, JSON) :
 AUCUN changement de schéma. Le glossaire reste local, réversible et soumis
 à validation humaine : il ne modifie jamais le document canonique et n'envoie
-rien à distance. Les suggestions issues des observations de correction sont
-traitées dans une phase ultérieure (#94 phase 2).
+rien à distance. Les suggestions lexicales restent temporaires (#232).
 """
 
 import json
 import time
 
-from . import observability
+from . import lexical, observability
 
 GLOSSARY_KEY = "glossary"
 MAX_TERM_CHARS = 200
@@ -18,9 +17,7 @@ MAX_REPLACEMENT_CHARS = 500
 
 
 def _load(d) -> list[dict]:
-    row = d.execute(
-        "select value from runtime where key=?", (GLOSSARY_KEY,)
-    ).fetchone()
+    row = d.execute("select value from runtime where key=?", (GLOSSARY_KEY,)).fetchone()
     if not row:
         return []
     try:
@@ -143,30 +140,29 @@ def correction_suggestions(d) -> list[dict]:
     known = {e["term"] for e in _load(d)}
     state = _suggestion_state(d)
     suggestions = []
-    for row in d.execute(
-        "select seq,sid,payload from ops where origin='human' order by seq"
-    ):
-        try:
-            edit = json.loads(row["payload"])
-        except ValueError:
-            continue
-        before = (edit.get("before") or "").strip()
-        insert = (edit.get("insert") or "").strip()
-        if not before or not insert or before == insert:
-            continue  # insertion ou suppression pure : pas une correction
-        if len(before) > MAX_TERM_CHARS or len(insert) > MAX_REPLACEMENT_CHARS:
-            continue
-        if before in known or str(row["seq"]) in state:
-            continue
+    for (term, replacement), records in lexical.groups(d, known, state).items():
+        last = max(records, key=lambda r: r["seq"])
         suggestions.append(
             {
-                "seq": row["seq"],
-                "sid": row["sid"],
-                "term": before,
-                "replacement": insert,
+                "seq": last["seq"],
+                "sid": last["sid"],
+                "term": term,
+                "replacement": replacement,
+                "occurrences": len(records),
+                "sessions": len({r["sid"] for r in records}),
             }
         )
-    return suggestions
+    return sorted(suggestions, key=lambda s: (-s["occurrences"], -s["seq"]))
+
+
+def _resolve(d, suggestion, decision):
+    pair = suggestion["term"], suggestion["replacement"]
+    records = lexical.groups(d, set(), {}).get(pair, [])
+    sequences = {r["seq"] for r in records}
+    if suggestion["seq"] not in sequences:
+        raise KeyError(suggestion["seq"])
+    lexical.discard(d, sequences)
+    _set_suggestion_state(d, suggestion["seq"], decision)
 
 
 def accept_suggestion(d, seq: int) -> dict:
@@ -177,7 +173,7 @@ def accept_suggestion(d, seq: int) -> dict:
     for s in correction_suggestions(d):
         if s["seq"] == seq:
             entry = add_entry(d, s["term"], s["replacement"])
-            _set_suggestion_state(d, seq, "accepted")
+            _resolve(d, s, "accepted")
             observability.log_event(
                 "GLOSSARY.SUGGESTION_ACCEPTED",
                 component="glossary",
@@ -194,7 +190,7 @@ def reject_suggestion(d, seq: int) -> None:
     """
     for s in correction_suggestions(d):
         if s["seq"] == seq:
-            _set_suggestion_state(d, seq, "rejected")
+            _resolve(d, s, "rejected")
             observability.log_event(
                 "GLOSSARY.SUGGESTION_REJECTED",
                 component="glossary",

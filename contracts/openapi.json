@@ -1940,12 +1940,22 @@
         "additionalProperties": true,
         "description": "#94 phase 2 : suggestion issue d'une observation de correction.",
         "properties": {
+          "occurrences": {
+            "default": 1,
+            "title": "Occurrences",
+            "type": "integer"
+          },
           "replacement": {
             "title": "Replacement",
             "type": "string"
           },
           "seq": {
             "title": "Seq",
+            "type": "integer"
+          },
+          "sessions": {
+            "default": 1,
+            "title": "Sessions",
             "type": "integer"
           },
           "sid": {
@@ -3679,6 +3689,11 @@
             "minimum": 1.0,
             "title": "Threads",
             "type": "integer"
+          },
+          "tiny_glossary": {
+            "default": false,
+            "title": "Tiny Glossary",
+            "type": "boolean"
           },
           "usage_provider": {
             "additionalProperties": {

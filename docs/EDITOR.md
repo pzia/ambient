@@ -89,3 +89,12 @@ Empreintes vocales (#81) : identifications confirmées, modèle d'embedding vers
 6. Déconnecter/reconnecter SSE avec gap, doublon et ack perdu ; convergence sans perte ni doublon.
 7. Unicode, déplacement/collage multiligne, suppression et correction de frontière, grand document, bonne réactivité UI.
 8. Audio sélectionné : exact si horodatage exact, approximation signalée sinon, indisponibilité explicite après purge.
+
+### Observations lexicales (#232)
+
+Le cœur reconstruit les termes autour des opérations humaines après rebase.
+Les paires avant/après sont normalisées en NFC et regroupées entre sessions.
+Les modifications structurelles et les opérations machine ne génèrent pas
+de suggestions. La validation reste explicite. Les limites de conservation,
+l’activation de TinyASR et la comparaison appariée sont décrites dans
+[les opérations](OPERATIONS.md#corrections-et-contexte-tinyasr-232).

@@ -464,3 +464,64 @@ Rapporter les omissions et fausses alertes par extrait, les expirations,
 les doublons, les coûts CPU/RSS et les latences p95 par session. Ne diffuser
 que des mesures agrégées. Le contrôle synthétique ne valide pas la qualité
 sur voix naturelle. Les options de #228 restent conditionnelles.
+
+## Corrections et contexte TinyASR (#232)
+
+Dans **Réglages → Glossaire**, consulter les suggestions avec leurs nombres
+de corrections et de sessions. Corriger une lettre de « Dupont » en « Dupond »
+propose les deux mots entiers. Les insertions et suppressions internes sont
+prises en compte, par exemple « Bois » corrigé en « Blois ». Les retouches
+successives sur le même passage sont regroupées. Annuler la correction
+avant validation retire l’observation. Les propositions restent des indices
+lexicaux et peuvent inclure des reformulations.
+
+- **Accepter** inscrit la forme validée dans le glossaire permanent.
+  **Rejeter** écarte les occurrences regroupées. Une nouvelle correction
+  ultérieure peut constituer une nouvelle observation.
+- Les observations commencent à la mise à jour. Les anciennes opérations
+  sans date de correction ne sont pas réimportées. Les décisions déjà
+  enregistrées et les termes du glossaire restent acquis.
+- La fenêtre locale couvre au plus 30 jours, 64 observations par session
+  et 128 sessions. La maintenance supprime les enregistrements expirés.
+  Une suppression en attente de ressaisie expire après 15 secondes.
+  Le journal de révision conserve sa durée de vie indépendante.
+  Aucun audio supplémentaire, appel LLM ni envoi distant.
+
+### Utiliser le glossaire pour la reconnaissance
+
+Reconstruire le binaire avec `bash deploy/tiny.sh` selon les précautions
+de la section TinyASR. Vérifier la prise en charge avec
+`"${XDG_DATA_HOME:-$HOME/.local/share}/ambient/models/tiny" --supports-context`
+qui doit afficher `context-v1`. Une ancienne version peut encore transcrire
+mais ignore les termes. Dans Réglages, cocher **Favoriser les termes validés
+dans TinyASR**, puis **Appliquer**. Décocher pour revenir au décodage habituel.
+L’option est désactivée initialement.
+
+Le moteur reçoit à la prochaine session de décodage la correction validée
+ou, à défaut, le terme lui-même. Les entrées les plus récemment ajoutées
+sont prioritaires, dans la limite de 32 formes distinctes et 2 048 octets.
+Les formes longues (plus de six mots ou 100 caractères) sont exclues.
+Le transfert passe par un descripteur mémoire anonyme. Les mots ne figurent
+ni dans les arguments ni dans les journaux. TinyASR favorise des termes
+rares lors du redécodage complet, y compris dans le flux de prévisualisation.
+Il peut ignorer les mots fréquents ou proposer un homophone erroné.
+Aucun remplacement automatique du texte existant.
+
+### Mesurer le bénéfice sur les mêmes extraits
+
+Avec un glossaire renseigné et TinyASR reconstruit, lancer par exemple
+
+```bash
+ambient bench --profiles tiny --compare-glossary --source fr-en --output ./bench-lexique
+```
+
+Le benchmark effectue deux passes sur le même PCM, d’abord sans contexte,
+puis avec les termes validés, indépendamment de la case des réglages.
+Le benchmark normal reste sans contexte. L’option exige une inférence
+réelle et ne transmet aucun terme à la source publique. Pour rester hors
+ligne, remplacer `--source fr-en` par `--corpus /chemin/vers/corpus-ambient`.
+Comparer dans `rapport.md` les WER, CER, RTF et occurrences de termes
+retrouvées ou en trop après normalisation. `bench.json` contient les
+détails par extrait sous `profiles` et `glossary_comparison.with_context`.
+Vérifier les statuts et les rejets avant de conclure. Les mesures portent
+sur la première tentative de finale et ne mesurent pas la latence du direct.

@@ -28,6 +28,7 @@ import os
 import re
 import resource
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -38,7 +39,7 @@ from typing import Any
 
 import psutil
 
-from . import bench_sources, jobs, scoring, store
+from . import bench_sources, glossary, jobs, scoring, store, tiny_context
 from .bench_sources import BenchError
 from .config import PROFILES, Settings
 from .version import VERSION, revision
@@ -253,6 +254,21 @@ def _score_segment(segment: dict, text: str) -> dict:
     }
 
 
+def _term_counts(terms, reference, hypothesis):
+    """Count complete normalized phrases only. Never return glossary text."""
+    ref = " " + scoring.normalize(reference) + " "
+    hyp = " " + scoring.normalize(hypothesis) + " "
+    expected = hits = extra = 0
+    for term in {scoring.normalize(value) for value in terms} - {""}:
+        pattern = r"(?= " + re.escape(term) + " )"
+        wanted = len(re.findall(pattern, ref))
+        found = len(re.findall(pattern, hyp))
+        expected += wanted
+        hits += min(wanted, found)
+        extra += max(0, found - wanted)
+    return dict(expected=expected, hits=hits, extra=extra)
+
+
 def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
     """Exécute un profil avec le moteur réel dans la base isolée."""
     if not jobs.available(profile, True):
@@ -262,6 +278,8 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
             "reason": "model_unavailable",
             "simulated": False,
         }
+    with store.db() as d:
+        terms = tiny_context.terms(d) if profile == "tiny" else []
     segments_result = []
     latencies = []
     hyp_words = []
@@ -334,6 +352,11 @@ def _run_profile_real(manifest: dict, profile: str, threads: int) -> dict:
                 "empty_on_speech": not text.strip() and bool(segment["reference"]),
                 "quality_code": quality_code,
                 **_score_segment(segment, text),
+                **(
+                    {"terms": _term_counts(terms, segment["reference"], text)}
+                    if terms
+                    else {}
+                ),
             }
         )
         hyp_words.append(scoring.normalize(text))
@@ -457,6 +480,40 @@ def _measure(manifest: dict, profile: str, threads: int, simulated: bool) -> dic
     return result
 
 
+def _comparison_terms() -> list[str]:
+    path = store.root() / "hot/db"
+    if not path.is_file():
+        raise BenchError("Glossaire absent")
+    conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        terms = tiny_context.terms(conn)
+    finally:
+        conn.close()
+    if not terms:
+        raise BenchError("Aucun terme validé utilisable dans le glossaire")
+    if not jobs.available("tiny", True):
+        raise BenchError("TinyASR indisponible")
+    try:
+        probe = subprocess.run(
+            [store.root() / "models/tiny", "--supports-context"],
+            capture_output=True,
+            timeout=5,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BenchError("Vérification de TinyASR impossible") from exc
+    if probe.returncode or probe.stdout.strip() != b"context-v1":
+        raise BenchError("Reconstruire TinyASR avec deploy/tiny.sh pour le contexte")
+    return terms
+
+
+def _term_summary(result):
+    return {
+        k: sum(s["terms"][k] for s in result.get("segments", []) if "terms" in s)
+        for k in ("expected", "hits", "extra")
+    }
+
+
 def run_bench(
     profiles: list[str] | None = None,
     corpus_dir: Path | None = None,
@@ -465,6 +522,7 @@ def run_bench(
     threads: int | None = None,
     source: str | None = None,
     common_voice: Path | None = None,
+    compare_glossary: bool = False,
 ) -> dict:
     """Exécute le benchmark complet et retourne le résultat structuré."""
     config = _configuration()
@@ -480,6 +538,9 @@ def run_bench(
         raise BenchError("Utiliser --corpus ou --corpus-url, pas les deux")
     if sum(v is not None for v in (corpus_dir, corpus_url, source, common_voice)) > 1:
         raise BenchError("Choisir une seule source de corpus")
+    if compare_glossary and (simulated or "tiny" not in selected):
+        raise BenchError("La comparaison exige le profil tiny réel")
+    terms = _comparison_terms() if compare_glossary else []
     # Modèles réels résolus AVANT isolation, liés en lecture seule ensuite
     # (jamais copiés ni modifiés, jamais téléchargés implicitement).
     real_models = (store.root() / "models").resolve()
@@ -521,11 +582,31 @@ def run_bench(
                 isolated.idle_seconds = config.idle_seconds
                 isolated.nano_mode = config.nano_mode
                 d.execute("update config set value=?", (isolated.model_dump_json(),))
+                if terms:
+                    glossary._save(
+                        d, [{"term": t, "replacement": ""} for t in reversed(terms)]
+                    )
+            comparison = {}
             results = []
             for profile in selected:
                 results.append(_measure(manifest, profile, threads, simulated))
                 with store.db(True) as d:
                     d.execute("delete from jobs")
+                if terms and profile == "tiny":
+                    with store.db(True) as d:
+                        isolated.tiny_glossary = True
+                        d.execute(
+                            "update config set value=?", (isolated.model_dump_json(),)
+                        )
+                    biased = _measure(manifest, "tiny", threads, False)
+                    comparison = {
+                        "term_count": len(terms),
+                        "baseline": _term_summary(results[-1]),
+                        "context": _term_summary(biased),
+                        "with_context": biased,
+                    }
+                    with store.db(True) as d:
+                        d.execute("delete from jobs")
             # Profils non demandés : explicitement « not_run » (jamais silencieux).
             for profile in PROFILES:
                 if profile not in selected:
@@ -570,6 +651,7 @@ def run_bench(
                 ).ru_maxrss,
             },
             "profiles": results,
+            **({"glossary_comparison": comparison} if comparison else {}),
         }
 
 
@@ -607,6 +689,27 @@ def _markdown_report(result: dict) -> str:
                 rejected=metrics.get("quality_rejections", "—"),
             )
         )
+    if comparison := result.get("glossary_comparison"):
+        lines.extend(
+            [
+                "",
+                "## TinyASR avec et sans glossaire",
+                "",
+                "Le tableau principal est mesuré sans contexte. Comparer uniquement les passages exécutés des deux côtés.",
+                "",
+                "| Contexte | Statut | WER | CER | RTF | Termes retrouvés / attendus | En trop |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        base = next(p for p in result["profiles"] if p["profile"] == "tiny")
+        for label, item, counts in [
+            ("Non", base, comparison["baseline"]),
+            ("Oui", comparison["with_context"], comparison["context"]),
+        ]:
+            m = item.get("metrics", {})
+            lines.append(
+                f"| {label} | {item['status']} | {m.get('wer')} | {m.get('cer')} | {m.get('rtf')} | {counts['hits']} / {counts['expected']} | {counts['extra']} |"
+            )
     lines.append("")
     return "\n".join(lines)
 
@@ -631,6 +734,7 @@ def main(
     simulated: bool = False,
     source: str | None = None,
     common_voice: str | None = None,
+    compare_glossary: bool = False,
 ) -> None:
     """Point d'entrée CLI ``ambient bench`` (#200)."""
     if not simulated and all(
@@ -645,6 +749,7 @@ def main(
         )
     result = run_bench(
         source=source,
+        compare_glossary=compare_glossary,
         common_voice=Path(common_voice) if common_voice else None,
         profiles=profiles,
         corpus_dir=Path(corpus) if corpus else None,

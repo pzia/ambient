@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import spool
+from . import lexical, spool
 from .audio import room
 from .store import db, root, rows, settings
 
@@ -277,6 +277,7 @@ def maintain():
     # Réconciliation des transferts interrpus au démarrage
     reconcile_transfers()
     with db(True) as d:
+        lexical.purge(d)
         # Repair duplicates left by older builds. No job means no future completion.
         d.execute(
             "update assets set done=? where done is null and not exists(select 1 from jobs where asset=assets.id)",

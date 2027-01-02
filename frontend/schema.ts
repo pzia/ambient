@@ -1960,10 +1960,20 @@ export interface components {
          * @description #94 phase 2 : suggestion issue d'une observation de correction.
          */
         GlossarySuggestionResponse: {
+            /**
+             * Occurrences
+             * @default 1
+             */
+            occurrences: number;
             /** Replacement */
             replacement: string;
             /** Seq */
             seq: number;
+            /**
+             * Sessions
+             * @default 1
+             */
+            sessions: number;
             /** Sid */
             sid: number;
             /** Term */
@@ -2740,6 +2750,11 @@ export interface components {
              * @default 2
              */
             threads: number;
+            /**
+             * Tiny Glossary
+             * @default false
+             */
+            tiny_glossary: boolean;
             /**
              * Usage Provider
              * @default {}
