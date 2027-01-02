@@ -3713,6 +3713,21 @@
         "title": "Settings",
         "type": "object"
       },
+      "SpeakerAliasResponse": {
+        "additionalProperties": true,
+        "description": "#235 : alias g\u00e9n\u00e9rique propos\u00e9 pour l'attribution au passage.",
+        "properties": {
+          "alias": {
+            "title": "Alias",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alias"
+        ],
+        "title": "SpeakerAliasResponse",
+        "type": "object"
+      },
       "SpeakerAssignment": {
         "additionalProperties": true,
         "properties": {
@@ -3784,6 +3799,21 @@
           "embedding_model"
         ],
         "title": "SpeakerAssignment",
+        "type": "object"
+      },
+      "SpeakerDetachResponse": {
+        "additionalProperties": true,
+        "description": "#235 : r\u00e9sultat d'une d\u00e9solidarisation de passage.",
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "SpeakerDetachResponse",
         "type": "object"
       },
       "SplitRequest": {
@@ -9845,6 +9875,96 @@
         "summary": "Speaker Conflicts"
       }
     },
+    "/api/v1/sessions/{sid}/speakers/next-alias": {
+      "get": {
+        "description": "#235 : prochain alias g\u00e9n\u00e9rique \u00ab speakerN \u00bb pour l'attribution au passage.",
+        "operationId": "next_speaker_alias_api_v1_sessions__sid__speakers_next_alias_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeakerAliasResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Next Speaker Alias"
+      }
+    },
     "/api/v1/sessions/{sid}/speakers/reassign": {
       "post": {
         "operationId": "reassign_speaker_api_v1_sessions__sid__speakers_reassign_post",
@@ -9943,6 +10063,121 @@
           }
         },
         "summary": "Reassign Speaker"
+      }
+    },
+    "/api/v1/sessions/{sid}/speakers/{alias}": {
+      "delete": {
+        "description": "#235 : retire le label `@alias:` du texte (d\u00e9solidarisation).\n\n``line`` (1-index\u00e9, optionnel) limite le retrait \u00e0 une occurrence.",
+        "operationId": "detach_speaker_api_v1_sessions__sid__speakers__alias__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sid",
+            "required": true,
+            "schema": {
+              "title": "Sid",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "alias",
+            "required": true,
+            "schema": {
+              "title": "Alias",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "line",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Line"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeakerDetachResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Non authentifi\u00e9"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Acc\u00e8s refus\u00e9"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Ressource introuvable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflit"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Param\u00e8tres invalides"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Erreur interne"
+          }
+        },
+        "summary": "Detach Speaker"
       }
     },
     "/api/v1/sessions/{sid}/split": {

@@ -979,6 +979,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sid}/speakers/next-alias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Next Speaker Alias
+         * @description #235 : prochain alias générique « speakerN » pour l'attribution au passage.
+         */
+        get: operations["next_speaker_alias_api_v1_sessions__sid__speakers_next_alias_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sid}/speakers/reassign": {
         parameters: {
             query?: never;
@@ -991,6 +1011,28 @@ export interface paths {
         /** Reassign Speaker */
         post: operations["reassign_speaker_api_v1_sessions__sid__speakers_reassign_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sid}/speakers/{alias}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Detach Speaker
+         * @description #235 : retire le label `@alias:` du texte (désolidarisation).
+         *
+         *     ``line`` (1-indexé, optionnel) limite le retrait à une occurrence.
+         */
+        delete: operations["detach_speaker_api_v1_sessions__sid__speakers__alias__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2768,6 +2810,16 @@ export interface components {
              */
             volume: string;
         };
+        /**
+         * SpeakerAliasResponse
+         * @description #235 : alias générique proposé pour l'attribution au passage.
+         */
+        SpeakerAliasResponse: {
+            /** Alias */
+            alias: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** SpeakerAssignment */
         SpeakerAssignment: {
             /** Alias */
@@ -2790,6 +2842,16 @@ export interface components {
             provenance: string;
             /** Sid */
             sid: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * SpeakerDetachResponse
+         * @description #235 : résultat d'une désolidarisation de passage.
+         */
+        SpeakerDetachResponse: {
+            /** Removed */
+            removed: number;
         } & {
             [key: string]: unknown;
         };
@@ -7593,6 +7655,82 @@ export interface operations {
             };
         };
     };
+    next_speaker_alias_api_v1_sessions__sid__speakers_next_alias_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeakerAliasResponse"];
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Accès refusé */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ressource introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Paramètres invalides */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     reassign_speaker_api_v1_sessions__sid__speakers_reassign_post: {
         parameters: {
             query?: never;
@@ -7615,6 +7753,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": number;
+                };
+            };
+            /** @description Non authentifié */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Accès refusé */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Ressource introuvable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Paramètres invalides */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Erreur interne */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    detach_speaker_api_v1_sessions__sid__speakers__alias__delete: {
+        parameters: {
+            query?: {
+                line?: number | null;
+            };
+            header?: never;
+            path: {
+                sid: number;
+                alias: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeakerDetachResponse"];
                 };
             };
             /** @description Non authentifié */

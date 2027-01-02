@@ -526,6 +526,28 @@ def speaker_assignments(sid: int) -> list[api_models.SpeakerAssignment]:
         return core.speaker_assignments(d, sid)
 
 
+# --- #235 : attribution des locuteurs au niveau du passage de texte ---
+@app.get(P + "/sessions/{sid}/speakers/next-alias")
+def next_speaker_alias(sid: int) -> api_models.SpeakerAliasResponse:
+    """#235 : prochain alias générique « speakerN » pour l'attribution au passage."""
+    with db() as d:
+        return api_models.SpeakerAliasResponse(alias=core.next_speaker_alias(d, sid))
+
+
+@app.delete(P + "/sessions/{sid}/speakers/{alias}")
+def detach_speaker(sid: int, alias: str, line: int | None = None) -> api_models.SpeakerDetachResponse:
+    """#235 : retire le label `@alias:` du texte (désolidarisation).
+
+    ``line`` (1-indexé, optionnel) limite le retrait à une occurrence.
+    """
+    with db(True) as d:
+        try:
+            removed = core.detach_speaker(d, sid, alias, line)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+        return api_models.SpeakerDetachResponse(removed=removed)
+
+
 @app.get(P + "/sessions/{sid}/raw")
 def raw(sid: int) -> list[api_models.RawJob]:
     with db() as d:

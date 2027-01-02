@@ -1606,3 +1606,54 @@ test("glossaire : suggestions de corrections avec validation humaine (#94 phase 
   expect(listed.entries.map((e: any) => e.term)).toEqual(["Ott"]);
   await browser.close();
 });
+
+test("attribution de locuteur au passage : insertion et retrait (#235)", async () => {
+  test.setTimeout(120000);
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || undefined,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.on("pageerror", (error) => console.error(error.message));
+  const url = "http://127.0.0.1:8765";
+  await page.goto(url + "/#" + process.env.TEST_TOKEN);
+  await page.getByRole("button", { name: /Nouvelle session/ }).click();
+  const editor = page.locator(".cm-content");
+  await editor.click();
+  await page.keyboard.insertText("première ligne\ndeuxième ligne");
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  // Curseur en début de première ligne puis insertion d'un alias générique
+  await page.keyboard.press("Control+Home");
+  await page
+    .getByRole("button", { name: "Attribuer un locuteur au passage" })
+    .click();
+  await expect(page.getByText(/Alias @speaker\d+ inséré/)).toBeVisible();
+  await expect(page.locator(".bar > span")).toHaveText("Enregistré");
+  // L'alias est dans le texte en début de passage
+  await expect(editor).toContainText(/@speaker\d+: première ligne/);
+  const alias = await editor.evaluate(
+    (el) => el.textContent?.match(/@(speaker\d+):/)?.[1],
+  );
+  expect(alias).toBeTruthy();
+  // L'alias apparaît dans le panneau Locuteurs (rechargement après synchro)
+  await expect
+    .poll(async () => {
+      await page
+        .getByRole("button", { name: "Afficher les locuteurs" })
+        .click();
+      return await page.locator(".speakers-panel").count();
+    })
+    .toBe(1);
+  const panel = page.locator(".speakers-panel");
+  await expect(panel).toContainText(`@${alias}`);
+  // Retrait de l'attribution (désolidarisation du passage)
+  await page
+    .getByRole("button", { name: `Retirer l’attribution @${alias} du texte` })
+    .click();
+  await expect(
+    page.getByText(`Attribution @${alias} retirée du texte`),
+  ).toBeVisible();
+  await expect(editor).not.toContainText(`@${alias}`);
+  await browser.close();
+});

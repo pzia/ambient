@@ -1096,3 +1096,69 @@ def speaker_assignments(d, sid):
         "select sa.*,sp.name,sp.embedding_model from speaker_assignments sa left join speaker_profiles sp on sa.profile_id=sp.id where sa.sid=? order by sa.created",
         sid,
     )
+
+
+# --- #235 : attribution des locuteurs au niveau du passage de texte ---
+
+
+def next_speaker_alias(d, sid) -> str:
+    """#235 : prochain alias générique « speakerN » disponible pour ``sid``.
+
+    Évite les alias déjà présents dans le texte et les profils confirmés.
+    Numérotation déterministe à partir de 1 ; jamais de nom inventé.
+    """
+    s = session(d, sid)
+    used = {alias for _, _, alias in parse(s["body"])["speakers"]}
+    used |= {r[0] for r in d.execute("select alias from speaker_profiles")}
+    n = 1
+    while f"speaker{n}" in used:
+        n += 1
+    return f"speaker{n}"
+
+
+def detach_speaker(d, sid, alias: str, line: int | None = None) -> int:
+    """#235 : retire le label `@alias:` du texte (désolidarisation d'un passage).
+
+    Si ``line`` est fourni (1-indexé), une seule occurrence est retirée ;
+    sinon toutes les occurrences de l'alias le sont. Chaque retrait est une
+    édition tracée dans ``ops`` avec ``origin='human'`` (provenance conservée,
+    rebase et conflits gérés par ``change``). Retourne le nombre de labels
+    retirés. KeyError si l'alias est absent du texte.
+    """
+    alias_norm = alias.casefold().strip()
+    if not alias_norm:
+        raise KeyError("Alias vide")
+    removed = 0
+    while True:
+        s = session(d, sid)
+        body = s["body"]
+        # Dernière occurrence d'abord : les positions des précédentes restent valides.
+        target = None
+        acc = 0
+        for idx, ln in enumerate(body.split("\n")):
+            m = re.match(r"^@([^:\n]+):[ ]?", ln)
+            if m and m[1].strip().casefold() == alias_norm:
+                if line is None or idx + 1 == line:
+                    target = (acc, m.group(0))
+            acc += len(ln) + 1
+        if target is None:
+            break
+        start, prefix = target
+        change(
+            d,
+            sid,
+            Edit(
+                oid=uuid.uuid4().hex,
+                base=s["rev"],
+                pos=start,
+                before=prefix,
+                insert="",
+            ),
+            origin="human",
+        )
+        removed += 1
+        if line is not None:
+            break
+    if removed == 0:
+        raise KeyError(f"Alias {alias} absent du texte")
+    return removed
