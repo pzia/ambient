@@ -22,6 +22,7 @@ from . import (
     model_catalog,
     observability,
     providers,
+    speaker_attribution,
     speaker_embedding,
 )
 from . import pipeline as pipeline_mod
@@ -581,6 +582,51 @@ def embeddings_erase(
     with db(True) as d:
         erased = speaker_embedding.erase_embeddings(d, alias)
         return api_models.EmbeddingsEraseResponse(erased=erased)
+
+
+# --- #235 phase 2 : attribution automatique au passage (validation humaine) ---
+class AttributionAcceptRequest(BaseModel):
+    alias: str
+
+
+@app.get(P + "/sessions/{sid}/speakers/attributions")
+def speaker_attributions(sid: int) -> api_models.AttributionsResponse:
+    """#235 phase 2 : propositions d'attribution automatique au passage.
+
+    Calcul pur : aucune modification du texte. Soumises à validation humaine.
+    """
+    with db() as d:
+        core.session(d, sid)
+        return api_models.AttributionsResponse(
+            suggestions=[
+                api_models.AttributionSuggestionResponse(**s)
+                for s in speaker_attribution.suggest_attributions(d, sid)
+            ]
+        )
+
+
+@app.post(P + "/sessions/{sid}/speakers/attributions/{key}/accept")
+def accept_attribution(
+    sid: int, key: str, req: AttributionAcceptRequest
+) -> api_models.AttributionAcceptResponse:
+    """#235 phase 2 : accepte une proposition (insertion tracée de l'alias)."""
+    with db(True) as d:
+        try:
+            rev = speaker_attribution.accept_attribution(d, sid, key, req.alias)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+        return api_models.AttributionAcceptResponse(rev=rev)
+
+
+@app.post(P + "/sessions/{sid}/speakers/attributions/{key}/reject")
+def reject_attribution(sid: int, key: str) -> bool:
+    """#235 phase 2 : rejette une proposition (ne sera plus proposée)."""
+    with db(True) as d:
+        try:
+            speaker_attribution.reject_attribution(d, sid, key)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from None
+        return True
 
 
 @app.get(P + "/sessions/{sid}/raw")
