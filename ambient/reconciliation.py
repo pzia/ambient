@@ -355,104 +355,65 @@ def partition_for_split(
     old.sid = state.sid
     new = ReconciliationState(sid=new_sid)
 
-    def side(refs) -> str:
-        flags = {r in moved for r in refs}
-        if flags == {True}:
-            return "new"
-        if flags in ({False}, set()):
-            return "old"
-        raise Conflict(
-            "réconciliation ambiguë : références d'extraits des deux côtés"
-        )
+    def destination(flags):
+        sides = set(flags)
+        if len(sides) > 1:
+            raise Conflict("Réconciliation ambiguë entre les deux sessions")
+        return new if True in sides else old
 
-    # assets : partition directe par identifiant
-    old.assets = {k: v for k, v in old.assets.items() if k not in moved}
+    def follows(owners, keys):
+        try:
+            return [owners[key] for key in keys]
+        except KeyError as exc:
+            raise Conflict("Référence de réconciliation introuvable") from exc
+
+    old.assets = {k: v for k, v in state.assets.items() if k not in moved}
     new.assets = {k: v for k, v in state.assets.items() if k in moved}
 
-    # runs et escalations : partition par input_assets
-    old.runs, new.runs = [], []
-    for run in old.runs:
-        target = new if side(run.input_assets) == "new" else old
-        if target is new:
-            run.sid = new_sid
-            new.runs.append(run)
-        else:
-            old.runs.append(run)
-    old.escalations, new.escalations = [], []
-    for esc in old.escalations:
-        target = new if side(esc.input_assets) == "new" else old
-        if target is new:
-            esc.sid = new_sid
-            new.escalations.append(esc)
-        else:
-            old.escalations.append(esc)
+    # Iterate the original graph and copy each record once. Never clear a
+    # collection that is still needed to resolve downstream references.
+    def partition(field, references):
+        owners = {}
+        setattr(old, field, [])
+        for item in getattr(state, field):
+            target = destination(references(item))
+            copy = item.model_copy(deep=True)
+            if hasattr(copy, "sid"):
+                copy.sid = target.sid
+            getattr(target, field).append(copy)
+            if hasattr(copy, "id"):
+                owners[copy.id] = target is new
+        return owners
 
-    # hypotheses : suivent leur run parent
-    run_side = {r.id: side(r.input_assets) for r in state.runs}
-    old.hypotheses, new.hypotheses = [], []
-    for hyp in old.hypotheses:
-        target = new if run_side.get(hyp.run_id) == "new" else old
-        if target is new:
-            hyp.sid = new_sid
-            new.hypotheses.append(hyp)
-        else:
-            old.hypotheses.append(hyp)
-    hyp_side = {h.id: run_side.get(h.run_id, "old") for h in state.hypotheses}
-
-    # consolidation runs : suivent leurs hypotheses parentes
-    old.consolidation_runs, new.consolidation_runs = [], []
-    for crun in old.consolidation_runs:
-        target = new if side(hyp_side.get(h, "old") for h in crun.hypothesis_ids) == "new" else old
-        if target is new:
-            crun.sid = new_sid
-            new.consolidation_runs.append(crun)
-        else:
-            old.consolidation_runs.append(crun)
-    crun_side = {
-        c.id: ("new" if c.sid == new_sid else "old") for c in new.consolidation_runs
-    }
-    crun_side.update(
-        {c.id: "old" for c in old.consolidation_runs}
+    runs = partition("runs", lambda r: [a in moved for a in r.input_assets])
+    hypotheses = partition("hypotheses", lambda h: follows(runs, [h.run_id]))
+    consolidations = partition(
+        "consolidation_runs", lambda c: follows(hypotheses, c.hypothesis_ids)
     )
-
-    # proposals : suivent leur consolidation run parent
-    old.proposals, new.proposals = [], []
-    for prop in old.proposals:
-        target = new if crun_side.get(prop.run_id) == "new" else old
-        if target is new:
-            prop.sid = new_sid
-            new.proposals.append(prop)
-        else:
-            old.proposals.append(prop)
-    prop_side = {p.id: crun_side.get(p.run_id, "old") for p in state.proposals}
-
-    # spans : suivent leurs hypotheses et proposals parentes
-    old.spans, new.spans = [], []
-    for span in old.spans:
-        refs = list(span.hypothesis_ids) + list(span.proposal_ids)
-        sides = {hyp_side.get(h, prop_side.get(h, "old")) for h in refs}
-        if sides == {"new"}:
-            span.sid = new_sid
-            new.spans.append(span)
-        elif sides <= {"old"}:
-            old.spans.append(span)
-        else:
-            raise Conflict(
-                "réconciliation ambiguë : span lié aux deux côtés de la coupure"
-            )
-
-    # recoveries : suivent leurs hypotheses parentes
-    old.recoveries, new.recoveries = [], []
-    for rec in old.recoveries:
-        sides = {hyp_side.get(h, "old") for h in rec.hypothesis_ids}
-        if sides == {"new"}:
-            new.recoveries.append(rec)
-        elif sides <= {"old"}:
-            old.recoveries.append(rec)
-        else:
-            raise Conflict(
-                "réconciliation ambiguë : recovery liée aux deux côtés"
-            )
+    proposals = partition("proposals", lambda p: follows(consolidations, [p.run_id]))
+    spans = partition(
+        "spans",
+        lambda s: (
+            follows(hypotheses, s.hypothesis_ids) + follows(proposals, s.proposal_ids)
+        ),
+    )
+    for proposal in state.proposals:
+        destination(
+            [proposals[proposal.id]]
+            + follows(spans, [op.span_id for op in proposal.operations])
+        )
+    partition("recoveries", lambda r: follows(hypotheses, r.hypothesis_ids))
+    escalations = partition(
+        "escalations",
+        lambda e: (
+            [a in moved for a in e.input_assets]
+            + follows(hypotheses, e.hypothesis_ids)
+            + (follows(runs, [e.run_id]) if e.run_id else [])
+        ),
+    )
+    for request in state.escalations:
+        if request.parent_id:
+            destination(follows(escalations, [request.id, request.parent_id]))
 
     # time maps : partagés entre les deux côtés => ambigu, sinon rattachés au
     # seul côté présent. On refuse si des assets des deux côtés existent et
